@@ -1,0 +1,47 @@
+// scripts/lib/code-uses.js — which function of one file uses which function of another, over a code map. For
+// lib/capabilities.js (what rests on a change) and lib/capability-retire.js (what nothing would use any more).
+// Read by the shape of the code (lib/code-names.js), never run: where the name cannot be told, the whole file is meant.
+const C = require('./codemap.js');
+const N = require('./code-names.js');
+
+// the units of a file, read once
+function reader(map) {
+  const seen = new Map();
+  return (f) => { if (!seen.has(f)) seen.set(f, C.langOf(f) === 'js' && map.texts[f] !== undefined ? N.analyse(map.texts[f]) : null); return seen.get(f); };
+}
+
+// Which functions of `from` use `to`: [{ unit (null: cannot be told), names: Set or null (not told by name) }]. A script
+// run by its path is used by the function that holds the path, or by those that read the constant it stands in.
+function usesOf(map, look, from, edge, to) {
+  const an = look(from);
+  if (!an) return [{ unit: null, names: null }];
+  const m = N.usersIn(an, (spec) => map.resolve(from, { spec, kind: 'require' }).includes(to));
+  if (m) return [...m].map(([unit, names]) => ({ unit, names }));
+  const at = N.unitAt(an, edge.line);
+  if (!at) return [{ unit: null, names: null }];
+  const by = at.kind === 'decl' && at.end - at.start < 3 ? an.units.filter((u) => u.kind !== 'exports' && N.callsInFile(an, u).has(at)) : [];
+  return (by.length ? by : [at]).map((unit) => ({ unit, names: null, run: true }));
+}
+
+// Every use in the product: [{ from, unit, to, target, line, kind }]. unit: the function that uses; target: the function
+// used; null for either where it is the whole file. Inside one file from and to are the same.
+function allUses(map, look) {
+  const out = [];
+  for (const [from, es] of map.edges) {
+    const an = look(from);
+    if (an) for (const unit of an.units) if (unit.kind !== 'exports') for (const target of N.callsInFile(an, unit)) out.push({ from, unit, to: from, target, line: unit.start, kind: 'same file' });
+    for (const e of es) {
+      const to = look(e.to);
+      const put = (unit, target) => out.push({ from, unit, to: e.to, target, line: unit && unit.names.length ? unit.start : e.line, kind: e.kind });
+      if (e.kind === 'mention' || !an) { put(null, null); continue; }
+      for (const { unit, names, run } of usesOf(map, look, from, e, e.to)) {
+        const l = !to ? [] : run ? to.units.filter((u) => u.name === 'main') : names ? [...names].map((n) => N.behind(to, n).filter((u) => !u.imports)) : [];
+        const targets = run ? l : l.every((x) => x.length) ? l.flat() : [];
+        if (targets.length) targets.forEach((t) => put(unit, t)); else put(unit, null);
+      }
+    }
+  }
+  return out;
+}
+
+module.exports = { reader, usesOf, allUses };

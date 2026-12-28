@@ -15,11 +15,16 @@
 //   map.js capabilities [--check] [--repo <dir>] [--at <ref>] [--all] [--json]
 //       what the product does, by the capabilities its register declares: the files and tests of each, the
 //       files nobody claims, patterns that match nothing, listed tests that use none of their capability's
-//       files. --check exits 1 on a file nobody claims, a pattern that matches nothing or a list that is wrong
+//       files; for information, code nothing uses or names today. --check exits 1 on a file nobody claims, a
+//       pattern that matches nothing or a list that is wrong
 //   map.js impact --by-capability (<path>... | --diff <base> [<head>] | --story <file>) [--all] [--json]
-//       what a change touches, by capability, in six tiers, ending with what was not seen (lib/capabilities.js)
+//       what a change touches, by capability: first what is certain (edited), then what is possible (it uses what
+//       was edited, one step), and what was not seen (lib/capabilities.js)
+//   map.js retire --by-capability <capability-id> [--all] [--json]
+//       what would have no user left without it (candidates to delete with it), what is still used and by whom, what
+//       it shares, and which capabilities would break (lib/capability-retire.js). It deletes nothing
 //   map.js relations [--repo <dir>] [--at <ref>] [--all] [--json]   which capability rests on which, one step
-//       These three are information: no gate reads them. --register <file> reads the list from that file and not
+//       These four are information: no gate reads them. --register <file> reads the list from that file and not
 //       from the commit, for a product or an old commit that has none of its own.
 // Every answer names the 40-hex commit it was computed at. Exit codes: 0 done; 1 refused; 2 usage.
 const fs = require('fs');
@@ -43,10 +48,11 @@ function parse(argv) {
     else if (a.startsWith('--')) throw new Error(`unknown option ${a}`);
     else o.paths.push(a);
   }
-  o.capability = ['capabilities', 'relations'].includes(o.cmd) || (o.cmd === 'impact' && Boolean(o.byCapability));
-  if (o.byCapability && o.cmd !== 'impact') throw new Error('--by-capability goes with impact');
+  o.capability = ['capabilities', 'relations'].includes(o.cmd) || (['impact', 'retire'].includes(o.cmd) && Boolean(o.byCapability));
+  if (o.byCapability && !['impact', 'retire'].includes(o.cmd)) throw new Error('--by-capability goes with impact and retire');
+  if (o.byCapability && o.cmd === 'retire' && o.paths.length !== 1) throw new Error('retire --by-capability needs one capability id (map.js capabilities lists them)');
   if (o.check && o.cmd !== 'capabilities') throw new Error('--check goes with capabilities');
-  if (o.register && !o.capability) throw new Error('--register goes with capabilities, relations and impact --by-capability');
+  if (o.register && !o.capability) throw new Error('--register goes with capabilities, relations, impact --by-capability and retire --by-capability');
   return o;
 }
 

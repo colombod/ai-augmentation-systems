@@ -137,7 +137,7 @@ test('a product without a list is told so, never that nothing is affected', () =
   assert.match(run(fx.dir, 'capabilities', '--register', `${list}.gone`).out, /cannot read/);
 });
 
-test('impact by capability: six tiers in order, each with its files, and at the end what was not seen', () => {
+test('impact by capability: the certain, the possible and what was not seen, in order, each with its files', () => {
   const fx = repo();
   const head = fx.commit({
     'shop/src/pay/pay.js': (t) => t.replace('M.total(xs)', 'M.total(xs) + 0'),
@@ -153,19 +153,20 @@ test('impact by capability: six tiers in order, each with its files, and at the 
   const args = ['impact', '--by-capability', '--diff', fx.base, head];
   const { code, out } = run(fx.dir, ...args);
   assert.equal(code, 0);
-  assert.match(out, new RegExp(`^Impact by capability at ${head} against ${fx.base}: at least 1 of 4 capabilities changed, by 9 files\n`));
-  const heads = ['1. Changed (1)', '2. Only its tests changed (1)', '3. Named by the changed words of a shared brief', '4. Shared ground changed (1)', 'Rests on what changed, one step, not followed further (1)', '5. The proving tools changed (1)', '6. Not seen'];
-  assert.deepEqual(heads.map((h) => out.indexOf(h)), heads.map((h) => out.indexOf(h)).filter((i) => i >= 0).sort((a, b) => a - b), out);
-  assert.match(out.trimEnd().split('\n').pop(), /never read: sessions, hooks, services/);
+  assert.match(out, new RegExp(`^Impact by capability at ${head} against ${fx.base}: at least 1 of 4 capabilities changed, 1 more may rest on it, by 9 files\n`));
+  const heads = ['CERTAIN:', '1. Changed (1)', '2. Only its tests changed (1)', '3. Named by the changed words of a shared brief', '4. Shared ground changed (1)', '5. The proving tools changed (1)', 'POSSIBLE:', '6. Uses it, one step (1)', '7. Uses it through shared ground, not followed further (0): none', '8. Not seen'];
+  const at = heads.map((h) => out.indexOf(h));
+  assert.ok(at.every((x, i) => x >= 0 && (!i || x > at[i - 1])), out);
+  assert.match(out.trimEnd().split('\n').pop(), /never read: sessions, hooks and programs/);
   const r = json(fx.dir, ...args);
-  assert.deepEqual(r.changed, [{ id: 'pay', name: 'You pay for a basket', files: ['shop/src/pay/pay.js'], tests: ['shop/test/pay.test.js'] }]);
+  assert.deepEqual(r.changed, [{ id: 'pay', name: 'You pay for a basket', files: ['shop/src/pay/pay.js'], functions: {}, unsure: [], tests: ['shop/test/pay.test.js'] }]);
   assert.deepEqual([ids(r.testsChanged), r.shared, r.proving, r.notSeen.unclaimed, r.notSeen.documents, r.notSeen.outside], [['print'], ['shop/src/lib/rates.js'], ['shop/test/run-all.js'], ['shop/src/lost.js'], ['shop/README.md'], ['elsewhere/notes.js']]);
   assert.deepEqual([r.tests.whole, r.tests.files.length], [true, 5], 'the proving tools changed: the whole suite');
   // no changed file is left out of the answer
   for (const f of C.git(fx.dir, ['diff', '--name-only', fx.base, head]).trim().split('\n')) assert.ok(out.includes(f), `${f} is nowhere in the answer`);
   // every tier is printed, also when it is empty, and asked from a folder inside the repository the answer is the same
   const none = run(fx.dir, 'impact', '--by-capability', '--diff', head, head).out;
-  assert.match(none, /0 of 4[\s\S]*1\. Changed \(0\): none[\s\S]*5\. The proving tools changed \(0\): none[\s\S]*6\. Not seen\n {3}files nobody claims: 0\n[\s\S]*never read/);
+  assert.match(none, /0 of 4[\s\S]*1\. Changed \(0\): none[\s\S]*5\. The proving tools changed \(0\): none[\s\S]*6\. Uses it, one step \(0\): none[\s\S]*8\. Not seen\n {3}files nobody claims: 0\n[\s\S]*never read/);
   assert.equal(run(path.join(fx.dir, 'shop', 'src'), ...args).out, out);
 });
 
@@ -198,7 +199,7 @@ test('impact by capability of paths and of a story: files not written yet, and p
   const r = json(fx.dir, 'impact', '--by-capability', '--story', story);
   assert.deepEqual([r.base, ids(r.changed), r.notSeen.planned, r.notSeen.unclaimed], [null, ['pay', 'refund'], ['shop/src/pay/card.js', 'shop/src/tax.js'], ['shop/src/tax.js']]);
   const p = json(fx.dir, 'impact', '--by-capability', './src/lib/money.js', 'shop/roles/clerk.md');
-  assert.deepEqual([p.shared, ids(p.restsOn)], [['shop/src/lib/money.js'], ['pay', 'refund', 'report']], 'no diff: by file');
+  assert.deepEqual([p.shared, ids(p.restsOn)], [['shop/src/lib/money.js'], ['pay', 'refund', 'report', 'print']], 'no diff: by file');
   assert.deepEqual([p.notSeen.readWhole, p.notSeen.briefsNamingNothing], [['shop/src/lib/money.js'], ['shop/roles/clerk.md']]);
   fx.commit({ 'elsewhere/src/refund.js': '' });
   assert.deepEqual(json(fx.dir, 'impact', '--by-capability', 'src/refund.js').notSeen.ambiguous, [{ path: 'src/refund.js', candidates: ['elsewhere/src/refund.js', 'shop/src/refund.js'] }]);
@@ -209,31 +210,35 @@ test('impact by capability of paths and of a story: files not written yet, and p
 test('rests on it: by function, one step, and by the whole file where the function cannot be told', () => {
   const MON = 'shop/src/lib/money.js';
   const rest = (change, files = FILES()) => { const r = touch(repo(files), { [MON]: change }); return { ids: ids(r.restsOn), by: r.restsOn.flatMap((x) => x.by), whole: r.notSeen.readWhole, users: r.notSeen.sharedUsers }; };
-  // show changed: report uses it, pay (total) and refund (round) do not; print uses it through the log, which is said
+  // show changed: report uses it, pay (total) and refund (round) do not; print uses it through the log, which is shared
+  // ground: that is said, and apart
   const show = rest((t) => t.replace('£', '€'));
-  assert.deepEqual(show.ids, ['report']);
-  assert.deepEqual(show.by, [{ file: MON, names: ['show'], user: 'shop/src/report.js', line: 1 }]);
+  assert.deepEqual(show.ids, ['report', 'print']);
+  assert.deepEqual(show.by, [{ file: MON, names: ['show'], user: 'shop/src/report.js', fn: null, line: 1 },
+    { file: 'shop/src/lib/log.js', names: ['log'], user: 'shop/src/print.js', fn: null, line: 1, through: MON }]);
   assert.deepEqual([show.whole, show.users], [[], ['shop/src/lib/log.js']]);
   // round changed: total calls it, so pay rests on it too; a constant reaches both the same way
   assert.deepEqual(rest((t) => t.replace('Math.round', 'Math.floor')).ids, ['pay', 'refund']);
   assert.deepEqual(rest((t) => t.replace('COIN = 1', 'COIN = 5')).ids, ['pay', 'refund']);
   // a comment changes no function; a name taken off the list, or standing for another, does
   assert.deepEqual(rest((t) => t.replace('smallest', 'least').replace('  return `£', '  // in pounds\n  return `£')).ids, []);
-  assert.deepEqual(rest((t) => t.replace('round, show, total }', 'round, total }')).ids, ['report']);
-  assert.deepEqual(rest((t) => t.replace('show, total }', 'show: round, total }')).ids, ['report']);
-  assert.deepEqual(rest((t) => t.replace(/function show[\s\S]*?\n\}\n/, '').replace('show, ', '')).ids, ['report'], 'a function taken out');
-  // a line that belongs to no declaration, or a file whose brackets do not come out even: the whole file
-  for (const odd of [(t) => t.replace('module.exports', 'round.exact = true;\nmodule.exports'), (t) => `${t}/* never closed\n`, (t) => `${t}function later() {\n`, (t) => t.replace('module.exports = { round, show, total };', 'module.exports = make();')]) {
+  assert.deepEqual(rest((t) => t.replace('round, show, total }', 'round, total }')).ids, ['report', 'print']);
+  assert.deepEqual(rest((t) => t.replace('show, total }', 'show: round, total }')).ids, ['report', 'print']);
+  assert.deepEqual(rest((t) => t.replace(/function show[\s\S]*?\n\}\n/, '').replace('show, ', '')).ids, ['report', 'print'], 'a function taken out');
+  // a loose line changes the function it names
+  assert.deepEqual(rest((t) => t.replace('module.exports', 'round.exact = true;\nmodule.exports')).ids, ['pay', 'refund']);
+  // a file whose brackets do not come out even: the whole file
+  for (const odd of [(t) => `${t}/* never closed\n`, (t) => `${t}function later() {\n`, (t) => t.replace('module.exports = { round, show, total };', 'module.exports = make();')]) {
     const r = rest(odd);
-    assert.deepEqual([r.ids, r.whole], [['pay', 'refund', 'report'], [MON]]);
-    assert.ok(r.by.every((b) => b.names === null));
+    assert.deepEqual([r.ids, r.whole], [['pay', 'refund', 'report', 'print'], [MON]]);
+    assert.ok(r.by.every((b) => b.names === null || b.through));
   }
   // a user that passes the module on whole, reads it by a name made at run time, or takes a name not seen in the list
-  for (const use of ['f(M)', 'M[k]', '({ ...M })', 'M.later()', '{ const x = M; }']) assert.deepEqual(rest((t) => t.replace('£', '€'), { ...FILES(), 'shop/src/pay/pay.js': `const M = ${REQ}('../lib/money.js');\nM.total; ${use};\n` }).ids, ['pay', 'report'], use);
+  for (const use of ['f(M)', 'M[k]', '({ ...M })', 'M.later()', '{ const x = M; }']) assert.deepEqual(rest((t) => t.replace('£', '€'), { ...FILES(), 'shop/src/pay/pay.js': `const M = ${REQ}('../lib/money.js');\nM.total; ${use};\n` }).ids, ['pay', 'report', 'print'], use);
   // the file's own users are capabilities, not their tests
   assert.equal(show.by.some((b) => /test/.test(b.user)), false);
   // the tests of what rests on it are asked, and those of the shared ground
-  assert.deepEqual(touch(repo(), { [MON]: (t) => t.replace('£', '€') }).tests.files, ['shop/test/money.test.js', 'shop/test/report.test.js']);
+  assert.deepEqual(touch(repo(), { [MON]: (t) => t.replace('£', '€') }).tests.files, ['shop/test/money.test.js', 'shop/test/print.test.js', 'shop/test/report.test.js']);
 });
 
 test('a shared brief names only the commands and skills its changed words hold', () => {
@@ -308,8 +313,130 @@ test('reading the shape of code: strings, templates and expressions hide nothing
   assert.equal(N.mask(src).code.length, src.length);
   // a change of b reaches a (it calls b inside a template), bee and m through c, d, e, f; not G, whose `this.b` is a property
   const line = src.split('\n').findIndex((l) => l.startsWith('function b')) + 1;
-  assert.deepEqual([...N.changedNames(src, src, { before: [[line, line]], after: [] }).names], ['a', 'bee', 'm']);
-  const code = `// ${REQ}('./m.js').no\nconst x = ${REQ}('./m.js').yes;\nconst { p, q: z } = ${REQ}('./m.js');\n`;
-  assert.deepEqual([...N.usedNames(code, (s) => s === './m.js')], ['yes', 'p', 'q']);
-  assert.equal(N.usedNames(`${REQ}('./other.js');`, (s) => s === './m.js'), null);
+  const cu = N.changedUnits(an, an, { before: [[line, line]], after: [] });
+  assert.deepEqual([cu.units.map((u) => u.name), [...cu.exported]], [['b'], ['a', 'bee', 'm']]);
+  const use = (code, spec = './m.js') => { const m = N.usersIn(N.analyse(code), (x) => x === spec); return m && [...m].map(([u, names]) => [u.name, names && [...names]]); };
+  assert.deepEqual(use(`// ${REQ}('./m.js').no\nconst x = ${REQ}('./m.js').yes;\nconst { p, q: z } = ${REQ}('./m.js');\nfunction f() { return x + z; }\nfunction g() { return p; }\nfunction h() { return 1; }\n`), [['f', ['yes', 'q']], ['g', ['p']]]);
+  assert.equal(use(`${REQ}('./other.js');`), null);
+  // brought in inside a long function, a module is seen by its other helpers; spread is read by its property
+  const pad = Array.from({ length: 60 }, (_, i) => `  // ${i}`).join('\n');
+  assert.deepEqual(use(`function big(o) {\n  const L = o.l || ${REQ}('./m.js');\n  const one = () => L.a();\n  const two = () => 1;\n${pad}\n  return { ...L.b(), one, two };\n}\n`), [['big', ['b']], ['big:one', ['a']]]);
+});
+
+// one file, several capabilities: a till that also gives offers and prints
+const TILL = [`const { show } = ${REQ}('./lib/money.js');`, '', 'const price = (x) => x + 1;', '', 'function offer(x) {', '  return price(x) - 1;', '}', '', 'function ring(x) {', '  return show(x);', '}', '',
+  'function slip(x) {', '  return ring(x);', '}', '', 'function main(cmd) {', "  if (cmd === 'offer') {", '    return offer(1);', '  }', "  if (cmd === 'ring') {", '    return 2;', '  }', '  return 0;', '}', '',
+  'module.exports = { offer, ring, slip, main };', ''].join('\n');
+const SEVERAL = (more = {}, change = () => {}) => ({
+  ...FILES(), 'shop/src/till.js': TILL, 'shop/src/web.js': `const T = ${REQ}('./till.js');\nfunction a() { return T.offer(1); }\nfunction b() { return T.ring(1); }\nmodule.exports = { a, b };\n`,
+  [REG]: withReg((r) => {
+    r.capabilities[0].anchors.push('shop/src/till.js');
+    r.capabilities.push({ id: 'offers', name: 'You get an offer', anchors: ['shop/src/till.js#offer, main:offer', 'shop/src/web.js#a'] }, { id: 'web', name: 'You buy from home', anchors: ['shop/src/web.js'] });
+    r.capabilities[3].anchors.push('shop/src/till.js#slip');
+    change(r);
+  }), ...more,
+});
+
+test('a file of several capabilities: a change names whose function it changed, and who uses that function', () => {
+  const till = (change, files = SEVERAL()) => { const r = touch(repo(files), { 'shop/src/till.js': change }); return { c: r.changed.map((x) => [x.id, x.functions['shop/src/till.js']]), r: r.restsOn.map((x) => [x.id, x.by.map((b) => [b.user, b.fn])]), n: r.notSeen }; };
+  const T = 'shop/src/till.js'; const W = 'shop/src/web.js';
+  // a function somebody names is theirs alone; the rest of the file is whose the file is. The use by another function
+  // of its own file counts, and so does that by one function of a file that others share
+  assert.deepEqual(till((t) => t.replace('price(x) - 1', 'price(x) - 2')), { ...till((t) => t.replace('price(x) - 1', 'price(x) - 3')), c: [['offers', ['offer']]], r: [] });
+  const ring = till((t) => t.replace('show(x)', 'show(x + 1)'));
+  assert.deepEqual([ring.c, ring.r], [[['pay', ['ring']]], [['print', [[T, 'slip']]], ['web', [[W, 'b']]]]]);
+  // a private function changed is a change of the exported one that calls it, for whoever uses that
+  const price = till((t) => t.replace('x + 1', 'x + 2'));
+  assert.deepEqual([price.c, price.r], [[['pay', ['price']]], [['offers', [[T, 'offer'], [W, 'a']]]]]);
+  // a command of a script is a part of its main
+  assert.deepEqual([till((t) => t.replace('return offer(1)', 'return offer(2)')).c, till((t) => t.replace('return 2;', 'return 3;')).c], [[['offers', ['main:offer']]], [['pay', ['main:ring']]]]);
+  // only a comment: nobody's behaviour, and said. What the file brings in, from the same place: its users change by themselves
+  const quiet = till((t) => t.replace('function ring', '// rings\nfunction ring'));
+  assert.deepEqual([quiet.c, quiet.r, quiet.n.commentsOnly], [[], [], [T]]);
+  assert.deepEqual(till((t) => t.replace('{ show }', '{ show, round }')).r, []);
+  assert.deepEqual(till((t) => t.replace('./lib/money.js', './lib/log.js')).r.map((x) => x[0]), ['print', 'web'], 'the same name from elsewhere is another function');
+  // read whole, it is all of theirs, and the answer says which it could not tell
+  const r = touch(repo(SEVERAL()), { [T]: (t) => `${t}/* never closed\n` });
+  assert.deepEqual([ids(r.changed), r.changed.map((x) => x.unsure.length)], [['pay', 'print', 'offers'], [1, 1, 1]]);
+  // a new function is the head's to claim
+  const fx = repo(SEVERAL());
+  const list = JSON.parse(SEVERAL()[REG]); list.capabilities[1].anchors.push(`${T}#back`);
+  assert.deepEqual(ids(touch(fx, { [T]: (t) => t.replace('module.exports', 'function back() {\n  return 1;\n}\n\nmodule.exports'), [REG]: JSON.stringify(list) }).changed), ['refund']);
+});
+
+test('claims by function are checked: one that names nothing, and a rest nobody claims', () => {
+  assert.equal(run(repo(SEVERAL()).dir, 'capabilities', '--check').code, 0);
+  const s = json(repo(SEVERAL({}, (r) => { r.capabilities[0].anchors.pop(); r.capabilities[1].anchors.push('shop/src/till.js#gone, sli*'); })).dir, 'capabilities');
+  assert.deepEqual([s.dead.map((d) => d.pattern), s.unclaimed, s.ok], [['shop/src/till.js#gone'], ['shop/src/till.js (only functions of it are claimed)'], false]);
+  // on shared ground the rest is shared
+  const g = json(repo(SEVERAL({}, (r) => { r.capabilities[0].anchors.pop(); r.shared.anchors.push('shop/src/till.js'); })).dir, 'capabilities');
+  assert.deepEqual([g.unclaimed, g.ok], [[], true]);
+  const r = touch(repo(SEVERAL({}, (x) => { x.capabilities[0].anchors.pop(); x.shared.anchors.push('shop/src/till.js'); })), { 'shop/src/till.js': (t) => t.replace('show(x)', 'show(x + 1)') });
+  assert.deepEqual([ids(r.changed), r.shared], [[], ['shop/src/till.js']]);
+  // relations too are told by function: web uses pay's ring, offers uses pay's price
+  const ties = json(repo(SEVERAL()).dir, 'relations').ties.filter((t) => t.by.some((b) => b.to === 'shop/src/till.js')).map((t) => [t.id, t.on]);
+  assert.deepEqual(ties, [['web', 'pay']]);
+});
+
+test('a class and a server of named tools: each method and each tool is its own', () => {
+  const files = { ...TS(),
+    'src/store.ts': 'export class Store {\n  #all = [];\n  constructor(x: number) {\n    this.#all.push(x);\n  }\n  read() {\n    return this.#deep() + 1;\n  }\n  write() {\n    return 5;\n  }\n  #deep() {\n    return 6;\n  }\n}\n',
+    'src/rooms.ts': "import { type Store } from './store.js';\nexport function list(s: Store) {\n  return s.read();\n}\n",
+    'src/app.ts': "import { type Store } from './store.js';\nexport const save = (s: Store) => s.write();\n",
+    'src/tools.ts': "export function build(server: any) {\n  const one = () => 1;\n  server.registerTool('list_rooms', {}, () => {\n    return one();\n  });\n  server.registerTool('mark_day', {}, () => {\n    return 2;\n  });\n}\n",
+    '.delivery/features.json': TS()['.delivery/features.json'].replace('"id":"app","name":"You see the rooms","anchors":["src/app.ts"', '"id":"day","name":"Days","anchors":["src/tools.ts#mark_day"]},{"id":"app","name":"You see the rooms","anchors":["src/tools.ts","src/app.ts"') };
+  const go = (change) => { const r = touch(repo(files), change); return [ids(r.changed), ids(r.restsOn)]; };
+  assert.deepEqual(go({ 'src/store.ts': (t) => t.replace('return 6', 'return 7') }), [['store'], ['rooms']], 'a private method, through the one that calls it');
+  assert.deepEqual(go({ 'src/store.ts': (t) => t.replace('return 5', 'return 7') }), [['store'], ['app']]);
+  assert.deepEqual(go({ 'src/tools.ts': (t) => t.replace('return 2', 'return 3') }), [['day'], []]);
+  assert.deepEqual(go({ 'src/tools.ts': (t) => t.replace('return one()', 'return one() + 1') }), [['app'], []]);
+});
+
+test('a file that declares or starts services names what runs in them, or says it cannot', () => {
+  const compose = 'services:\n  db:\n    image: a-database\n  till:\n    command: ["node", "dist/pay/pay.js"]\n    volumes:\n      - ./x:/x\n  back:\n    command: node src/refund.js   # no more\nvolumes:\n  x: {}\n';
+  const files = () => ({ ...FILES(), 'shop/src/report.sh': 'echo report\n', 'compose.yaml': compose, 'src/pay/pay.ts': 'export {};\n', 'src/refund.js': '',
+    '.delivery/features.json': JSON.stringify({ capabilities: [{ id: 'pay', name: 'Pay', anchors: ['src/pay/**'] }, { id: 'refund', name: 'Refund', anchors: ['src/refund.js'] }, { id: 'run', name: 'It runs', anchors: ['compose.yaml', 'update.sh', 'shop/**'] }], none: ['.delivery/**', 'elsewhere/**'] }),
+    'update.sh': '# docker compose restart till back\ndocker compose up -d --no-deps \\\n  back >log\n' });
+  const go = (change) => { const r = touch(repo(files()), change); return [r.restsOn.map((x) => [x.id, x.by[0].service]), r.notSeen.services]; };
+  assert.deepEqual(go({ 'compose.yaml': (t) => t.replace('./x:/x', './y:/x') }), [[['pay', 'till'], ['refund', 'back']], ['compose.yaml: what runs in db']]);
+  assert.deepEqual(go({ 'update.sh': (t) => t.replace('-d ', '') }), [[['refund', 'back']], []]);
+  assert.deepEqual(go({ 'update.sh': 'docker compose restart\n' })[0].length, 2, 'no service named: all of them');
+  assert.deepEqual(go({ 'compose.yaml': null, 'update.sh': 'docker compose up\n' })[1].filter((x) => x.startsWith('update.sh')), ['update.sh: starts services, and there is no compose file to tell which']);
+  assert.deepEqual(go({ 'shop/src/report.sh': 'docker compose ps\n' }), [[], []]);
+});
+
+test('taking a capability out: what is left without a user, what is still used and by whom, and who breaks', () => {
+  const files = { ...FILES(), 'shop/src/pay/card.js': 'module.exports = { card: 1 };\n', 'shop/src/pay/pay.js': `const M = ${REQ}('../lib/money.js');\nconst C = ${REQ}('./card.js');\nmodule.exports = { pay: (xs) => M.total(xs) + C.card };\n`,
+    'shop/src/lib/ink.js': 'function mix() {\n  return 1;\n}\n\nfunction ink() {\n  return mix();\n}\n\nfunction paper() {\n  return 2;\n}\n\nmodule.exports = { ink, paper };\n',
+    'shop/src/print.js': `const L = ${REQ}('./lib/log.js');\nconst I = ${REQ}('./lib/ink.js');\nmodule.exports = { print: () => L.log(I.ink()) };\n`,
+    'shop/README.md': '# Shop\nSee `src/print.js`.\n' };
+  const fx = repo(files);
+  const p = json(fx.dir, 'retire', '--by-capability', 'print');
+  assert.deepEqual([p.sha, p.stillUsed, p.restsOn], [fx.base, [], []]);
+  assert.deepEqual(p.orphans.map((x) => [x.file, x.test, x.documents.map((d) => `${d.file}:${d.line}`)]), [['shop/src/print.js', false, ['shop/README.md:2']], ['shop/test/print.test.js', true, []]]);
+  // ink and, behind it, mix are used by nothing else; paper is not its: nobody uses it with or without print
+  assert.deepEqual(p.ground.map((x) => [x.file, x.functions.map((u) => `${u.name}:${u.line}`), x.whole]), [['shop/src/lib/log.js', ['(all)'], true], ['shop/src/lib/ink.js', ['mix:1', 'ink:5'], false]].filter((x) => x[1][0] !== '(all)'));
+  // pay is used by report, and by a test of refund; card, which pay uses, stays with it; both.js is shared
+  const y = json(fx.dir, 'retire', '--by-capability', 'pay');
+  assert.deepEqual(y.stillUsed.map((x) => [x.file, x.users.map((u) => [u.file, u.line, Boolean(u.stays)])]), [['shop/src/pay/card.js', [['shop/src/pay/pay.js', 2, true]]], ['shop/src/pay/pay.js', [['shop/roles/clerk.md', 2, false], ['shop/src/report.js', 2, false], ['shop/test/refund.test.js', 2, false]]]].map(([f, u]) => [f, u]));
+  assert.deepEqual([y.shared.map((x) => [x.file, x.with]), ids(y.restsOn)], [[['shop/src/both.js', ['refund']]], ['report']]);
+  const { out } = run(fx.dir, 'retire', '--by-capability', 'pay');
+  assert.match(out, /^Taking out pay at [0-9a-f]{40}: You pay[\s\S]*2\. Only its own, but still used \(2\)\n[\s\S]*<- [^\n]*shop\/src\/report\.js:2[\s\S]*6\. Not seen\n[\s\S]*never read: sessions[\s\S]*Nothing is deleted/);
+  // by function: what only it claims in a file it shares goes with it, and its users there are not users that stay
+  const o = json(repo(SEVERAL()).dir, 'retire', '--by-capability', 'offers');
+  assert.deepEqual([o.shared.map((x) => [x.file, x.functions]), ids(o.restsOn)], [[['shop/src/till.js', ['offer', 'main:offer']], ['shop/src/web.js', ['a']]], []]);
+  // an unknown one, none, and a product without a list
+  assert.deepEqual([run(fx.dir, 'retire', '--by-capability', 'gone').code, run(fx.dir, 'retire', '--by-capability').code, json(repo({ 'a.js': '' }).dir, 'retire', '--by-capability', 'x').error], [1, 2, 'no-capabilities']);
+});
+
+test('orphans today: code that no code, no test and no text uses or names, as information', () => {
+  const files = { ...FILES(), 'shop/src/lib/old.js': 'module.exports = {};\n', 'shop/src/lib/told.js': 'module.exports = {};\n', 'shop/roles/clerk.md': '# Clerk\nRun told.js, then `spare()`.\n',
+    'shop/src/lib/money.js': MONEY.replace('module.exports = { round,', 'const spare = () => 1;\nconst idle = () => 2;\nconst inner = () => 3;\nconst uses = () => inner();\nmodule.exports = { spare, idle, inner, uses, round,'),
+    'shop/test/money.test.js': `const M = ${REQ}('../src/lib/money.js');\nM.uses();\n` };
+  const fx = repo(files);
+  const s = json(fx.dir, 'capabilities');
+  assert.deepEqual([s.orphans.files, s.orphans.functions], [['shop/src/both.js', 'shop/src/lib/old.js', 'shop/test/run-all.js'], [{ file: 'shop/src/lib/money.js', line: 18, name: 'idle' }]]);
+  const r = run(fx.dir, 'capabilities', '--check');
+  assert.equal(r.code, 0, 'information, no failure');
+  assert.match(r.out, /orphans today[^\n]*\n {2}files \(3\):\n[\s\S]*shop\/src\/lib\/old\.js\n[\s\S]* {2}exported functions \(1\):\n {4}shop\/src\/lib\/money\.js:18 idle/);
 });

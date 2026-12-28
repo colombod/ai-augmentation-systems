@@ -1,7 +1,13 @@
-// scripts/lib/code-names.js — which exported names of a JavaScript or TypeScript file a diff may have changed, and
-// which names of a module another file uses. For "who rests on it" (lib/capabilities.js), one step, by function.
+// scripts/lib/code-names.js — the functions of a JavaScript or TypeScript file: which of them a diff changed, which of
+// them use those, and which functions of another file use what a module exports. For lib/capabilities.js, where a
+// capability may own single functions of a file, and "rests on it" is told by function.
 // Reads the shape of the text, never runs it. Every rule leans one way: what cannot be told is null, and the caller
 // then takes the whole file as changed or used. A name wrongly left out would be a capability not named.
+//
+// A unit is what a diff or a claim can name: a top-level function, class or variable; a member of a class
+// (Class.member); and, in a function that registers several tools or resources by name, each of them by that name, with
+// the helpers declared between them. Inside a long function its commands and its own named helpers are units too
+// (main:close, stalls:nextOffer), and so are the functions of a table of them (handlers:ask).
 const IDENT = /[A-Za-z_$][\w$]*/g;
 // `x! / y` is TypeScript's non-null mark before a division, so ! counts only where nothing stands before it
 const REGEX_AFTER = /(?:^|(?<![\w$)\]])!|[(,=:[&|?{};+\-*%<>~^]|\b(?:return|typeof|case|in|of|do|else|void|delete|throw|new|await|yield))$/;
@@ -145,100 +151,259 @@ function analyse(text) {
     else if (MAIN.test(code) || /^(['"])\u0001*\1\s*;?\s*$/.test(code)) r.kind = 'none'; // a script's own start; 'use strict'
   }
   // a comment or an empty line changes no function
-  return { regions, exports: exported, blank: (n) => !(lines[n - 1] || '').trim() };
+  const an = { regions, exports: exported, blank: (n) => !(lines[n - 1] || '').trim(), code: m.code, text, lines, at, depth: m.depth };
+  an.units = unitsOf(an);
+  return an;
 }
 
-// one side of a diff: the declarations its changed lines are in, then whatever in the file names one of them
-function hitsOf(an, ranges) {
+const MEMBER = /^\s*(?:(?:public|private|protected|static|readonly|override|abstract|async|get|set|declare)\s+)*\*?\s*(#?[A-Za-z_$][\w$]*)\s*[?!]?\s*(?:[(=:;<]|$)/;
+// a tool, a resource or a command registered by a name; the name is read from the text, as the code hides strings
+const REGISTERED = /^\s*(?:await\s+)?(?:[\w$]+\.)*(?:register\w*|add\w*Tool|tool|resource|prompt|command)\s*\(/;
+const COMMAND = /^\s*(?:\}\s*else\s+)?(?:if\s*\(|case\b)/;
+
+// the names a statement inside a function declares
+function localNames(line) {
+  const d = DECL.exec(line); if (d) return [d[3]];
+  const v = /^(?:const|let|var)\s+(?:([\w$]+)|\{([^{}]*)\}|\[([^[\]]*)\])/.exec(line);
+  return !v ? [] : v[1] ? [v[1]] : (v[2] || v[3]).split(',').map((x) => (/([\w$]+)\s*(?:=.*)?$/.exec(x) || [])[1]).filter(Boolean);
+}
+
+// a statement that only brings names in: Map(local name -> what it stands for), else null
+function importsOf(code, raw) {
+  const out = new Map();
+  const x = /^(?:const|let|var)\s+([\w$]+|\{[^{}]*\})\s*=\s*require\s*\(\s*['"][^'"]*['"]\s*\)((?:\s*\.\s*[\w$]+)?)\s*;?\s*$/.exec(code);
+  const y = !x && /^import\b(?!\s*\()/.test(code);
+  if (!x && !y) return null;
+  const from = (/(?:from\s*|\(\s*|import\s*)['"]([^'"]+)['"]/.exec(raw) || [])[1];
+  if (x && !x[1].startsWith('{')) return out.set(x[1], `${from}#${x[2].trim()}`);
+  const inner = x ? x[1].slice(1, -1) : (/\{([^}]*)\}/.exec(code) || ['', ''])[1];
+  for (const p of inner.split(',')) { const k = /^\s*(?:type\s+(?!as\b))?([\w$]+)(?:\s*(?::|\bas\b)\s*([\w$]+))?/.exec(p); if (k) out.set(k[2] || k[1], `${from}#${k[1]}`); }
+  if (y) for (const k of code.replace(/\{[^}]*\}/, '').matchAll(/(\*\s*as\s+)?([\w$]+)/g)) if (!['import', 'type', 'from', 'as'].includes(k[2])) out.set(k[2], `${from}#${k[1] ? '*' : 'default'}`);
+  return out;
+}
+
+// the units of a file: { name, names, start, end (lines), words, props, parent }, the innermost for each line
+function unitsOf(an) {
+  const out = [];
+  const unit = (name, names, start, end, holes, parent, kind) => {
+    const code = []; const raw = [];
+    for (let n = start; n <= end; n++) if (!holes.some(([a, b]) => n >= a && n <= b)) { code.push(an.lines[n - 1]); raw.push(an.text.slice(an.at[n - 1], an.at[n] - 1)); }
+    const body = code.join('\n');
+    const props = new Set([...body.matchAll(/\??\.\s*(#?[A-Za-z_$][\w$]*)/g)].map((x) => x[1]));
+    const u = { name, names, start, end, code: body, words: wordsOf(body), props, parent, kind, imports: kind === 'decl' ? importsOf(body, raw.join('\n')) : null };
+    out.push(u);
+    return u;
+  };
+  // the statements one bracket deep in [a, b]: each from its first line to the line before the next
+  const inner = (a, b, d) => {
+    const s = [];
+    for (let n = a + 1; n <= b; n++) if (an.depth[n - 1] === d && /\S/.test(an.lines[n - 1]) && !/^\s*[)\]}.?:+|&,]/.test(an.lines[n - 1])) s.push(n);
+    return s.map((n, k) => [n, (k + 1 < s.length ? s[k + 1] : b) - (k + 1 < s.length ? 1 : /^[)\]}]/.test(an.lines[b - 1]) ? 1 : 0)]).filter(([x, y]) => y >= x);
+  };
+  const quoted = (a, b) => { const x = /['"`]([\w:./-]+)['"`]/.exec(an.text.slice(an.at[a - 1], an.at[b])); return x && x[1]; };
+  for (const r of an.regions) {
+    let end = r.end; while (end > r.start && an.blank(end)) end--;
+    if (r.kind !== 'decl') { unit(r.kind === 'exports' ? '(exports)' : '(top)', [], r.start, end, [], null, r.kind); continue; }
+    const first = r.names[0] || '(top)'; const src = an.lines[r.start - 1];
+    const holes = []; const parts1 = [];
+    if (/\bclass\b/.test(src)) {
+      for (const [a, b] of inner(r.start, end, 1)) { const x = MEMBER.exec(an.lines[a - 1]); if (x) { parts1.push([`${first}.${x[1]}`, [`${first}.${x[1]}`], a, b, 'member']); holes.push([a, b]); } }
+    } else if (/^\s*(?:export\s+)?(?:const|let|var)\s+[\w$]+\s*=\s*\{\s*$/.test(src)) {
+      const m1 = inner(r.start, end, 1).map(([a, b]) => [/^\s*(?:async\s+)?\*?(?:([\w$]+)|(['"]))/.exec(an.lines[a - 1]), a, b]);
+      for (const [x, a, b] of m1) {
+        const n = x && (x[1] || quoted(a, a));
+        if (n && (b > a || /=>|\bfunction\b/.test(an.lines[a - 1])) && /^\s*(?:async\s+)?\*?(?:[\w$]+|['"]\u0001*['"])\s*(?:\(|:\s*(?:async\s*)?(?:function\b|\(|[\w$]+\s*=>))/.test(an.lines[a - 1])) { parts1.push([`${first}:${n}`, [`${first}:${n}`], a, b, 'part']); holes.push([a, b]); }
+      }
+    } else if (/\bfunction\b|=>\s*\{\s*$/.test(src) || end - r.start > 60) {
+      const st = inner(r.start, end, 1);
+      const reg = st.filter(([a]) => REGISTERED.test(an.lines[a - 1]) && quoted(a, Math.min(a + 2, r.end)));
+      const several = reg.length > 1; const long = end - r.start > 60;
+      for (const [a, b] of st) {
+        const line = an.lines[a - 1].trim(); const t = an.text.slice(an.at[a - 1], an.at[a] - 1);
+        const names = localNames(line);
+        if (several && reg.some((x) => x[0] === a)) { const n = quoted(a, Math.min(a + 2, r.end)); parts1.push([n, [n], a, b, 'entry']); } else if (names.length && (several || long)) { const l = names.map((n) => (several ? n : `${first}:${n}`)); parts1.push([l[0], l, a, b, 'local', names]); } else if (COMMAND.test(line)) {
+          // if (cmd === 'close') { ... }, or case 'close':
+          const ns = /^\s*case\b/.test(t) ? [...t.matchAll(/case\s+['"]([\w-]+)['"]/g)] : [...t.matchAll(/(?:\b(?:cmd|command|sub|verb|action|mode)|argv\[0\]|args\[0\]|\._\[0\])\s*===?\s*['"]([\w-]+)['"]/g)];
+          if (!ns.length) continue;
+          const l = ns.map((x) => `${first}:${x[1]}`); parts1.push([l[0], l, a, b, 'command']);
+        } else continue;
+        holes.push([a, b]);
+      }
+    }
+    const top = unit(first, r.names, r.start, end, holes, null, 'decl');
+    for (const [n, ns, a, b, k, plain] of parts1) { const u = unit(n, ns, a, b, [], top, k); u.plain = plain || []; u.several = parts1.some((x) => x[4] === 'entry'); top.inside = (top.inside || []).concat(u); }
+  }
+  return out;
+}
+
+const unitAt = (an, n) => { let best = null; for (const u of an.units) if (u.start <= n && u.end >= n && (!best || u.end - u.start < best.end - best.start)) best = u; return best; };
+
+// who a unit names in its own file: declarations, the members it calls on `this`, and, inside one function, its helpers
+const INSIDE = ['local', 'command', 'part', 'entry'];
+function inFile(an) {
+  if (an.names) return an.names;
+  an.names = new Map(); an.members = new Map();
+  for (const u of an.units) for (const n of u.names) {
+    if (u.kind === 'member') { const m = n.slice(n.indexOf('.') + 1); if (!an.members.has(m)) an.members.set(m, []); an.members.get(m).push(u); }
+    else if (!INSIDE.includes(u.kind)) { if (!an.names.has(n)) an.names.set(n, []); an.names.get(n).push(u); }
+  }
+  return an.names;
+}
+function callsInFile(an, u) {
+  if (u.calls) return u.calls;
+  const names = inFile(an); const out = new Set();
+  const near = (u.parent || u).inside || [];
+  for (const w of u.words) {
+    const l = near.filter((x) => x.plain.includes(w));
+    for (const x of l.length ? l : names.get(w) || []) if (x !== u) out.add(x);
+  }
+  for (const m of u.code.matchAll(/(?:\bthis\s*\.\s*(#?[\w$]+)|(#[A-Za-z_$][\w$]*))/g)) for (const x of an.members.get(m[1] || m[2]) || []) if (x !== u) out.add(x);
+  u.calls = out;
+  return out;
+}
+// the function a part of it stands for: a change of a command or a helper is a change of the whole for its callers. Not
+// so for a tool registered by its name, which is called by that name
+const standsFor = (u) => (['local', 'command', 'part'].includes(u.kind) && !u.several ? u.parent : null);
+
+// the units of one side that a diff touched; a loose statement counts for the declarations it names; null: cannot be told
+function touched(an, ranges) {
   const hit = new Set();
   for (const [a, b] of ranges) for (let n = a; n <= b; n++) {
     if (an.blank(n)) continue;
-    const r = an.regions.find((x) => x.start <= n && x.end >= n);
-    if (!r || r.kind === 'other') return null;
-    for (const name of r.names) hit.add(name);
-  }
-  for (let grew = true; grew;) {
-    grew = false;
-    for (const r of an.regions) {
-      if (r.kind !== 'decl' || r.names.every((n) => hit.has(n)) || ![...r.words].some((w) => hit.has(w))) continue;
-      for (const n of r.names) hit.add(n);
-      grew = true;
-    }
+    const u = unitAt(an, n);
+    if (!u) return null;
+    hit.add(u);
+    if (u.kind === 'other') for (const x of callsInFile(an, u)) hit.add(x);
   }
   return hit;
 }
 
-// The exported names a change of one file may change: { names, exports }, or null when it cannot be told.
-// before, after: its text on each side; ranges: { before, after } as [[from, to]] of changed lines on each side.
-function changedNames(before, after, ranges) {
-  const A = analyse(before); const B = analyse(after);
-  if (!A || !B || (!A.exports.size && !B.exports.size)) return null;
-  const names = new Set();
+// every unit of the file that names one of `from`, straight or through others of the same file
+function growth(an, from) {
+  const all = new Set(from);
+  const up = (u) => { const p = standsFor(u); if (p) all.add(p); };
+  for (const u of [...all]) up(u);
+  for (let grew = true; grew;) { grew = false; for (const u of an.units) if (!all.has(u) && u.kind !== 'exports' && [...callsInFile(an, u)].some((x) => all.has(x))) { all.add(u); up(u); grew = true; } }
+  return all;
+}
+
+// what each local name of a file stands for, over all its import statements
+const importsIn = (an) => new Map(an.units.flatMap((u) => (u.imports ? [...u.imports] : [])));
+
+// What a change of one file changed: { units (those whose own code changed), reached (they and the units of the file
+// that use them), exported (the exported names that stand for any of these), known (all exported names) }; null when it
+// cannot be told. No unit: only comments changed. A name brought in from elsewhere than before counts as changed; one
+// that only came or went does not, as the code that uses it is changed itself.
+function changedUnits(A, B, ranges) {
+  if (!A || !B) return null;
+  const units = new Map(); const reached = new Map(); const exported = new Set(); const side = new Map();
+  const from = [importsIn(A), importsIn(B)];
+  const moved = new Set([...from[0]].filter(([n, x]) => from[1].has(n) && from[1].get(n) !== x).map(([n]) => n));
   for (const [an, rs] of [[A, ranges.before], [B, ranges.after]]) {
-    const hit = hitsOf(an, rs);
+    const hit = touched(an, rs);
     if (!hit) return null;
-    for (const [n, e] of an.exports) if (n !== null && [...e.words].some((w) => hit.has(w))) names.add(n);
+    const seeds = new Set([...hit].filter((u) => !u.imports));
+    if (moved.size) for (const u of an.units) if (!u.imports && [...u.words].some((w) => moved.has(w))) seeds.add(u);
+    const all = growth(an, seeds);
+    for (const u of new Set([...hit, ...seeds])) if (u.kind !== 'exports') units.set(u.name, u);
+    for (const u of all) if (u.kind !== 'exports') { reached.set(u.name, u); side.set(u, an); }
+    for (const n of exportsOf(an, all)) exported.add(n);
   }
   // an entry of the export list that came, went or stands for something else
   for (const n of new Set([...A.exports.keys(), ...B.exports.keys()])) {
     const x = A.exports.get(n); const y = B.exports.get(n);
-    if (x && y && x.raw === y.raw) continue;
-    if (n === null) return null; // what is passed on whole (...x, export *)
-    if (!x || !y || !names.has(n)) names.add(n);
+    if (n === null && (!x || !y || x.raw !== y.raw)) return null; // what is passed on whole (...x, export *)
+    if (n !== null && (!x || !y)) exported.add(n);
+    else if (n !== null && x.raw !== y.raw && !/^(?:export|module\.exports|exports)\b/.test(x.raw)) exported.add(n);
   }
-  return { names, exports: new Set([...A.exports.keys(), ...B.exports.keys()].filter((n) => n !== null)) };
+  return { units: [...units.values()], reached: [...reached.values()], side, exported, known: new Set([...A.exports.keys(), ...B.exports.keys()].filter((n) => n !== null)) };
 }
 
-// the names read off a variable that holds a module, added to `used`; false when the module is passed on whole
-function readsOf(code, v, declaredAt, used) {
-  let any = false;
-  for (const m of code.matchAll(new RegExp(`(?<![\\w$])${v.replace(/\$/g, '\\$')}(?![\\w$])`, 'g'))) {
-    if (m.index >= declaredAt[0] && m.index < declaredAt[1]) continue;
-    const before = code.slice(Math.max(0, m.index - 40), m.index); const after = code.slice(m.index + v.length, m.index + v.length + 80);
-    if (/\.\s*$/.test(before) && !/\.\.\.$/.test(before)) continue; // another object's property
-    const p = /^\s*\??\.\s*([\w$]+)/.exec(after);
-    if (p && !/\.\.\.$/.test(before)) { used.add(p[1]); any = true; continue; }
-    if (/^\s*:/.test(after) && /[{,]\s*$/.test(before)) continue; // a key
-    return false;
+// the exported names that stand for any of these units. A member of a class is reached through whoever holds the object,
+// a constructor through the class
+function exportsOf(an, all) {
+  const out = [];
+  for (const [n, e] of an.exports) if (n !== null && [...e.words].some((w) => (inFile(an).get(w) || []).some((u) => all.has(u)))) out.push(n);
+  for (const u of all) if (u.kind === 'member') out.push(u.name.endsWith('.constructor') ? u.parent.name : u.name);
+  return out;
+}
+// the same answer for functions that did not change but use what did: from is Map(unit -> the names it uses). What is
+// written out in the export list itself is told by those names, or else is all of the list
+function reachOf(an, from) {
+  const all = growth(an, [...from.keys()].filter((u) => u.kind !== 'exports'));
+  const exported = new Set(exportsOf(an, all)); const known = [...an.exports.keys()].filter((n) => n !== null);
+  for (const [u, names] of from) if (u.kind === 'exports') {
+    const l = known.filter((k) => { const e = an.exports.get(k); return [...(names || [])].some((n) => e.words.has(n) || new RegExp(`\\.\\s*${n.replace(/\$/g, '\\$')}(?![\\w$])`).test(e.raw)); });
+    for (const k of l.length ? l : known) exported.add(k);
   }
-  return any;
+  return { units: [], reached: [...all], exported, known: new Set(known) };
 }
 
-// The names `text` uses of the module that `isIt(spec)` recognises, or null when it cannot be told (then: all of them)
-function usedNames(text, isIt) {
-  const m = mask(text);
-  if (!m.ok) return null;
-  const used = new Set(); let found = false;
-  const real = (i) => m.code[i] === text[i] && /\S/.test(text[i]);
-  for (const x of text.matchAll(/\b(require|import)\s*\(\s*['"]([^'"]+)['"]\s*\)/g)) {
+// the units behind an exported name
+const behind = (an, name) => { const e = an.exports.get(name); return e ? [...new Set([...e.words].flatMap((w) => inFile(an).get(w) || []))] : []; };
+
+const IMPORTS = /\b(import|export)\b([^'";()]*?)(?:\bfrom\s*)?['"]([^'"]+)['"]/g;
+// Which units of a file use which names of the module that `isIt(spec)` recognises: Map(unit -> Set of names, or null
+// where it cannot be told). Null in place of the map: the file cannot be read at all, or is tied some other way.
+function usersIn(an, isIt) {
+  if (!an) return null;
+  const out = new Map(); let found = false;
+  const real = (i) => an.code[i] === an.text[i] && /\S/.test(an.text[i]);
+  const put = (u, name) => { if (name === null) out.set(u, null); else if (out.get(u) !== null) { if (!out.has(u)) out.set(u, new Set()); out.get(u).add(name); } };
+  const lineOf = (i) => { let a = 0; let b = an.at.length - 1; while (a < b) { const m = (a + b + 1) >> 1; if (an.at[m] <= i) a = m; else b = m - 1; } return a + 1; };
+  // a name bound to an export, or to the whole module (as === null), read in the units it can be seen from
+  const bound = (local, as, home, top) => {
+    // a name bound in a helper of a long function is seen by the other parts of that function
+    for (const u of top ? an.units : home.parent && home.kind === 'local' ? [home, home.parent, ...home.parent.inside.filter((x) => x !== home)] : [home]) {
+      if (top && u === home) continue;
+      if (as !== null) { if (u.words.has(local)) put(u, as); continue; }
+      for (const x of u.code.matchAll(new RegExp(`(?<![\\w$])${local.replace(/\$/g, '\\$')}(?![\\w$])`, 'g'))) {
+        const before = u.code.slice(Math.max(0, x.index - 40), x.index); const after = u.code.slice(x.index + local.length, x.index + local.length + 80);
+        const spread = /\.\.\.$/.test(before);
+        if (/\.\s*$/.test(before) && !spread) continue; // another object's property
+        if (/(?:const|let|var)\s+$/.test(before) && /^\s*=/.test(after)) continue; // where it is bound
+        const p = /^\s*\??\.\s*([\w$]+)/.exec(after);
+        if (p) { put(u, p[1]); continue; }
+        if (/^\s*:/.test(after) && /[{,]\s*$/.test(before)) continue; // a key
+        put(u, null);
+      }
+    }
+  };
+  for (const x of an.text.matchAll(/\b(require|import)\s*\(\s*['"]([^'"]+)['"]\s*\)/g)) {
     if (!real(x.index) || !isIt(x[2])) continue;
     found = true;
-    if (x[1] === 'import') return null;
-    const end = x.index + x[0].length;
-    const prop = /^\s*\??\.\s*([\w$]+)/.exec(m.code.slice(end, end + 200));
-    if (prop) { used.add(prop[1]); continue; }
-    const head = m.code.slice(Math.max(0, x.index - 4000), x.index);
-    const bind = /(?:const|let|var)\s+([\w$]+|\{[^{}]*\})\s*=\s*$/.exec(head);
-    if (!bind || !/^\s*(?:[;,\n]|$)/.test(m.code.slice(end, end + 200))) return null;
-    if (bind[1].startsWith('{')) {
-      if (bind[1].includes('...')) return null;
-      for (const p of bind[1].slice(1, -1).split(',')) { const k = /^\s*([\w$]+)/.exec(p); if (k) used.add(k[1]); }
-    } else if (!readsOf(m.code, bind[1], [x.index - head.length + bind.index, end], used)) return null;
+    const home = unitAt(an, lineOf(x.index)); if (!home) continue;
+    const end = x.index + x[0].length; const next = an.code.slice(end, end + 200);
+    const prop = /^\s*\??\.\s*([\w$]+)/.exec(next);
+    const bind = /(?:const|let|var)\s+([\w$]+|\{[^{}]*\})\s*=\s*(?:[\w$.]+\s*(?:\|\||\?\?)\s*)?(?:await\s+)?$/.exec(an.code.slice(Math.max(0, x.index - 4000), x.index));
+    const top = an.depth[lineOf(x.index) - 1] === 0 && home.kind === 'decl' && !home.parent && bind && bind[1].match(/[\w$]+/g).some((w) => home.names.includes(w));
+    const plain = /^\s*(?:[;,\n]|$)/.test(next);
+    if (prop && bind && !bind[1].startsWith('{') && /^\s*\??\.\s*[\w$]+\s*(?:[;,\n]|$)/.test(next)) bound(bind[1], prop[1], home, top);
+    else if (prop) put(home, prop[1]);
+    else if (!bind || !plain) put(home, null);
+    else if (bind[1].startsWith('{')) {
+      if (bind[1].includes('...')) { put(home, null); continue; }
+      for (const p of bind[1].slice(1, -1).split(',')) { const k = /^\s*([\w$]+)(?:\s*:\s*([\w$]+))?/.exec(p); if (k) bound(k[2] || k[1], k[1], home, top); }
+    } else bound(bind[1], null, home, top);
   }
-  for (const x of text.matchAll(/\b(import|export)\b([^'";()]*?)(?:\bfrom\s*)?['"]([^'"]+)['"]/g)) {
+  for (const x of an.text.matchAll(IMPORTS)) {
     if (!real(x.index) || !isIt(x[3])) continue;
     found = true;
+    const home = unitAt(an, lineOf(x.index)); if (!home) continue;
     const clause = x[2].replace(/\/\*[\s\S]*?\*\/|\/\/.*/g, '').replace(/^\s*type\b(?!\s*(?:,|from\b))/, '').trim();
-    if (!clause) return null; // for its effects alone
-    const list = /\{([^}]*)\}/.exec(clause);
-    if (list) for (const p of list[1].split(',')) { const k = /^\s*(?:type\s+(?!as\b))?([\w$]+)/.exec(p); if (k) used.add(k[1]); }
+    if (!clause) { put(home, null); continue; } // for its effects alone
+    const names = /\{([^}]*)\}/.exec(clause);
+    if (names) for (const p of names[1].split(',')) {
+      const k = /^\s*(?:type\s+(?!as\b))?([\w$]+)(?:\s+as\s+([\w$]+))?/.exec(p); if (!k) continue;
+      if (x[1] === 'export') put(home, k[1]); else bound(k[2] || k[1], k[1], home, true);
+    }
     const rest = clause.replace(/\{[^}]*\}/, '');
     const all = /\*\s*(?:as\s+([\w$]+))?/.exec(rest);
-    if (all && (x[1] === 'export' || !all[1] || !readsOf(m.code, all[1], [x.index, x.index + x[0].length], used))) return null;
+    if (all) { if (x[1] === 'export' || !all[1]) put(home, null); else bound(all[1], null, home, true); }
     const whole = /^\s*([\w$]+)/.exec(rest);
-    if (whole) used.add('default');
+    if (whole && !all) bound(whole[1], 'default', home, true);
   }
-  return found ? used : null;
+  return found ? out : null;
 }
 
-module.exports = { mask, analyse, changedNames, usedNames };
+module.exports = { mask, analyse, changedUnits, usersIn, reachOf, callsInFile, standsFor, behind, unitAt };
