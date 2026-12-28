@@ -12,22 +12,40 @@ const { whoAmI } = require('./lib/gate-context.js');
 const USAGE = "usage: product-map.js check | apply | none <item> --why '<reason>' | settle <item>|text [--project <root>]";
 
 // one line for each ask to settle ("You asked, not working yet")
+const SRC = '; src=dec-..., or ; src=issue-<n> for a public issue the owner opened';
 const ASK = {
-  'no item': () => 'it names no item: give the ask an item of its own and name it first in the row\'s <!-- items: --> comment',
+  'no source': () => `its row names none of the owner's words behind it: add them to its comment (${SRC}); with none it is no ask, and belongs under what is planned`,
+  'bad source': (x) => `its source ${x.name} does not hold (${x.why || 'it is no record and no issue'}): name the owner's words behind it (${SRC}); with none it belongs under what is planned`,
+  planned: (x) => `it stands under what is planned too (line ${x.lines.join(', ')}): leave it in one of the two`,
   'not in the tracker': (x) => `${x.id} is not in the tracker: name the ask's own item first in the row's <!-- items: --> comment`,
   shared: (x) => `${x.id} stands for another ask too: give each its own item`,
-  works: (x) => `${x.id} is checked: move the row up to what the owner has`,
-  'in both': (x) => `${x.id} is checked and stands in what the owner has: take it out of this part`,
-  'no record': (x) => `${x.id} is ${x.how} and nothing says why: add the plan or the owner's decision to the row's comment (; later=<plan or dec-...>)`,
-  'not found': (x) => `${x.later}, which it is ${x.how} by, was not found here: name the plan's folder or the owner's decision`,
+  works: (x) => `${x.id} and every piece are proven: move the row up to what the owner has, once you have looked that nothing is still to be switched on, which no record says`,
+  'in both': (x) => `${x.id} is proven and stands in what the owner has: take it out of this part`,
+  'no record': (x) => `${x.id} is cut and no word of the owner's says so: cut it on their record (evidence.js cut), or open it again`,
+  'no plan': (x) => `${x.later}, which it is put off by, was not found here: name the plan's folder or the owner's decision`,
+  'not your word': (x) => `${x.later} is no word of the owner's that holds (${x.why}): name the record that is, or the plan's folder`,
+  'not dropped': (x) => `${x.later} does not take it back (${x.why || 'only a record of the owner\'s words does'}): it stays among the asks`,
+  piece: (x) => `${x.id} was taken out of its row and is not proven: put it back, or, when it is no part of this ask, product-map.js settle ${x.id}`,
+  day: (x) => `${x.odd ? `Asked says "${x.odd}"` : 'what stood under Asked is in the Note'}: write the day as YYYY-MM-DD, not after the owner's words or its item and not to come${x.id ? `, or product-map.js settle ${x.id}` : ''}`,
+  'no day': () => 'nothing says when it was asked: write the day under Asked as YYYY-MM-DD',
+  'label on a piece': (x) => `${x.id} is a piece of it and carries the label ${M.LABEL}: that is for the ask's own item, the first in the row's comment`,
 };
 const LINE = {
   heading: (x) => `the part for what was asked stands under ${x.title ? `"${x.title}"` : 'no heading'}: make it exactly "## ${M.ASKS}"`,
   split: (x) => `${M.ASKS}: line ${x.line} goes on with the table after an empty line: take the empty line out`,
-  piece: (x) => `${M.ASKS}: "${x.words}": ${x.id} was taken out of its row and is not proven: put it back, or, when it is no part of this ask, product-map.js settle ${x.id}`,
-  day: (x) => `${M.ASKS}: "${x.words}": ${x.odd ? `Asked says "${x.odd}"` : 'what stood under Asked is in the Note'}: write the day as YYYY-MM-DD, not after its item's and not to come${x.id ? `, or product-map.js settle ${x.id}` : ''}`,
+  removed: (x) => `${x.id} ${x.words}: its row was taken out of "${M.ASKS}" with no proof that it works: put it back, or, when the row now names the right item or this was no ask, product-map.js settle ${x.id}`,
+  'no row': (x) => `${x.id} ${x.words}: it carries the label ${M.LABEL} and no row of "${M.ASKS}" names it first: give it a row`,
 };
-const askLine = (x) => (LINE[x.kind] ? LINE[x.kind](x) : x.kind === 'removed' ? `${x.id} ${x.words}: its row was taken out of "${M.ASKS}" with no proof that it works: put it back, or, when the row now names the right item or this was no ask, product-map.js settle ${x.id}` : `${M.ASKS}: "${x.words}": ${ASK[x.kind](x)}`);
+const askLine = (x) => (LINE[x.kind] ? LINE[x.kind](x) : `${M.ASKS}: "${x.words}": ${ASK[x.kind](x)}`);
+// what check adds and nobody has to settle: what it could not look at
+const NOTE = {
+  unread: (x) => `"${x.words}": ${x.name} was not checked: ${x.why}`,
+  issue: (x) => `"${x.words}": its source ${x.name} is as written: whether that issue exists and who opened it was not checked, since no record here says`,
+  'no item': (x) => `"${x.words}": it has no item yet`,
+  proof: (x) => `"${x.words}": what the passes of ${x.id} lack to count: ${x.missing.join('; ')}`,
+  blind: () => `an ask that never got an item or a row cannot be found by this check: it sees the rows of the page and the items labelled ${M.LABEL}, and no more`,
+};
+const noteLine = (x) => `${M.ASKS}: ${NOTE[x.kind](x)}.`;
 
 const said = (n) => [
   ...n.asks.map(askLine),
@@ -58,7 +76,8 @@ function main(argv, { cwd = process.cwd(), env = process.env, bd, who: given, no
     const r = M.look(who.root, o);
     if (r.none) return noPage;
     const out = [...(r.why ? [`not brought up to date: ${r.why}`] : []), ...(r.named ? said(r.named) : [])];
-    return out.length ? { code: 1, out: lines(out) } : { code: 0, out: lines(['nothing needs the Product Manager.']) };
+    const notes = r.named ? r.named.askNotes.map(noteLine) : [];
+    return out.length ? { code: 1, out: lines([...out, ...notes]) } : { code: 0, out: lines(['nothing needs the Product Manager.', ...notes]) };
   }
   if (cmd !== 'apply' && who.roleId !== 'product-manager') return no(`${cmd} is the Product Manager's; message the Product Manager.`);
   if (cmd === 'none') {
