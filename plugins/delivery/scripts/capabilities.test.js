@@ -216,6 +216,8 @@ test('rests on it: by function, one step, and by the whole file where the functi
   assert.deepEqual(show.ids, ['report', 'print']);
   assert.deepEqual(show.by, [{ file: MON, names: ['show'], user: 'shop/src/report.js', fn: null, line: 1 },
     { file: 'shop/src/lib/log.js', names: ['log'], user: 'shop/src/print.js', fn: null, line: 1, through: MON }]);
+  const text = (() => { const fx = repo(); const h = fx.commit({ [MON]: (t) => t.replace('£', '€') }); return run(fx.dir, 'impact', '--by-capability', '--diff', fx.base, h).out; })();
+  assert.match(text, /6\. Uses it, one step \(1\)\n {3}report:[^\n]*\n[^\n]*report\.js:1\n7\. Uses it through shared ground, not followed further \(1\)\n {3}print:[^\n]*\n[^\n]*it uses shop\/src\/lib\/money\.js\n/);
   assert.deepEqual([show.whole, show.users], [[], ['shop/src/lib/log.js']]);
   // round changed: total calls it, so pay rests on it too; a constant reaches both the same way
   assert.deepEqual(rest((t) => t.replace('Math.round', 'Math.floor')).ids, ['pay', 'refund']);
@@ -350,6 +352,16 @@ test('a file of several capabilities: a change names whose function it changed, 
   assert.deepEqual([price.c, price.r], [[['pay', ['price']]], [['offers', [[T, 'offer'], [W, 'a']]]]]);
   // a command of a script is a part of its main
   assert.deepEqual([till((t) => t.replace('return offer(1)', 'return offer(2)')).c, till((t) => t.replace('return 2;', 'return 3;')).c], [[['offers', ['main:offer']]], [['pay', ['main:ring']]]]);
+  // who calls main may call any of its commands; a helper inside a long function belongs with the function, is changed
+  // with it, and one helper is used by another
+  const by = { 'shop/src/web.js': `const T = ${REQ}('./till.js');\nfunction b() { return T.main('ring'); }\nmodule.exports = { b };\n` };
+  assert.deepEqual(till((t) => t.replace('return 2;', 'return 3;'), SEVERAL(by, (r) => { r.capabilities[4].anchors.pop(); })).r, [['web', [[W, 'b']]]]);
+  const pad = Array.from({ length: 60 }, (_, i) => `  // ${i}`).join('\n');
+  const long = { 'shop/src/till.js': `${TILL}\nfunction day(x) {\n  const twice = x * 2;\n  const early = () => x + 1;\n  const late = () => early() + twice;\n${pad}\n  return late();\n}\n` };
+  const day = (l) => till((t) => t.replace('=> x + 1;\n  const late', '=> x + 2;\n  const late'), SEVERAL(long, (r) => { r.capabilities[4].anchors.push(...l); }));
+  assert.deepEqual([day([`${T}#day`]).c, day([`${T}#day`]).r], [[['offers', ['day:early']]], []], 'the helper is of who claims the function');
+  assert.deepEqual([day([`${T}#day:late`]).c, day([`${T}#day:late`]).r], [[['pay', ['day:early']]], [['offers', [[T, 'day:late']]]]]);
+  assert.deepEqual(till((t) => t.replace('x * 2', 'x * 3'), SEVERAL(long, (r) => { r.capabilities[4].anchors.push(`${T}#day:late`); })).r, [], 'a value is not a function that somebody uses');
   // only a comment: nobody's behaviour, and said. What the file brings in, from the same place: its users change by themselves
   const quiet = till((t) => t.replace('function ring', '// rings\nfunction ring'));
   assert.deepEqual([quiet.c, quiet.r, quiet.n.commentsOnly], [[], [], [T]]);
@@ -422,6 +434,13 @@ test('taking a capability out: what is left without a user, what is still used a
   assert.deepEqual([y.shared.map((x) => [x.file, x.with]), ids(y.restsOn)], [[['shop/src/both.js', ['refund']]], ['report']]);
   const { out } = run(fx.dir, 'retire', '--by-capability', 'pay');
   assert.match(out, /^Taking out pay at [0-9a-f]{40}: You pay[\s\S]*2\. Only its own, but still used \(2\)\n[\s\S]*<- [^\n]*shop\/src\/report\.js:2[\s\S]*6\. Not seen\n[\s\S]*never read: sessions[\s\S]*Nothing is deleted/);
+  // a file that is loaded by a name in a string is still used
+  const q = json(repo({ ...files, 'shop/src/refund.js': `const lib = (n) => ${REQ}('./' + n);\nmodule.exports = { r: () => lib('print.js') };\n` }).dir, 'retire', '--by-capability', 'print');
+  assert.deepEqual(q.stillUsed.map((x) => [x.file, x.users.map((u) => [u.file, u.line, u.kind])]), [['shop/src/print.js', [['shop/src/refund.js', 2, 'name']]]]);
+  // a method is used by whoever calls it on an object of that file
+  const c = json(repo({ '.delivery/features.json': JSON.stringify({ capabilities: [{ id: 'keep', name: 'Kept', anchors: ['src/store.ts#Store.read'] }, { id: 'see', name: 'Seen', anchors: ['src/store.ts', 'src/see.ts'] }], none: ['.delivery/**'] }),
+    'src/store.ts': 'export class Store {\n  read() {\n    return 1;\n  }\n}\n', 'src/see.ts': "import { type Store } from './store.js';\nexport function see(s: Store) {\n  return s.read();\n}\n" }).dir, 'retire', '--by-capability', 'keep');
+  assert.deepEqual(c.restsOn.map((x) => [x.id, x.by.map((b) => [b.file, b.fn, b.uses])]), [['see', [['src/see.ts', 'see', 'Store.read']]]]);
   // by function: what only it claims in a file it shares goes with it, and its users there are not users that stay
   const o = json(repo(SEVERAL()).dir, 'retire', '--by-capability', 'offers');
   assert.deepEqual([o.shared.map((x) => [x.file, x.functions]), ids(o.restsOn)], [[['shop/src/till.js', ['offer', 'main:offer']], ['shop/src/web.js', ['a']]], []]);
@@ -430,7 +449,7 @@ test('taking a capability out: what is left without a user, what is still used a
 });
 
 test('orphans today: code that no code, no test and no text uses or names, as information', () => {
-  const files = { ...FILES(), 'shop/src/lib/old.js': 'module.exports = {};\n', 'shop/src/lib/told.js': 'module.exports = {};\n', 'shop/roles/clerk.md': '# Clerk\nRun told.js, then `spare()`.\n',
+  const files = { ...FILES(), 'shop/src/pay/odd.test.js': '', 'shop/src/lib/old.js': 'module.exports = {};\n', 'shop/src/lib/told.js': 'module.exports = {};\n', 'shop/roles/clerk.md': '# Clerk\nRun told.js, then `spare()`.\n',
     'shop/src/lib/money.js': MONEY.replace('module.exports = { round,', 'const spare = () => 1;\nconst idle = () => 2;\nconst inner = () => 3;\nconst uses = () => inner();\nmodule.exports = { spare, idle, inner, uses, round,'),
     'shop/test/money.test.js': `const M = ${REQ}('../src/lib/money.js');\nM.uses();\n` };
   const fx = repo(files);

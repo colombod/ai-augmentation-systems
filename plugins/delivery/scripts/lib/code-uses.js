@@ -23,6 +23,10 @@ function usesOf(map, look, from, edge, to) {
   return (by.length ? by : [at]).map((unit) => ({ unit, names: null, run: true }));
 }
 
+// the functions of a file that call a method by its name; whose object it is is not told, so ask it only of a file that
+// loads the one the class stands in
+const callersOf = (an, method) => an.units.filter((u) => !u.imports && new RegExp(`\\.\\s*${method.replace(/\$/g, '\\$')}(?![\\w$])`).test(u.code));
+
 // Every use in the product: [{ from, unit, to, target, line, kind }]. unit: the function that uses; target: the function
 // used; null for either where it is the whole file. Inside one file from and to are the same.
 function allUses(map, look) {
@@ -39,9 +43,10 @@ function allUses(map, look) {
         const targets = run ? l : l.every((x) => x.length) ? l.flat() : [];
         if (targets.length) targets.forEach((t) => put(unit, t)); else put(unit, null);
       }
+      if (to) for (const t of to.units) if (t.kind === 'member' && !/\.(?:#|constructor$)/.test(t.name)) for (const u of callersOf(an, t.name.slice(t.name.indexOf('.') + 1))) put(u, t);
     }
   }
   return out;
 }
 
-module.exports = { reader, usesOf, allUses };
+module.exports = { reader, usesOf, callersOf, allUses };

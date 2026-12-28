@@ -39,6 +39,12 @@ function retire(map, cmp, id) {
   const dedupe = (l) => [...new Map(l.map((x) => [`${x.file}:${x.line}:${x.fn}:${x.uses}`, x])).values()];
   const about = (f) => {
     const l = uses.filter((x) => x.to === f && x.from !== f && !going(x.from, x.unit));
+    // a file that holds this one's name in quotes and does not load it: it may run or load it by that name
+    const b = path.posix.basename(f); const quoted = new RegExp(`['"\`/]${b.replace(/[.$*+?^{}()|[\]\\]/g, '\\$&')}['"\`]`);
+    for (const [g, t] of Object.entries(map.texts)) if (g !== f && isCode(g) && !goingFiles.has(g) && t.includes(b) && !uses.some((x) => x.to === f && x.from === g)) {
+      const i = t.split('\n').findIndex((y) => quoted.test(y)); const an = i >= 0 && look(g); const unit = an ? N.unitAt(an, i + 1) : null;
+      if (i >= 0 && !going(g, unit)) l.push({ from: g, unit: null, to: f, target: null, line: i + 1, kind: 'name' });
+    }
     const quiet = (x) => place.get(x.from).kind === 'none';
     return { file: f, users: dedupe(l.filter((x) => !quiet(x)).map(say)), documents: dedupe(l.filter(quiet).map(say)) };
   };
@@ -111,14 +117,14 @@ function orphans(map, cmp) {
 }
 
 function text(r, { list, all, few, always }) {
-  const at = (u) => `${u.file}:${u.line}${u.fn ? ` (${u.fn})` : ''}${u.kind === 'mention' ? ', a text' : ''}${u.stays ? ', which stays' : ''}`;
+  const at = (u) => `${u.file}:${u.line}${u.fn ? ` (${u.fn})` : ''}${u.kind === 'mention' ? ', a text' : u.kind === 'name' ? ', by its name alone' : ''}${u.stays ? ', which stays' : ''}`;
   let t = `Taking out ${r.id} at ${r.sha}: ${r.name}\n${list}`;
   const part = (title, l, f) => { t += `${title} (${l.length})${l.length ? '' : ': none'}\n${l.map((x) => `   ${f(x)}\n`).join('')}`; };
   part('1. Only its own, and nothing else uses them: orphans, candidates to delete with it', r.orphans, (x) => `${x.file}${x.test ? ' (a test)' : ''}${x.documents.length ? `; named in ${few(x.documents.map((d) => `${d.file}:${d.line}`), 3, all)}` : ''}`);
-  part('2. Only its own, but still used', r.stillUsed, (x) => `${x.file}${x.test ? ' (a test)' : ''} <- ${few(x.users.map(at), 3, all)}`);
+  part('2. Only its own, but still used', r.stillUsed, (x) => `${x.file}${x.test ? ' (a test)' : ''} <- ${few(uniq(x.users.map(at)), 3, all)}`);
   part('3. On shared ground, used only by what goes: candidates too', r.ground, (x) => `${x.file}${x.whole ? ' (all of it)' : ''}: ${few(x.functions.map((u) => `${u.name}:${u.line}`), 8, all)}`);
   part('4. Files it shares, which stay', [...r.shared, ...r.sharedTests.map((file) => ({ file, with: [], functions: [] }))], (x) => `${x.file}${x.with.length ? ` with ${few(x.with, 3, all)}` : ''}${x.functions.length ? `; only its own in there: ${few(x.functions, 6, all)}` : ''}`);
-  part('5. Rests on it, one step, and breaks if it goes', r.restsOn, (x) => `${x.id}: ${few(x.by.map((b) => `${at(b)} -> ${b.to}${b.uses ? ` (${b.uses})` : ''}`), 3, all)}`);
+  part('5. Rests on it, one step, and breaks if it goes', r.restsOn, (x) => `${x.id}: ${few(uniq(x.by.map((b) => `${at(b)} -> ${b.to}${b.uses ? ` (${b.uses})` : ''}`)), 3, all)}`);
   t += `6. Not seen\n   files of its own not read by function, so their users are taken whole: ${r.notSeen.unread.length}${r.notSeen.unread.length ? ` (${few(r.notSeen.unread, 6, all)})` : ''}\n   files nobody claims, which may be its: ${r.notSeen.unclaimed.length}${r.notSeen.unclaimed.length ? ` (${few(r.notSeen.unclaimed, 6, all)})` : ''}\n   files no rule reads: ${r.notSeen.blind}\n   ${always}\n`;
   t += 'Nothing is deleted. This shows who uses the code, not whether people still use the feature: show that first from the product\'s own logs. Taking it out is the owner\'s decision, recorded (/delivery:decision).\n';
   return t;

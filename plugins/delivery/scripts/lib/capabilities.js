@@ -234,7 +234,7 @@ function impact({ repo, head, base = null, changes, at, ambiguous = [] }) {
       }
       // a method, called on an object that came from the file
       const an = cu && look(e.from);
-      if (an) for (const x of cu.exported) if (x.includes('.')) { const m = x.slice(x.indexOf('.') + 1); if (!m.startsWith('#')) for (const u of an.units) if (new RegExp(`\\.\\s*${m.replace(/\$/g, '\\$')}(?![\\w$])`).test(u.code) && !u.imports) hit(u, [x]); }
+      if (an) for (const x of cu.exported) if (x.includes('.')) { const m = x.slice(x.indexOf('.') + 1); if (!m.startsWith('#')) for (const u of U.callersOf(an, m)) hit(u, [x]); }
       if (!hits.size) continue;
       const passed = new Map();
       for (const [unit, names] of hits) {
@@ -296,10 +296,11 @@ function impact({ repo, head, base = null, changes, at, ambiguous = [] }) {
 
     const own = (o) => mine.has(o);
     if (cu) {
-      // inside the file: whose functions use the changed ones, one step; the parts of one function are read as that function
+      // inside the file: whose functions use the changed ones, one step; so do two helpers of one long function
       const now = new Set(cu.units.map((x) => x.name)); const hold = (u) => (N.standsFor(u) || u).name;
+      const apart = (x, u) => hold(x) !== hold(u) || (x.kind === 'local' && /=>|\bfunction\b/.test(x.code)); // a value kept in a long function is no function to use
       for (const u of cu.reached) if (u.names.length && !now.has(u.name) && !u.imports) {
-        const uses = [...N.callsInFile(cu.side.get(u), u)].filter((x) => now.has(x.name) && hold(x) !== hold(u)).map((x) => x.name);
+        const uses = [...N.callsInFile(cu.side.get(u), u)].filter((x) => now.has(x.name) && apart(x, u)).map((x) => x.name);
         if (uses.length) for (const o of ownersOf(u)) if (!own(o)) rest(o, { file: p, names: uses, user: p, fn: u.name, line: u.start });
       }
     }
