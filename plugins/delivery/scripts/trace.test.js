@@ -296,6 +296,8 @@ test('trace: the same commit and records give the same output, in any order of t
   const git = (...a) => execFileSync('git', ['-C', w.root, '-c', 'user.email=t@t', '-c', 'user.name=t', ...a], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
   git('init', '-q', '-b', 'main'); git('add', '-A'); git('commit', '-q', '-m', 'plan');
   const files = () => execFileSync('find', [w.root, '-type', 'f', '-printf', '%P %s %T@\n'], { encoding: 'utf8' }).split('\n').sort().join('\n');
+  // a file with a new time and the same words is what makes git write its index at a plain `git status`
+  fs.utimesSync(path.join(w.root, '.delivery/stories/vault-02.md'), 1000000000, 1000000000);
   const before = files();
   const list = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'trace-items-')), 'items.json');
   fs.writeFileSync(list, JSON.stringify(w.mem.list()));
