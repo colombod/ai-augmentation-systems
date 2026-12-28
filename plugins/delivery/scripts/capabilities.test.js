@@ -609,7 +609,7 @@ test('the first list holds a file only where nothing we can read names it, in an
   // an agent by its bare name, a role by an id in a list, a skill by its folder
   for (const [file, text] of [['agents/user-guide.md', 'Start the user-guide agent.\n'], ['agents/user-guide.md', 'Start `shop:user-guide`.\n'], ['roles/till-clerk.md', "const ROLES = ['till-clerk'];\n"]]) assert.notEqual(left({ [file]: '# x\n', 'src/other/n.md': text }, file).in, 'unnamed', text);
   // after a sign written as an escape; and in a file of bytes, where a short name is chance
-  for (const text of ['{"run":"set -e\\nreport.js"}', '{"u":"https://x.example/?f=src%2Frep%2Freport.js"}']) assert.equal(left({ [R1]: RUN, 'ops/a.json': text }).by[0], 'ops/a.json:1', text);
+  for (const text of ['{"run":"set -e\\nreport.js"}', '{"u":"https://x.example/?f=src%2Frep%2Freport.js"}']) { const x = left({ [R1]: RUN, 'ops/a.json': text }); assert.deepEqual([x.in, x.by], ['stillUsed', ['ops/a.json:1']], text); }
   assert.deepEqual(['src/rep/zeta.js', 'src/rep/zet.js'].map((f) => left({ [f]: RUN, 'ops/a.bin': `\0\u0001 ${path.basename(f, '.js')} \0` }, f).in), ['unnamed', 'unnamed']);
   assert.equal(left({ [R1]: RUN, 'ops/a.bin': '\0\u0001 report \0' }).in, 'check');
   // a longer word that holds the name is another name
