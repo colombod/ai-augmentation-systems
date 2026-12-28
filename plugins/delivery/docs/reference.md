@@ -965,12 +965,15 @@ is one knot, every change then reaches the same features. The map by capability 
     `.delivery/features.json` (at the head or, for a diff, at the base); the project's `.delivery/capabilities.json`.
     A product with its own list is answered as before, and where the project has a file too the answer says that it is
     not read.
-  - **Which project folder**: `--project <root>`; else, for a role, its own `project/` clone where it holds the file,
-    which is where the role writes; else, as `product-map.js` and `trace.js` find it, the role session's project, or the
+  - **Which project folder**: `--project <root>`; else, for the role that writes the list (the one whose brief's
+    `lane_writes` covers it: the Product Manager), its own `project/` clone where it holds the file, and where it does
+    not, the project's copy, which the answer says; else, and for every other role, whose clones nobody brings up to date
+    for this, as `product-map.js` and `trace.js` find it, the role session's project, or the
     one the folder is in. The product is `--repo`, else the folder: run from a role folder with `--repo product`, or name
     both. Where `team.json`'s `product_github` and the repository's own `origin` name two GitHub repositories, the
     project's list is not read, and the answer says why. Where either names none, or there is no `team.json`, the list is
-    read and the answer says "not checked against this repository". The answer names the folder and the product.
+    read and the answer says "not checked against this repository". The answer says which folder it was, with the project's name and
+    product where known; the path, from the home folder where it can be, only where neither is.
   - The project folder is read as it stands, with nothing fetched. The answer names the project's commit, and says when
     the list or the page is not in the project's commits, has changes not committed, or when it could not tell. The same
     commits give the same answer only where it says none of these. A diff reads the one list for both of its sides.
