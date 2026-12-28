@@ -206,6 +206,48 @@ function onceBd(store) {
   };
 }
 
+// One reading of the tracker for a gate, which must tell a bead that is not there from one that could not be read, as
+// onceBd does not. bd is asked for the whole list at the first read; a bead the list does not hold, and every bead where
+// the list failed, is asked for by itself. A bead found, or known not to exist, is not asked for again; a read that
+// failed is. Read only: it has no write.
+function oneReading(store) {
+  if (store.oneReading) return store;
+  let all = null;
+  let tried = false;
+  let failed = null;
+  const seen = new Map(); // null: no such bead
+  const known = (id) => {
+    if (!tried) {
+      tried = true;
+      try { all = store.list({ all: true }) || []; for (const b of all) seen.set(b.id, b); } catch (err) { all = null; failed = err; }
+    }
+    return seen.has(id);
+  };
+  return {
+    oneReading: true,
+    lookup(id) {
+      if (known(id)) return seen.get(id) ? { bead: seen.get(id) } : { missing: true };
+      const r = lookupBead(store, id);
+      if (!r.error) seen.set(id, r.bead || null);
+      return r;
+    },
+    show(id) {
+      if (known(id)) return seen.get(id);
+      const b = store.show(id) || null; // null also for a read that failed, so it is not kept
+      if (b) seen.set(id, b);
+      return b;
+    },
+    // a list asked for later is tried again after one that failed: what it is for may refuse
+    list(o) {
+      const first = !tried;
+      known('');
+      if (all) return listed(all, o);
+      if (first) throw failed;
+      return store.list(o);
+    },
+  };
+}
+
 // bd held to a deadline, for a check inside a hook. A read that failed or ran out of time throws and sets missed: what
 // follows from it is no ground to refuse, and whoever asked says what was not checked, and why: null for want of time.
 const CALL_MS = 4000;
@@ -254,4 +296,4 @@ function namedBead(store, id, unchecked, notes) {
   try { return store.show(id); } catch (err) { notes.push({ id, unchecked, why: store.why }); [store.missed, store.why] = was; return null; }
 }
 
-module.exports = { namedBead, makeBd, onceBd, timedBd, listed, bdEnv, lookupBead, lookupProblem, readError, NOT_FOUND };
+module.exports = { namedBead, makeBd, onceBd, oneReading, timedBd, listed, bdEnv, lookupBead, lookupProblem, readError, NOT_FOUND };
