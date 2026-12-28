@@ -388,28 +388,42 @@ function impact({ repo, head, base = null, changes, at, ambiguous = [], every = 
     if (sv) { for (const x of sv.found) for (const o of where(x.program).owners) if (!own(o)) rest(o, { file: p, names: null, user: x.program, fn: null, line: x.line, service: x.name }); r.services.push(...sv.unread.map((n) => `${p}: ${n}`)); }
   }
   // who names a changed file, or may load it, by the one search of lib/named-by.js, and is no tie above: a path a tool
-  // rewrites (an alias, a package's name), a page, a path made at run time. Each that names it as a path is told; of the
-  // words that may be chance, of the paths made at run time and of its folder's name, the first and how many
+  // rewrites (an alias), a page, the name of the package it stands in, a path made at run time. Each that names it as a path
+  // is told; of the words that may be chance and of its folder's name, the first and how many. What may load by a name
+  // made at run time is told once for the answer, with the changed files it may load
   const inString = (map, x) => { if (C.langOf(x.file) !== 'js' || map.texts[x.file] === undefined) return true; const m = (map === base ? lookBase : lookHead).mask(x.file); return !m.ok || m.code[x.index] === '\u0001'; };
   const idle = (f) => { const x = where(f); return isTest(f) || x.kind === 'none' || (!x.owners.length && C.langOf(f) === 'doc') || x.kind.endsWith('test') || (x.owners.length > 0 && x.owners.every((o) => changed.has(o))); };
-  const mayUse = [];
+  const mayUse = []; const mayLoad = new Map();
   const unsure = (map, l) => {
     if (!l.length) return;
     const ask = map.files.filter((f) => !idle(f));
     const name = W.namers(map, l, ask); const reach = W.reachers(map, map === base ? lookBase : lookHead, ask.filter((f) => map.texts[f] !== undefined)); const before = map === base ? usersBefore : users;
     for (const p of l) {
       const seen = new Set([p, ...(before.get(p) || []).map((e) => e.from), ...[rests, shares, sames].flatMap((m) => [...m.values()].flat().filter((x) => x.file === p).map((x) => x.user))]);
-      const by = []; const chance = []; const loads = []; const near = [];
+      const by = []; const chance = []; const near = [];
       const put = (list, f, x) => { if (!seen.has(f)) { seen.add(f); list.push({ file: f, line: x.line(), how: x.how, owners: where(f).owners }); } };
       const names = name(p).filter((x) => !seen.has(x.file) && inString(map, x)).sort((x, y) => y.whole - x.whole || y.pathed - x.pathed); const sure = (x) => x.whole || x.pathed || (isCode(x.file) && C.langOf(x.file) !== 'js');
       for (const x of names) if (sure(x)) put(by, x.file, { line: x.line, how: x.whole ? 'names it' : 'names it without its ending' });
-      for (const x of reach(p).may) put(loads, x.from, { line: x.line, how: 'may load it by a name made at run time' });
+      // the surest first: one that has a piece of the path before one of which only the folder is told
+      for (const x of reach(p).may.sort((a, b) => (a.to.folder !== undefined) - (b.to.folder !== undefined))) if (!seen.has(x.from)) {
+        seen.add(x.from); if (!mayLoad.has(x.from)) mayLoad.set(x.from, { file: x.from, line: x.line(), owners: where(x.from).owners, blind: x.to.folder !== undefined, paths: [] });
+        mayLoad.get(x.from).paths.push(p);
+      }
       for (const x of names) put(chance, x.file, { line: x.line, how: 'holds its name as a word' });
       for (const x of name.folder(p).values()) put(near, x.file, { line: x.line, how: `names its folder ${x.folder}` });
       const known = (l) => [...l.filter((x) => x.owners.length), ...l.filter((x) => !x.owners.length)];
       by.splice(0, by.length, ...known(by));
-      for (const x of [loads, chance, near].map(known)) by.push(...(every ? x : x.slice(0, 1).map((y) => ({ ...y, others: x.length - 1 }))));
+      for (const x of [chance, near].map(known)) by.push(...(every ? x : x.slice(0, 1).map((y) => ({ ...y, others: x.length - 1 }))));
       if (by.length) mayUse.push({ path: p, by });
+    }
+    // by the name of its package, from outside of it: once for a package
+    const packOf = W.packages(map); const packs = new Map();
+    for (const p of l) { const k = packOf(p); if (k && k.name) { if (!packs.has(k.dir)) packs.set(k.dir, { ...k, paths: [] }); packs.get(k.dir).paths.push(p); } }
+    const held = W.find(map, [...packs.values()].map((k) => k.name), ask);
+    for (const k of packs.values()) {
+      const seen = new Set([...rests.values()].flat().filter((x) => k.paths.includes(x.file)).map((x) => x.user)); const by = [];
+      for (const x of held.get(k.name)) if (!seen.has(x.file) && (packOf(x.file) || {}).dir !== k.dir && !/[\w-]/.test(W.textOf(map, x.file)[x.index + k.name.length] || '') && inString(map, x)) { seen.add(x.file); by.push({ file: x.file, line: W.lineIn(W.textOf(map, x.file), x.index), how: `names its package ${k.name}`, owners: where(x.file).owners }); }
+      if (by.length) mayUse.push({ path: k.paths[0], ...(k.paths.length > 1 ? { paths: k.paths } : {}), package: k.name, by: [...by.filter((x) => x.owners.length), ...by.filter((x) => !x.owners.length)] });
     }
   };
   const live = changes.filter((x) => x.st !== 'planned' && !['none', 'outside', 'test', 'shared-test', 'proving-test'].includes(where(x.path).kind));
@@ -430,7 +444,7 @@ function impact({ repo, head, base = null, changes, at, ambiguous = [], every = 
     capabilities: caps.size,
     atLeast: r.unclaimed.length > 0,
     notSeen: {
-      unclaimed: r.unclaimed, briefsNamingNothing: r.briefs, readWhole: r.whole, services: r.services, wideData: [...r.wide].sort(), mayUse, unsearched: head.unread().left, tooLarge: [...lookHead.large].sort(), sharedUsers: [...r.sharedUsers].filter((f) => !r.shared.includes(f)).sort(),
+      unclaimed: r.unclaimed, briefsNamingNothing: r.briefs, readWhole: r.whole, services: r.services, wideData: [...r.wide].sort(), mayUse, mayLoad: [...mayLoad.values()].sort((a, b) => a.blind - b.blind || (b.owners.length > 0) - (a.owners.length > 0)).map(({ blind, paths, ...x }) => ({ ...x, paths: every ? paths : paths.slice(0, 1), ...(every || paths.length < 2 ? {} : { others: paths.length - 1 }) })), unsearched: head.unread().left, tooLarge: [...lookHead.large].sort(), sharedUsers: [...r.sharedUsers].filter((f) => !r.shared.includes(f)).sort(),
       commentsOnly: r.comments, documents: r.none, planned: r.planned, ambiguous, outside: r.outside,
       problems: [...new Set(Object.values(at).filter(Boolean).flatMap((x) => x.problems))],
       registers: [...new Set(Object.values(at).filter(Boolean).flatMap((x) => x.others || []))],
@@ -633,7 +647,8 @@ function impactText(r, all) {
   line('files where only comments or layout changed', s.commentsOnly);
   line('files that cannot be searched for a name', s.unsearched);
   const says = (x) => `${x.file}:${x.line}${x.owners.length ? ` of ${few(x.owners, 3, all)}` : ''} ${x.how}${x.others ? `, and so do ${x.others} more` : ''}`;
-  t += `   names it or may load it; not told whether it uses it (tests and documents left out): ${s.mayUse.length} of the changed files\n${cut(s.mayUse.map((m) => `${m.path} <- ${few(m.by.map(says), 5, all)}`), 12).map((x) => `      ${x}\n`).join('')}`;
+  t += `   names it or may load it; not told whether it uses it (tests and documents left out): ${new Set(s.mayUse.flatMap((m) => m.paths || [m.path])).size} of the changed files\n${cut(s.mayUse.map((m) => `${m.path}${m.paths ? ` and ${m.paths.length - 1} more of its package` : ''} <- ${few(m.by.map(says), 5, all)}`), 12).map((x) => `      ${x}\n`).join('')}`;
+  line('may load a changed file by a name made at run time, not told whether it does', s.mayLoad.map((x) => `${x.file}:${x.line}${x.owners.length ? ` of ${few(x.owners, 3, all)}` : ''} -> ${x.paths.join(' or ')}${x.others ? ` or ${x.others} more` : ''}`));
   line('files too large to read by function, taken whole', s.tooLarge);
   line('documents and version files, which belong to no capability', s.documents);
   line('planned files, not in the commit', s.planned);

@@ -634,7 +634,19 @@ test('one rule: a file is to be checked where any file of the commit names a fol
     assert.deepEqual([x.in, x.today, x.by.some((b) => b.startsWith(`${Object.keys(files)[0]}:`)), /names its folder (?:rep|src)/.test(x.how)], ['check', false, true, true], what);
   }
   // the path of one other thing in the folder, or a longer word, does not name the folder
-  assert.equal(left({ [R1]: RUN, 'jobs.json': '{"load":["src/rep/other.csv", "a-rep", "reps"]}' }).in, 'unnamed');
+  const one = { [R1]: RUN, 'src/rep/data.csv': 'a\n', 'src/rep/z.js': RUN };
+  for (const t of ['src/rep/data.csv', 'src/rep/data', 'src/rep/data.csv.', 'a-rep', 'reps']) assert.equal(left({ ...one, 'jobs.json': `{"load":["${t}"]}` }).in, 'unnamed', t);
+  // a path that goes on to the start of a name, or to nothing that stands there, names the folder
+  for (const [f, t] of [['jobs.json', '"src/rep/unit-*.js"'], ['jobs.json', '"src/rep/z*.js"'], ['ops/run.sh', 'node src/rep/repor?.js'], ['.github/workflows/a.yml', 'run: for f in src/rep/0*.sql; do x $f; done'], ['web/A.vue', '<script>load(`src/rep/z-${k}.js`)</script>'], ['src/other/n.js', "load('src/rep/z' + k + '.js');"], ['jobs.json', '"src/rep/gone.js"']]) {
+    const x = left({ ...one, [f]: `${t}\n` }); assert.deepEqual([x.in, x.today, x.by[0]], ['check', false, `${f}:1`], t); assert.match(x.how, /names its folder rep/, t);
+  }
+  // of two folders with one name, the one given with its parent that has no such thing is named, and not the other
+  const twin = (t) => left({ [R1]: RUN, 'src/other/rep/z.js': RUN, 'jobs.json': `"${t}"\n` }).in;
+  assert.deepEqual([twin('src/rep/z.js'), twin('src/other/rep/z.js')], ['check', 'unnamed']);
+  // its own folder handed over whole, by the index beside it that stays; a path from there to one file is none
+  const beside = (t) => { const x = left({ [R1]: RUN, 'src/rep/index.js': `${t}\n`, 'src/app.js': `${REQ}('./rep/index.js');\n` }); return [x.in, x.today, x.by[0]]; };
+  for (const t of ['all(__dirname);', 'all({ dirname: __dirname });', `for (const f of ${REQ}('fs').readdirSync(__dirname)) go(f);`, 'const at = __dirname;\nwalk(at);']) assert.deepEqual(beside(t), ['check', false, 'src/rep/index.js:1'], t);
+  assert.deepEqual(beside(`const path = ${REQ}('path');\nmodule.exports = [path.join(__dirname, 'x.csv'), path.dirname(__dirname)];`), ['unnamed', true, undefined]);
   // by its place: a short list
   for (const [f, text] of [['src/rep/all.d.ts', 'declare const X: number;\n'], ['src/rep/__mocks__/zzz.js', RUN], ['src/rep/management/commands/zzz.py', 'x = 1\n'], ['src/rep/migrations/zzz.py', 'x = 1\n']]) assert.match(left({ [f]: text }, f).how, /its framework loads it by its place/, f);
   assert.deepEqual([{}, { 'tsconfig.json': '{}' }].map((more) => left({ 'src/rep/zzz.ts': 'interface Window { x: number }\n', ...more }, 'src/rep/zzz.ts').in), ['unnamed', 'check']);
@@ -718,7 +730,7 @@ const PAIR = (more = {}, reg = {}) => ({
 const A1 = 'src/a/a.js';
 const nine = (t) => t.replace('return 1', 'return 9');
 // who may use a changed file and is not told: 'file <- user:line how'
-const told = (r) => r.notSeen.mayUse.flatMap((m) => m.by.map((x) => `${m.path} <- ${x.file}:${x.line} ${x.how}${x.others ? ` +${x.others}` : ''}`));
+const told = (r) => [...r.notSeen.mayUse.flatMap((m) => m.by.map((x) => `${m.path} <- ${x.file}:${x.line} ${x.how}${x.others ? ` +${x.others}` : ''}`)), ...r.notSeen.mayLoad.map((x) => `${x.paths.join()} <- ${x.file}:${x.line} may load it by a name made at run time${x.others ? ` +${x.others}` : ''}`)];
 const tell = (r) => [ids(r.changed), ids(r.restsOn), r.notSeen.commentsOnly, r.notSeen.readWhole];
 
 test('a change is read from the two commits: no attribute, setting or variable of the machine hides it', () => {
@@ -829,6 +841,18 @@ test('a page, a prompt or a data file reaches the code that opens it; what only 
   assert.deepEqual(page({ 'src/b/b.js': "import { f } from '#a/a.js';\nf();\n" }), ['src/a/a.js <- src/b/b.js:1 names it']);
   assert.deepEqual(page({ 'src/b/p.html': '<p>\n<script src="../a/a.js"></script>\n' }), ['src/a/a.js <- src/b/p.html:2 names it']);
   assert.deepEqual(page({ 'src/b/b.js': `module.exports = (n) => ${REQ}('../a/' + n).f();\n` }), ['src/a/a.js <- src/b/b.js:1 may load it by a name made at run time']);
+  // which is told once for the answer, whatever number of changed files it may load; the surest first
+  const run2 = repo(PAIR({ 'src/a/c.js': RUN, 'src/b/a0.js': `module.exports = (n) => ${REQ}(n);\n`, 'src/b/b.js': `module.exports = (n) => ${REQ}('../a/' + n).f();\n`, 'src/b/x.js': RUN }, { capabilities: [{ id: 'a', name: 'A', anchors: ['src/a/**'] }, { id: 'b', name: 'B', anchors: ['src/b/b.js', 'src/b/a0.js'] }, { id: 'c', name: 'C', anchors: ['src/b/x.js'] }] }));
+  const last = run2.commit({ [A1]: nine, 'src/a/c.js': '1;\n', 'src/b/x.js': '1;\n' }); const asks = ['impact', '--by-capability', '--diff', run2.base, last];
+  assert.deepEqual(json(run2.dir, ...asks).notSeen.mayLoad, [{ file: 'src/b/b.js', line: 1, owners: ['b'], paths: [A1], others: 1 }, { file: 'src/b/a0.js', line: 1, owners: ['b'], paths: ['src/b/x.js'] }]);
+  assert.match(run(run2.dir, ...asks).out, /\n {3}may load a changed file by a name made at run time, not told whether it does: 2 \(src\/b\/b\.js:1 of b -> src\/a\/a\.js or 1 more, src\/b\/a0\.js:1 of b -> src\/b\/x\.js\)\n/);
+  assert.deepEqual(json(run2.dir, ...asks, '--all').notSeen.mayLoad[0].paths, [A1, 'src/a/c.js']);
+  // the name of the package it stands in, where that is neither the file's nor its folder's: once for a package, from outside it
+  const pack = (text, more = {}) => { const reg = { capabilities: [{ id: 'a', name: 'A', anchors: ['packages/core/**'] }, { id: 'b', name: 'B', anchors: ['src/b/**'] }] };
+    return told(touch(repo({ '.delivery/features.json': PAIR({}, reg)['.delivery/features.json'], 'package.json': '{"name":"root"}', 'packages/core/package.json': '{"name":"@org/engine"}', 'packages/core/lib/x.js': PAIR()[A1], 'packages/core/lib/y.js': PAIR()[A1], 'packages/core/README': '@org/engine\n', 'src/b/b.js': text, ...more }), { 'packages/core/lib/x.js': nine, 'packages/core/lib/y.js': nine })); };
+  assert.deepEqual(pack("import { f } from '@org/engine';\nf();\n"), ['packages/core/lib/x.js <- src/b/b.js:1 names its package @org/engine']);
+  assert.deepEqual(pack("import { f } from '@org/engine/sub';\nf();\n").length, 1);
+  assert.deepEqual([pack("import '@org/engine-x';\n"), pack("// '@org/engine'\n"), pack("import '@org/engine';\n", { 'packages/core/package.json': '{"name":' })], [[], [], []], 'another package, a comment, a package that cannot be read');
   assert.deepEqual(page({ 'src/b/b.js': "walk('src/');\n", 'src/b/c.js': "walk('src/');\n" }), ['src/a/a.js <- src/b/b.js:1 names its folder src +1'], 'the first, and how many more');
   // not what stands above already, nor its own capability, a test or a document
   assert.deepEqual([told(touch(repo(PAIR()), { [A1]: nine })), page({ 'src/a/own.js': "x('../a/a.js');\n", 'src/b/b.test.js': "x('../a/a.js');\n", 'README.md': 'src/a/a.js\n' })], [[], []]);
