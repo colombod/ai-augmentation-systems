@@ -11,9 +11,12 @@ const C = require('./codemap.js');
 const N = require('./code-names.js');
 const S = require('./services.js');
 const W = require('./named-by.js');
+const { ASSET } = require('./feature-checks.js');
 
 const uniq = (l) => [...new Set(l)];
-const isDoc = (f) => (C.langOf(f) === 'doc' && !/\.(?:html?|mdx)$/i.test(f)) || /\.adoc$/i.test(f); // a web page runs what it loads
+// a text whose name has no ending: NOTICE and LICENSE by the list the feature checks keep, and others of that kind
+const isNotice = (f) => /(^|\/)[^./]+$/.test(f) && (ASSET.test(f) || /(^|\/)(?:README|CHANGELOG|HISTORY|COPYING|COPYRIGHT|LICENCE|AUTHORS|CONTRIBUTORS|MAINTAINERS|CONTRIBUTING|CODEOWNERS|CREDITS|THANKS|INSTALL|NEWS|TODO|VERSION)$/.test(f));
+const isDoc = (f) => isNotice(f) || (C.langOf(f) === 'doc' && !/\.(?:html?|mdx)$/i.test(f)) || /\.adoc$/i.test(f); // a web page runs what it loads
 const TEST_NAME = /\.(?:test|spec)\.[cm]?[jt]sx?$|(^|\/)(?:test_[^/]*|[^/]*_test)\.\w+$/;
 // a settings file that some program runs commands from; any other JSON is a list, read by code that is judged itself
 const RUN_LIST = /(^|\/)(?:package\.json|hooks\.json|settings(?:\.local)?\.json|\.mcp\.json|\.claude-plugin\/[^/]*\.json|(?:tasks|launch|crontab|vercel)\.json)$/;
@@ -23,7 +26,7 @@ const esc = (s) => s.replace(/[.$*+?^{}()|[\]\\]/g, '\\$&');
 
 // What stays and runs: code, a script, a compose or a unit file, a page of a framework, anything no rule here reads. A
 // text, a test, a log and a list kept as JSON do not run by themselves
-const runs = (map, f, isTest) => !isTest(f) && !TEST_NAME.test(f) && !isDoc(f) && !W.isRegister(f) && (!/\.jsonc?$/.test(f) || RUN_LIST.test(f)) && !/\.(?:csv|ndjson|jsonl|log|svg|png|jpe?g|gif|ico|lock|snap)$/i.test(f);
+const runs = (map, f, isTest) => !isTest(f) && !TEST_NAME.test(f) && !isDoc(f) && !W.isRegister(f) && (!/\.jsonc?$/.test(f) || RUN_LIST.test(f)) && !ASSET.test(f) && !/\.(?:jsonl|snap)$/i.test(f);
 
 // the unbroken path around text[a, b): { run, at }, without what a variable stands for
 function pathAt(text, a, b) {

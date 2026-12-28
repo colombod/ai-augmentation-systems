@@ -377,6 +377,13 @@ test('any other change of what a role may run is a change of the lane rule, in d
   assert.deepEqual(rule('not in the merge', (j) => { j.boss.push(runs('till.js', 'count')); })[1], []);
   assert.deepEqual(rule('the program does not know it', (j) => { j.boss.push(runs('till.js', 'count')); }, TOUCHED)[1], []);
   assert.deepEqual(rule('no program of ours', (j) => { j.boss.push({ first: 'git', sub: ['push'] }); }, COUNT)[1], []);
+  // "*" allows every command, whatever program and subcommand stand beside it
+  assert.deepEqual(rule('every command', (j) => { j.boss.push({ ...runs('till.js', 'count'), first: '*' }); }, COUNT)[1], []);
+  // a new second word after a command that was there; after a new one it is new
+  assert.deepEqual(rule('a second word', (j) => { j.boss.push(runs('till.js', 'record count')); }, COUNT)[1], []);
+  assert.deepEqual(laned({ [LANES]: lanes((j) => { j.boss.push(runs('till.js', 'count all')); }), [DRAWER]: verbs('show', 'record', 'count', 'all') }).leave, ['till.js count all for boss: till']);
+  // another name for a command that was there
+  for (const more of ["const ALIAS = { rec: 'record' };\n", "const ALIAS = { 'rec': 'record' };\n", "const NAMES = { record: 'rec' };\n", "const real = cmd === 'rec' ? 'record' : cmd;\n", "let c = cmd;\nif (cmd === 'rec') c = 'record';\n"]) assert.deepEqual(rule(more, (j) => { j.boss.push(runs('till.js', 'rec')); }, { [DRAWER]: (t) => `${t}${more}` })[1], []);
   // it was there before by another way: a group had leave for it, a file the program loads answers to it, a comment shows it run, the program had another name
   assert.deepEqual(rule('given before', (j) => { j.boss.push(runs('till.js', 'count')); }, COUNT, { [LANES]: `${JSON.stringify({ clerk: [runs('till.js', 'count')], boss: [] })}\n` })[1], []);
   assert.deepEqual(rule('answered elsewhere', (j) => { j.boss.push(runs('till.js', 'count')); }, { [DRAWER]: `${REQ}('./verbs.js');\n${verbs('count')}` }, { [DRAWER]: `${REQ}('./verbs.js');\n`, 'shop/src/verbs.js': 'module.exports = { count: () => 1 };\n' })[1], []);
@@ -682,6 +689,8 @@ test('a word in a manifest holds no file: a keyword, a description or any bare w
 });
 
 test('a file that only a keyword, a text, a test or the capability itself names goes with it', () => {
+  for (const f of ['NOTICE', 'LICENSE', 'docs/COPYING', '.gitignore', 'CODEOWNERS']) { const r = taken({ [f]: 'Used in: skills/bread, templates/bread.md and scripts/till.js.\n' }); assert.deepEqual(r.held, [], f); if (f !== '.gitignore') assert.ok(r.edits.some((e) => e.file === f && e.kind === 'text'), `${f} is a text to edit`); }
+  assert.deepEqual(heldOf({ Procfile: 'web: node scripts/till.js\n' }), { 'scripts/till.js': ['Procfile:1'] }, 'and one that runs is none');
   // the folder of a path in pieces is that folder, and not a text of the same name
   const more = { '.claude-plugin/plugin.json': '{"name": "shop", "keywords": ["milk", "bread"]}', 'README.md': 'See bread.md.\n', 'scripts/till.js': `const p = ${REQ}('path');\nconst F = p.join(__dirname, '..', 'skills', 'bread', 'SKILL.md');\n${REQ}('fs').readFileSync(F);\nconsole.log(process.argv.length);\n`, 'scripts/x.test.js': "read('templates/bread.md');\n" };
   assert.deepEqual(heldOf(more), {});
@@ -698,6 +707,9 @@ test('every document that names one of its commands is told in D, also where the
   assert.deepEqual(r.documents.map((x) => `${x.file}:${x.line} ${x.command}`), ['.delivery/reviews/r.md:1 /shop:bread', 'README.md:2 /shop:bread', 'README.md:3 till.js', 'docs/a.md:1 oven.js bake', 'docs/c.html:1 /shop:bread', 'docs/d.md:1 /slice', 'skills/milk/SKILL.md:2 /shop:bread']);
   const { out } = run(fx.dir, 'retire', '--by-capability', 'bread');
   assert.match(out, /\nD\. [^\n]*\n {3}Documents that name its commands, read each \(6\):\n {6}README\.md:2, 3 \/shop:bread, till\.js\n[\s\S]*\n {6}\.delivery\/reviews\/r\.md:1 \/shop:bread\nE\./);
+  // a document of its own that stays is told too, and one that goes is not
+  const both = { '.claude/commands/slice.md': '# Slice\nThen /shop:bread.\n' }; const said = (m) => taken({ ...both, ...m }).documents.filter((x) => x.command === '/shop:bread').map((x) => x.file);
+  assert.deepEqual([said({}), said({ 'src/a.js': "read('../.claude/commands/slice.md');\n" })], [[], ['.claude/commands/slice.md']]);
   assert.match(run(repo(KEYS()).dir, 'retire', '--by-capability', 'bread').out, /\n {3}Documents that name its commands, read each \(0\): none\nE\./);
 });
 

@@ -152,4 +152,4 @@ function required(dir, base, head, opts = {}) {
   return { checks: wanted.filter((id) => checks[id]).flatMap((id) => checks[id].map((command) => ({ id, command }))), unchecked: [...hit].filter((id) => !checks[id]), unplaced, all, notRun, always: [...new Set(sides.flatMap((x) => [...x.always]))].flatMap((id) => checks[id].map((command) => ({ id, command }))), reached: [...hit] };
 }
 
-module.exports = { declaredChecks, union, start, changedBetween, reachBetween, required };
+module.exports = { ASSET, declaredChecks, union, start, changedBetween, reachBetween, required };

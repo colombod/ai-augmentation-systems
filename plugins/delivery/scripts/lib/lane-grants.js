@@ -73,10 +73,11 @@ function grants(before, after, isNew = () => false) {
 }
 
 // Whether a change makes the command a row names, as grants asks it: (row, sub) -> true only where all is seen of
-//   its program is one file under the folder of the list, and among the files changed;
+//   it is run by node, and its program is one file under the folder of the list, and among the files changed;
 //   the program, as it stands now, handles the word: a name in its code, or a string of its own;
-//   before, no group allowed it by name, and the program was not there or its text did not hold the word outside a
+//   before, no group allowed it by name, and the program was not there or its text did not hold the first word outside a
 //   comment, nor a comment that shows it run; nor did a file it loads have it as a string of its own or a key;
+//   the word is not only another name for a command the program had;
 //   a program that is new is no old one under another name: less than half of its lines stood in one file beside it.
 // list: the file; base, head: maps; changed(path): is it in the diff; loads(path): the files it loaded before;
 // mask(map, path): its code without comments and strings, or null
@@ -97,17 +98,29 @@ function newCommands({ list, base, head, changed, loads, mask }) {
     }
     return renamed.get(f);
   };
+  // whether the program knows the word only as another name of a command it had: { rec: 'record' }, cmd === 'rec' ? 'record'
+  const alias = (f, w) => {
+    if (base.texts[f] === undefined) return false;
+    const t = spoken(head, f); const was = spoken(base, f); const q = w.replace(/[.$*+?^{}()|[\]\\]/g, '\\$&');
+    const all = [...t.matchAll(new RegExp(`(['"\`])${q}\\1|(?<![\\w$.'"\`-])${q}(?=\\s*:)`, 'g'))];
+    const old = (x) => Boolean(x) && x !== w && word(x).test(was);
+    return all.length > 0 && all.every((m) => {
+      const to = /^\s*(?::|\?|\)\s*\{?\s*(?:return\b|[\w$.]+\s*=(?!=)))\s*(['"`])([\w-]+)\1/.exec(t.slice(m.index + m[0].length, m.index + m[0].length + 120));
+      const from = /(?:(['"`])([\w-]+)\1|(?<![\w$.])([\w$]+))\s*:\s*$/.exec(t.slice(Math.max(0, m.index - 80), m.index));
+      return old(to && to[2]) || old(from && (from[2] || from[3]));
+    });
+  };
   return (r, sub) => {
-    if (typeof sub !== 'string' || !sub.trim() || typeof r.arg_prefix !== 'string') return false;
+    if (typeof sub !== 'string' || !sub.trim() || typeof r.arg_prefix !== 'string' || r.first !== 'node') return false; // "*" allows every command
     const f = path.join(root, r.arg_prefix.replace(/^\$\{[^}]*\}\//, ''));
     if (!changed(f) || head.texts[f] === undefined) return false;
     if (Object.values(old).flat().some((x) => x.arg_prefix === r.arg_prefix && (subs(x) || []).includes(sub))) return false;
-    const words = sub.trim().split(/\s+/);
-    if (!words.every((w) => handles(head, f, w))) return false;
+    const words = sub.trim().split(/\s+/); const [w] = words; // a new second word after an old command is that command's
+    if (!words.every((x) => handles(head, f, x)) || alias(f, w)) return false;
     if (base.texts[f] === undefined) return !wasAnother(f);
     const t = spoken(base, f);
     const shown = (w) => new RegExp(`${path.basename(f).replace(/\./g, '\\.')}["'\`]?\\s+${w.replace(/[.$*+?^{}()|[\]\\]/g, '\\$&')}(?![\\w-])`).test(base.texts[f]);
-    return words.some((w) => !word(w).test(t) && !shown(w) && !loads(f).some((g) => base.texts[g] !== undefined && (literal(base.texts[g], w) || new RegExp(`(?<![\\w.-])${w.replace(/\W/g, '\\$&')}\\s*:`).test(mask(base, g) || ''))));
+    return !word(w).test(t) && !shown(w) && !loads(f).some((g) => base.texts[g] !== undefined && (literal(base.texts[g], w) || new RegExp(`(?<![\\w.-])${w.replace(/\W/g, '\\$&')}\\s*:`).test(mask(base, g) || '')));
   };
 }
 

@@ -220,7 +220,7 @@ function retire(map, cmp, id, { register = null } = {}) {
     shared: [...shared, ...part].map((f) => ({ file: f, with: place.get(f).owners.filter((o) => o !== id), functions: uniq(mineIn(f).map((u) => u.name)) })),
     sharedTests: map.files.filter((f) => place.get(f).testOf.length > 1 && place.get(f).testOf.includes(id)),
     records, open: E.openPlans(map, records),
-    documents: E.naming(map, { files: [...own, ...shared, ...part], whole: (f) => place.get(f).whole.includes(id), parts: [...shared, ...part].flatMap((f) => mineIn(f).map((u) => ({ file: f, name: u.name }))), isProgram: program, skip: (f) => own.has(f) || isTest(f) || W.isRegister(f) }),
+    documents: E.naming(map, { files: [...own, ...shared, ...part], whole: (f) => place.get(f).whole.includes(id), parts: [...shared, ...part].flatMap((f) => mineIn(f).map((u) => ({ file: f, name: u.name }))), isProgram: program, skip: (f) => gone.has(f) || isTest(f) || W.isRegister(f) }),
     notSeen: { unread: files.filter((f) => isCode(f) && !look(f)), unclaimed: map.files.filter((f) => place.get(f).kind === 'unclaimed'), blind: map.blind.length, unsearched: map.unread().left },
   };
 }
