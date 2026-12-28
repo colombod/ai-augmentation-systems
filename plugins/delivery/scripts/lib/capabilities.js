@@ -27,6 +27,7 @@ const U = require('./code-uses.js');
 const S = require('./services.js');
 const T = require('./capability-ties.js');
 const W = require('./named-by.js');
+const J = require('./lane-grants.js');
 
 // a test by its place or its name, in the languages the map reads
 const isTest = (f) => /(^|\/)(tests?|__tests__)\//.test(f) || /(^|\/)(test_[^/]*\.py|[^/]*_test\.(?:py|go)|conftest\.py)$|\.(test|spec)\.[cm]?[jt]sx?$/.test(f);
@@ -52,6 +53,32 @@ function parseRegister(text, where) {
   try { reg = JSON.parse(text); } catch (err) { return { missing: `${where} cannot be read (${err.message.split('\n')[0]})`, broken: true }; }
   if (!reg || !Array.isArray(reg.capabilities) || !reg.capabilities.length) return { missing: `${where} names no capabilities` };
   return { reg, where, root: isText(reg.root) ? reg.root : '' };
+}
+
+// The form a project keeps beside its page has no names (lib/capability-project.js): given to --register it is told once
+// what to give instead, or null for the product's own form
+function projectForm(reg, file) {
+  if (reg.capabilities.some((c) => c && isText(c.name))) return null;
+  const { LIST } = require('./capability-project.js'); const at = file.split(path.sep).join('/');
+  const folder = at === LIST ? '.' : at.endsWith(`/${LIST}`) ? file.slice(0, -LIST.length - 1) || '/' : '<the project\'s folder>';
+  return `${file} names none of its capabilities: it is the form a project keeps beside its page, where the names come from the page. --register reads the product's own form. Use --project ${folder}, or neither from a folder of that project`;
+}
+
+// Where the commit read stands against the main branch, as this folder last fetched it: { commit, main, behind, ahead, here },
+// the two counts null where they cannot be told; null at the tip of main, or where no main is known. Nothing is fetched
+function offMain(repo, sha) {
+  const git = (...args) => { try { return String(C.git(repo, args)).trim(); } catch (err) { return ''; } };
+  const main = [git('symbolic-ref', '--quiet', 'refs/remotes/origin/HEAD'), 'refs/remotes/origin/main', 'refs/remotes/origin/master', 'refs/heads/main', 'refs/heads/master'].find((x) => x && git('rev-parse', '--verify', '--quiet', `${x}^{commit}`));
+  const tip = main && git('rev-parse', '--verify', '--quiet', `${main}^{commit}`); if (!tip || tip === sha) return null;
+  const known = git('rev-parse', '--is-shallow-repository') === 'false' && git('merge-base', tip, sha);
+  const n = known ? git('rev-list', '--left-right', '--count', `${tip}...${sha}`).split(/\s+/).map(Number) : [];
+  return { commit: sha, main: main.replace(/^refs\/(?:remotes|heads)\//, ''), behind: n.length === 2 ? n[0] : null, ahead: n.length === 2 ? n[1] : null, here: git('rev-parse', 'HEAD') === sha };
+}
+function offMainText(x) {
+  if (!x) return '';
+  const n = (k, way) => (k ? [`${k} commit${k === 1 ? '' : 's'} ${way}`] : []);
+  const far = x.behind === null ? `not on ${x.main}` : `${[...n(x.behind, 'behind'), ...n(x.ahead, 'ahead of')].join(' and ')} ${x.main}`;
+  return `${x.here ? 'The product folder stands at' : 'The commit read is'} ${x.commit.slice(0, 12)}, ${far}${x.main.startsWith('origin/') ? ' as last fetched' : ''}: what looks wrong in the list may only be that\n`;
 }
 
 // who a path belongs to
@@ -219,16 +246,20 @@ function namedIn(text, map, where) {
 
 const STANDING = 'never read: sessions, hooks and programs started by a command in a text or a string; what a changed prompt makes an agent do; data one part writes and another reads where the name is made at run time or the language is not JavaScript or TypeScript; programs started by a path made at run time; other repositories';
 // how often it was right, on merges it was not tuned on (docs/reference.md, The map by capability)
-const MEASURED = ['measured on merges of two products it was not tuned on, against a careful reading by hand: it found about 97 in 100 of what a change altered (34 of 35) and about 4 in 5 of what it could break one step away (58 of 73); about 4 in 10 of the names it gave for the delivery plugin were beyond what the reader found (44 of 116), 2 in 10 for the other product (9 of 46)',
+const MEASURED = ['measured on merges of two products it was not tuned on, against a careful reading by hand: it found about 97 in 100 of what a change altered (34 of 35) and about 4 in 5 of what it could break one step away (59 of 73); about 4 in 10 of the names it gave for the delivery plugin were beyond what the reader found (44 of 117), 2 in 10 for the other product (9 of 46)',
   'an answer that names nothing never means that nothing is affected'];
 
 // What a change touches. The register is read at the base for what stood there, so that a change cannot take a file out
 // of its own answer, and at the head for what the change adds or is the first to claim.
 //   head, base: maps (base null for a list of paths: there is no diff to read lines from)
-//   changes: [{ st: 'A' | 'M' | 'D' | 'T' | 'named' | 'planned', path }]
+//   changes: [{ st: 'A' | 'M' | 'D' | 'T' | 'named' | 'planned', path, fns, says }]; the last two kinds come from a story
+//   or a list of files, which name files and not lines: nothing they lead to is certain. fns: the functions of the file it
+//   names as `file.js#fn`, says: other names its row holds
+//   ids: the capabilities a story names by id
 //   at: { head, base } compiled registers, either may be null; every: tell all that may use it, not the first of each kind
-function impact({ repo, head, base = null, changes, at, ambiguous = [], every = false }) {
+function impact({ repo, head, base = null, changes, at, ambiguous = [], every = false, ids = [] }) {
   const st = new Map(changes.map((c) => [c.path, c.st]));
+  const plan = new Map(changes.filter((c) => c.st === 'named' || c.st === 'planned').map((c) => [c.path, c]));
   const NOBODY = { kind: 'outside', owners: [], testOf: [], whole: [], fns: [], of: () => [], inText: () => [] };
   const claimed = (x) => x && !['unclaimed', 'outside'].includes(x.kind);
   const known = new Map();
@@ -263,7 +294,7 @@ function impact({ repo, head, base = null, changes, at, ambiguous = [], every = 
   // could not, another program runs it, or git shows no line of a change it reports
   const shebang = (t) => (t.startsWith('#!') ? t.split('\n', 1)[0] : '');
   const told = new Map();
-  const unitsOf = (p) => { if (!told.has(p)) told.set(p, both(p) && C.langOf(p) === 'js' && !modes.has(p) && shebang(base.texts[p]) === shebang(head.texts[p]) && changedLines(patches.get(p)) ? N.changedUnits(lookBase(p), lookHead(p), linesOf(p)) : null); return told.get(p); };
+  const unitsOf = (p) => { if (!told.has(p)) told.set(p, plan.has(p) ? (plan.get(p).fns || []).length ? N.namedUnits(lookHead(p), (n) => plan.get(p).fns.some((g) => nameRe(g).test(n))) : null : both(p) && C.langOf(p) === 'js' && !modes.has(p) && shebang(base.texts[p]) === shebang(head.texts[p]) && changedLines(patches.get(p)) ? N.changedUnits(lookBase(p), lookHead(p), linesOf(p)) : null); return told.get(p); };
   const nothing = (cu) => cu && !cu.units.length && !cu.exported.size && !cu.load;
   const briefs = base ? patchesOf(repo, base.sha, head.sha, changes.filter((x) => where(x.path).kind === 'shared' && isProse(x.path)).map((x) => x.path), WORDS) : new Map();
 
@@ -278,6 +309,14 @@ function impact({ repo, head, base = null, changes, at, ambiguous = [], every = 
     for (const n of cu.exported) x.exported.add(n);
     for (const n of cu.known) x.known.add(n);
     return x;
+  };
+
+  // The list of the commands a role may run: what the change gives or takes, in words, and whose program each row names,
+  // Map(id -> [words]). null for any other file, and for one that came or went whole
+  const grantsOf = (p, pl) => {
+    if (!J.isGrants(p) || !both(p) || !pl.whole.length) return null;
+    const l = J.grants(base.texts[p], head.texts[p]); const by = namedIn(l.map((x) => x.row).join('\n'), head, where);
+    return { says: l.map((x) => x.says), by };
   };
 
   // everyone who uses what changed in a file, one step. cu: its changed functions, or null for the whole file
@@ -346,12 +385,15 @@ function impact({ repo, head, base = null, changes, at, ambiguous = [], every = 
       if (!hit.size) r.briefs.push(p);
       continue;
     }
+    // every change of that list changes what a role may run: its owner is changed, and the command a row names is wired anew
+    const grants = s === 'M' ? grantsOf(p, pl) : null;
+    if (grants) for (const [o, w] of grants.by) if (!pl.whole.includes(o)) put(named, o, { file: p, words: w, of: pl.whole });
     const map = s === 'D' ? base : head; const look = map === base ? lookBase : lookHead;
     const cu = unitsOf(p);
     if (nothing(cu)) { r.comments.push(p); continue; }
     if (!cu && s !== 'A' && s !== 'planned' && !isProse(p)) r.whole.push(p);
     // whose the changed functions are. One the change adds, and the list at the base does not name, is the head's to claim
-    const fresh = cu && at.head && at.base ? new Set(cu.units.filter((u) => u.names.length && !lookBase(p).units.some((x) => x.name === u.name)).map((u) => u.name)) : new Set();
+    const fresh = cu && at.head && at.base && !plan.has(p) ? new Set(cu.units.filter((u) => u.names.length && !lookBase(p).units.some((x) => x.name === u.name)).map((u) => u.name)) : new Set();
     const ownersOf = (u) => { const l = pl.of(u); if (!fresh.has(u.name)) return l; const h = at.head.place(p); return h.fns.length ? h.of(u) : l; };
     const mine = new Map(); let ground = pl.kind === 'shared';
     if (!cu || !cu.units.length) for (const o of pl.inText(look(p))) mine.set(o, new Set());
@@ -364,7 +406,9 @@ function impact({ repo, head, base = null, changes, at, ambiguous = [], every = 
     // only what the file brings in, or a loose line, changed: nobody's in particular
     if (cu && !mine.size && !ground) for (const o of pl.whole.length ? pl.whole : pl.owners) mine.set(o, new Set());
     if (ground) r.shared.push(p);
-    for (const [o, fns] of mine) put(changed, o, { file: p, fns: [...fns], unsure: !fns.size && mine.size > 1 });
+    // a function the story names in the row of the file, and whose part it is
+    const says = new Map(); if (plan.has(p) && look(p)) for (const u of look(p).units) for (const n of (plan.get(p).says || []).filter((x) => u.names.includes(x))) for (const o of pl.of(u)) says.set(o, uniq([...(says.get(o) || []), n]));
+    for (const [o, fns] of mine) put(changed, o, { file: p, fns: [...fns], unsure: !fns.size && mine.size > 1, says: says.get(o) || (plan.has(p) ? [...fns] : []), ...(grants ? { grants: grants.says } : {}) });
     const own = (o) => mine.has(o);
     if (isProse(p)) { followUsers(map, look, p, null, own, new Set([p]), null); continue; }
 
@@ -377,7 +421,8 @@ function impact({ repo, head, base = null, changes, at, ambiguous = [], every = 
         if (uses.length) for (const o of ownersOf(u)) if (!own(o)) rest(o, { file: p, names: uses, user: p, fn: u.name, line: u.start });
       }
       const { before, after } = linesOf(p); const inside = (l) => (n) => l.some(([a, b]) => n >= a && n <= b);
-      for (const x of ties.shares(p, [[lookBase(p), inside(before)], [lookHead(p), inside(after)]], cu, tie(shares, own))) r.wide.add(x);
+      const sides = plan.has(p) ? [[lookHead(p), inside(cu.units.map((u) => [u.start, u.end]))]] : [[lookBase(p), inside(before)], [lookHead(p), inside(after)]];
+      for (const x of ties.shares(p, sides, cu, tie(shares, own))) r.wide.add(x);
       ties.sameFile(p, cu, ownersOf, tie(sames, own));
     } else if (s !== 'D' && lookHead(p)) {
       // a new file, a file only named, or one whose changes cannot be told: all that it writes
@@ -393,7 +438,7 @@ function impact({ repo, head, base = null, changes, at, ambiguous = [], every = 
   // is told; of the words that may be chance and of its folder's name, the first and how many. What may load by a name
   // made at run time is told once for the answer, with the changed files it may load
   const inString = (map, x) => { if (C.langOf(x.file) !== 'js' || map.texts[x.file] === undefined) return true; const m = (map === base ? lookBase : lookHead).mask(x.file); return !m.ok || m.code[x.index] === '\u0001'; };
-  const idle = (f) => { const x = where(f); return isTest(f) || x.kind === 'none' || (!x.owners.length && C.langOf(f) === 'doc') || x.kind.endsWith('test') || (x.owners.length > 0 && x.owners.every((o) => changed.has(o))); };
+  const idle = (f) => { const x = where(f); return isTest(f) || (W.isRecord(f) && !['own', 'shared'].includes(x.kind)) || x.kind === 'none' || (!x.owners.length && C.langOf(f) === 'doc') || x.kind.endsWith('test') || (x.owners.length > 0 && x.owners.every((o) => changed.has(o))); };
   const mayUse = []; const mayLoad = new Map();
   const unsure = (map, l) => {
     if (!l.length) return;
@@ -433,8 +478,13 @@ function impact({ repo, head, base = null, changes, at, ambiguous = [], every = 
   const order = [...caps.keys()];
   const sorted = (m, f) => [...m].sort((a, b) => order.indexOf(a[0]) - order.indexOf(b[0])).map(([id, v]) => one(id, f(v)));
   const direct = new Set(changed.keys());
+  // edited for certain where one file of it is in the diff; what only a story or a list of files names may be changed
+  const edited = (l) => l.some((x) => !plan.has(x.file));
+  const row = (l) => ({ files: l.map((x) => x.file), functions: Object.fromEntries(l.filter((x) => x.fns.length).map((x) => [x.file, x.fns])), unsure: l.filter((x) => x.unsure).map((x) => x.file), ...(l.some((x) => x.grants) ? { grants: l.flatMap((x) => x.grants || []) } : {}) });
+  const those = (want) => sorted(new Map([...changed].filter(([, l]) => edited(l) === want)), (l) => ({ ...row(l), ...(edited(l) && l.some((x) => plan.has(x.file)) ? { onlyNamed: l.filter((x) => plan.has(x.file)).map((x) => x.file) } : {}), ...(want ? {} : { saidBy: { id: false, names: uniq(l.flatMap((x) => x.says)) } }) })).map((x) => ({ ...x, tests: tested.get(x.id) || [] }));
   const out = {
-    changed: sorted(changed, (l) => ({ files: l.map((x) => x.file), functions: Object.fromEntries(l.filter((x) => x.fns.length).map((x) => [x.file, x.fns])), unsure: l.filter((x) => x.unsure).map((x) => x.file) })).map((x) => ({ ...x, tests: tested.get(x.id) || [] })),
+    changed: those(true),
+    ...(plan.size ? { mayBeChanged: those(false).map((x) => ({ ...x, saidBy: { ...x.saidBy, id: ids.includes(x.id) } })) } : {}),
     testsChanged: sorted(new Map([...tested].filter(([id]) => !direct.has(id))), (files) => ({ files })),
     named: sorted(named, (by) => ({ by })),
     shared: r.shared, sharedTests: r.sharedTests,
@@ -453,7 +503,7 @@ function impact({ repo, head, base = null, changes, at, ambiguous = [], every = 
     },
   };
   // the tests of every tier; the proving tools changed: all of them
-  const tiers = new Set([...out.changed, ...out.testsChanged, ...out.named, ...out.restsOn, ...out.sharesData, ...out.sameFile].map((x) => x.id));
+  const tiers = new Set([...out.changed, ...(out.mayBeChanged || []), ...out.testsChanged, ...out.named, ...out.restsOn, ...out.sharesData, ...out.sameFile].map((x) => x.id));
   const kinds = head.files.map((f) => [f, where(f)]).filter(([f, x]) => x.testOf.length || x.kind.endsWith('test'));
   const all = out.proving.length > 0;
   const ground = out.shared.length + out.sharedTests.length > 0;
@@ -502,7 +552,7 @@ function relations(map, cmp) {
     });
   };
   for (const [from, es] of map.edges) {
-    if (isTest(from) || !place.get(from).owners.length) continue;
+    if (isTest(from) || !place.get(from).owners.length || (W.isRecord(from) && !place.get(from).whole.length)) continue;
     for (const e of es) {
       // a command a prompt or a settings file names is a tie; a document it names is not
       if (e.kind === 'mention' && !isCode(e.to)) continue;
@@ -546,8 +596,14 @@ function main(o, repo, write, { storyPaths, readText, cwd = process.cwd(), env =
     return { ...cmp, where: r.where, others: r.others || [] };
   };
   try {
-    if (o.register) outside = parseRegister(readText(o.register), o.register);
+    if (o.register) {
+      outside = parseRegister(readText(o.register), o.register);
+      const why = outside.reg && projectForm(outside.reg, o.register);
+      if (why) { write(say({ error: 'project-form', why }) || `map.js: refused: ${why}\n`); return 1; }
+    }
     const head = load(o.diff ? o.diff[1] || o.at : o.at);
+    // a head somebody named for a diff is a commit of their choice, not where the folder happens to stand
+    const off = o.diff && o.diff[1] ? null : offMain(repo, head.sha); const field = off ? { offMain: off } : {};
     let changes = []; let base = null;
     if (o.diff) base = load(o.diff[0], { near: (sha) => { changes = changesOf(repo, sha, head.sha); return { map: head, changed: new Set(changes.map((x) => x.path)) }; } });
     // the product's own list comes first, at either commit; the project's beside the page is for a product with none
@@ -560,45 +616,70 @@ function main(o, repo, write, { storyPaths, readText, cwd = process.cwd(), env =
       else if (o.project && own.every((r) => r.missing && !r.broken)) outside = { missing: `${own[0].missing}, and the project named has no ${P.LIST}` };
     }
     const h = registerAt(head); const b = base ? registerAt(base) : null;
-    if (h.broken || (h.missing && (!b || b.missing))) { write(say({ sha: head.sha, error: 'no-capabilities', why: h.missing }) || `map.js: refused: ${NONE(h.missing)}`); return 1; }
+    if (h.broken || (h.missing && (!b || b.missing))) { write(say({ sha: head.sha, error: 'no-capabilities', why: h.missing, ...field }) || `map.js: refused: ${NONE(h.missing)}${offMainText(off)}`); return 1; }
+    h.offMain = off;
 
     if (o.cmd !== 'impact') h.where += notRead;
     if (o.cmd === 'capabilities') {
       const s = { ...survey(head, h), ...(outside && outside.rowsWithoutEntry ? { rowsWithoutEntry: outside.rowsWithoutEntry } : {}), unnamed: require('./capability-retire.js').unnamed(head, h), tooLarge: [...U.reader(head).large].sort() };
       const bad = s.unclaimed.length + s.dead.length + s.problems.length > 0;
-      write(say({ register: h.where, ...s, ok: !bad }) || surveyText(s, h, o.all));
+      write(say({ register: h.where, ...field, ...s, ok: !bad }) || surveyText(s, h, o.all));
       return o.check && bad ? 1 : 0;
     }
     if (o.cmd === 'retire') {
       const R = require('./capability-retire.js');
-      const r = R.retire(head, h, o.paths[0]);
+      const r = R.retire(head, h, o.paths[0], { register: outside ? null : readRegister(head).path });
       if (r.error) { write(say(r) || `map.js: refused: ${r.error}\n`); return 1; }
-      write(say({ register: h.where, ...r, always: STANDING }) || R.text(r, { list: listLine(h), all: o.all, few, always: STANDING }));
+      write(say({ register: h.where, ...field, ...r, always: STANDING }) || R.text(r, { list: listLine(h), all: o.all, few, always: STANDING }));
       return 0;
     }
-    if (o.cmd === 'relations') { const r = relations(head, h); write(say({ register: h.where, ...r }) || relationsText(r, h, o.all)); return 0; }
+    if (o.cmd === 'relations') { const r = relations(head, h); write(say({ register: h.where, ...field, ...r }) || relationsText(r, h, o.all)); return 0; }
 
     const ambiguous = [];
     const listed = new Set(changes.map((x) => x.path));
-    let paths = o.paths;
-    if (o.story) paths = paths.concat(storyPaths(readText(o.story)));
-    for (const p of paths) {
+    let asked = o.paths.map((p) => ({ path: p, says: [] })); let ids = [];
+    if (o.story) { const text = readText(o.story); asked = asked.concat(storyRows(text, storyPaths(text))); ids = idsIn(text, [h, b].filter((x) => x && x.caps).flatMap((x) => x.caps.map((c) => c.id))); }
+    const paths = asked.map((x) => x.path);
+    for (const { path: named, says } of asked) {
+      // "file.js#fn, other" names functions of it, unless a file is called so
+      const cut = named.indexOf('#'); const some = cut > 0 && !head.files.includes(named);
+      const p = some ? named.slice(0, cut) : named; const fns = some ? named.slice(cut + 1).split(',').map((x) => x.trim()).filter(Boolean) : [];
       const c = F.canonicalPath(head, p);
       if (c && c.ambiguous) { ambiguous.push({ path: p, candidates: c.ambiguous }); continue; }
       const one = c ? { st: 'named', path: c.path } : { st: 'planned', path: path.posix.normalize(p).replace(/^\.\//, '') };
-      if (!listed.has(one.path)) { listed.add(one.path); changes.push(one); }
+      if (!listed.has(one.path)) { listed.add(one.path); changes.push({ ...one, fns, says }); continue; }
+      // the same file in two rows: all that either names, or all of it where one names no function
+      const same = changes.find((x) => x.path === one.path); if (same.fns) { same.fns = same.fns.length && fns.length ? [...same.fns, ...fns] : []; same.says = [...same.says, ...says]; }
     }
     if (!base && !paths.length) { write('map.js: impact needs paths, --diff or --story\n'); return 2; }
     const at = { head: h.missing ? null : h, base: b && !b.missing ? b : null };
-    const r = impact({ repo, head, base, changes, at, ambiguous, every: o.all });
+    const r = impact({ repo, head, base, changes, at, ambiguous, every: o.all, ids });
     const from = !base || outside ? (h.where || b.where) : at.base && at.head ? `${b.where}, and for what the change adds at ${head.sha}` : at.base ? `${b.where}; the head has none (${h.missing})` : `${h.where}; ${b.broken ? `the base's is malformed: ${b.missing}` : 'the base has none'}`;
-    const full = { sha: head.sha, base: base ? base.sha : null, register: from + notRead, draft: (at.head || at.base).draft, files: changes.length, ...r };
+    const full = { sha: head.sha, base: base ? base.sha : null, register: from + notRead, ...field, draft: (at.head || at.base).draft, files: changes.length, ...(r.mayBeChanged ? { basis: `${o.story ? 'a story' : 'a list of files'}, which names files and not lines` } : {}), ...r };
     write(say(full) || impactText(full, o.all));
     return 0;
   } catch (err) { write(`map.js: refused: ${err.message}\n`); return 1; }
 }
 
-const listLine = (x) => `List: ${x.register || x.where}${x.draft ? `\nThe list is a DRAFT: ${x.draft}` : ''}\n`;
+// The rows of a story's table of files: { path, says: the names in the words beside it }. A name in a part of the
+// sentence that says it stays, or that it only uses the other, is no name of what will change
+const KEPT = /\b(?:stays?|stay(?:ing)?|unchanged|untouched|as it is|as they are|not chang\w*|never chang\w*|rests? on|reads?|calls?|uses?)\b/i;
+function storyRows(text, paths) {
+  return paths.map((p) => {
+    const said = text.split('\n').filter((l) => l.startsWith('|') && l.includes(`\`${p}\``)).map((l) => l.slice(l.indexOf(`\`${p}\``) + p.length + 2)).join(' ; ');
+    const parts = said.split(/[;:|]|\.\s|,\s/).filter((x) => !KEPT.test(x));
+    return { path: p, says: uniq(parts.flatMap((x) => [...x.matchAll(/`([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)?)(?:\(\))?`/g)].map((m) => m[1]))) };
+  });
+}
+// the capabilities a story names by id, in a line "capabilities: a, b" at its head or as cap=<id>, the mark of the product
+// map. A bare id in the text is none: the older features have ids too, and some are the same words
+function idsIn(text, all) {
+  const head = /^capabilit(?:y|ies):[ \t]*(.*(?:\n[ \t]*-[ \t].*)*)/m.exec(text); const words = new Set(head ? head[1].match(/[\w-]+/g) : []);
+  for (const m of text.matchAll(/\bcap=([\w+-]+)/g)) for (const id of m[1].split('+')) words.add(id);
+  return uniq(all).filter((id) => words.has(id));
+}
+
+const listLine = (x) => `List: ${x.register || x.where}${x.draft ? `\nThe list is a DRAFT: ${x.draft}` : ''}\n${offMainText(x.offMain)}`;
 
 function surveyText(s, h, all) {
   let t = `What the product does at ${s.sha}: ${s.capabilities.length} capabilities\n${listLine(h)}`;
@@ -635,24 +716,34 @@ const shared = (b) => `${b.name}: ${at(b.file, b.line, b.fn)} writes, ${at(b.use
 const WHY = { runs: 'runs', serves: 'also serves', starts: 'starts the program with', then: 'is run before' };
 const beside = (b) => `${at(b.file, b.line, b.fn)} ${WHY[b.why]} ${at(b.user, b.userLine, b.userFn)}`;
 function impactText(r, all) {
-  const n = r.changed.length;
-  let t = `Impact by capability at ${r.sha}${r.base ? ` against ${r.base}` : ''}: ${r.atLeast ? 'at least ' : ''}${n} of ${r.capabilities} capabilities changed, ${r.restsOn.length} more may rest on it, ${r.sharesData.length + r.sameFile.length} more share data or a file with it, by ${r.files} file${r.files === 1 ? '' : 's'}\n${listLine(r)}`;
+  const n = r.changed.length; const may = r.mayBeChanged || []; const plan = Boolean(r.mayBeChanged); const only = plan && !r.base;
+  const many = `${r.files} file${r.files === 1 ? '' : 's'}`; const least = r.atLeast ? 'at least ' : '';
+  let t = plan ? `Impact by capability at ${r.sha}${r.base ? ` against ${r.base}` : ''}, of ${r.basis}: ${only ? '' : `${least}${n} of ${r.capabilities} capabilities changed, `}${only ? least : ''}${may.length}${only ? ` of ${r.capabilities} capabilities` : ' more'} may be changed, at most ${r.restsOn.length + r.sharesData.length + r.sameFile.length} more use one of these files or share data with it, by ${many}\n${listLine(r)}`
+    : `Impact by capability at ${r.sha}${r.base ? ` against ${r.base}` : ''}: ${least}${n} of ${r.capabilities} capabilities changed, ${r.restsOn.length} more may rest on it, ${r.sharesData.length + r.sameFile.length} more share data or a file with it, by ${many}\n${listLine(r)}`;
   const tier = (title, l, each) => { t += `${title} (${l.length})${l.length ? '' : ': none'}\n`; for (const x of l) t += each(x); };
   const cap = (x, lines) => `   ${x.id}: ${x.name}\n${lines.map((y) => `      ${y}\n`).join('')}`;
   const cut = (l, k) => (all || l.length <= k ? l : [...l.slice(0, k), `and ${l.length - k} more (--all)`]);
-  const file = (x, f) => `${f}${x.functions[f] ? ` (${few(x.functions[f], 4, all)})` : x.unsure.includes(f) ? ' (a file of several, not told whose part changed)' : ''}`;
-  t += 'CERTAIN: what the change itself edits\n';
-  tier('1. Changed', r.changed, (x) => cap(x, [...cut(x.files.map((f) => file(x, f)), 6), ...(x.tests.length ? [`and its tests: ${few(x.tests, 6, all)}`] : [])]));
-  tier('2. Only its tests changed', r.testsChanged, (x) => cap(x, [few(x.files, 6, all)]));
-  tier('3. Named by the changed words of a shared brief', r.named, (x) => cap(x, x.by.map((b) => `${b.file}: ${b.words.join(', ')}`)));
-  tier('4. Shared ground changed', [...r.shared, ...r.sharedTests], (x) => `   ${x}\n`);
-  tier('5. The proving tools changed', r.proving, (x) => `   ${x}\n`);
-  t += 'POSSIBLE: not edited, but it uses what changed and may behave differently; read each\n';
+  const file = (x, f) => `${f}${x.onlyNamed && x.onlyNamed.includes(f) ? ' (named, not in the diff)' : ''}${x.functions[f] ? ` (${few(x.functions[f], 4, all)})` : x.unsure.includes(f) ? (x.saidBy ? ' (a file of several, not told whose part will change)' : ' (a file of several, not told whose part changed)') : ''}`;
+  const parts = (x) => cap(x, [...(x.saidBy && x.saidBy.id ? ['the story names it by its id'] : []), ...(x.saidBy && x.saidBy.names.length ? [`named there: ${few(x.saidBy.names, 6, all)}`] : []), ...cut(x.files.map((f) => file(x, f)), 6), ...(x.grants ? cut(x.grants.map((g) => `what a role may run changed: ${g}`), 6) : []), ...(x.tests.length ? [`and its tests: ${few(x.tests, 6, all)}`] : [])]);
+  const word = only ? 'named' : 'changed';
+  if (!only) { t += 'CERTAIN: what the change itself edits\n'; tier('1. Changed', r.changed, parts); }
+  if (plan) {
+    const said = may.filter((x) => x.saidBy.id || x.saidBy.names.length); const rest = may.filter((x) => !said.includes(x));
+    t += 'NOT CERTAIN: a plan names files, not lines, so which part of a file will change is not known. Each capability with a part in one of these files is listed; once there is a change, --diff says which it was\n';
+    if (said.length) tier(`1${only ? '' : 'a'}. May be changed, and named there by its id or by a function of its part`, said, parts);
+    tier(`1${said.length ? only ? 'a' : 'b' : only ? '' : 'a'}. May be changed: it has a part in one of these files`, rest, parts);
+  }
+  tier(`2. Only its tests ${only ? 'are ' : ''}${word}`, r.testsChanged, (x) => cap(x, [few(x.files, 6, all)]));
+  tier('3. Named by the changed words of a shared brief, or by a changed row of what a role may run', r.named, (x) => cap(x, x.by.map((b) => `${b.file}${b.of ? ` (what a role may run, of ${b.of.join(', ')})` : ''}: ${b.words.join(', ')}`)));
+  tier(`4. Shared ground ${word}`, [...r.shared, ...r.sharedTests], (x) => `   ${x}\n`);
+  tier(`5. The proving tools ${word}`, r.proving, (x) => `   ${x}\n`);
+  t += plan ? 'AT MOST: it uses some part of a file above and may behave differently if that part is the one that changes. Counted by whole files, so more is named here than a change will touch\n'
+    : 'POSSIBLE: not edited, but it uses what changed and may behave differently; read each\n';
   tier('6. Uses it, one step', r.restsOn.filter((x) => x.straight), (x) => cap(x, cut(x.by.map(tie), 3)));
   tier('7. Uses it through shared ground, not followed further', r.restsOn.filter((x) => !x.straight), (x) => cap(x, cut(x.by.map(tie), 3)));
   tier('8. Shares data with it, no call between them', r.sharesData, (x) => cap(x, cut(x.by.map(shared), 3)));
   tier('9. In the same file, not changed itself', r.sameFile, (x) => cap(x, cut(x.by.map(beside), 3)));
-  t += `Tests of all these: ${r.tests.whole ? `the whole suite (${r.tests.of} test files), as the proving tools changed` : `${r.tests.files.length} of ${r.tests.of} test files`}\n`;
+  t += `Tests of all these: ${r.tests.whole ? `the whole suite (${r.tests.of} test files), as the proving tools ${only ? 'are named' : 'changed'}` : `${r.tests.files.length} of ${r.tests.of} test files`}\n`;
   const s = r.notSeen;
   t += '10. Not seen\n';
   const line = (what, l) => { t += `   ${what}: ${l.length}${l.length ? ` (${few(l, 8, all)})` : ''}\n`; };
@@ -674,6 +765,7 @@ function impactText(r, all) {
   line('files outside what the list accounts for', s.outside);
   if (s.problems.length) line('wrong in the list itself', s.problems);
   if (s.registers.length) line('other registers in this repository, not read', s.registers);
+  if (plan) t += '   an answer for a plan was not measured: what follows is of merges, by their changed lines\n';
   t += [s.always, ...s.measured].map((x) => `   ${x}\n`).join('');
   return t;
 }

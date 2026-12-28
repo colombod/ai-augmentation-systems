@@ -217,7 +217,7 @@ test('a printed command is one a session can run: the project\'s launcher where 
 
 test('no script prints the literal ${CLAUDE_PLUGIN_ROOT}: a session\'s Bash does not have it set', () => {
   // the files that hold it as data: they replace it in a brief's text, or look for it in a skill's
-  const DATA = new Set(['lib/plugin-root.js', 'lib/codemap.js', 'lib/compose-brief.js']);
+  const DATA = new Set(['lib/plugin-root.js', 'lib/codemap.js', 'lib/compose-brief.js', 'lib/capability-edits.js']);
   const dir = path.join(__dirname, '..');
   const walk = (d) => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? (e.name === 'testing' ? [] : walk(path.join(d, e.name))) : /\.js$/.test(e.name) && !/\.test\.js$/.test(e.name) ? [path.join(d, e.name)] : []));
   const found = walk(dir).filter((f) => !DATA.has(path.relative(dir, f).split(path.sep).join('/')))

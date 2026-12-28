@@ -404,6 +404,10 @@ test('1a authority: state and story labels, gate fields in any shape, set-labels
     // merged_at decides whether a follow-up merge's deploy is done (lib/handoff.js): a builder setting it
     // back would close the pending handoff without a wake (Copilot, #86)
     'bd update mine --set-metadata merged_at=2000-01-01T00:00:00Z',
+    // merged_before keeps the earlier merges of an item, so that who built each can be read: only evidence.js writes it
+    'bd update mine --set-metadata merged_before=12',
+    'bd update mine --unset-metadata merged_before',
+    `bd update mine --metadata '{"merged_before":[12]}'`,
     'bd update mine --assignee ""',
     'bd assign mine someone',
   ];
