@@ -20,7 +20,7 @@ const PLAIN = /[^\n'"`/()[\]{}]+/y;
 const IN_TEMPLATE = /[^\\`$\n]+/y;
 function mask(text) {
   const out = [];
-  const fill = (a, b, c) => { out.push(text.slice(a, b).replace(/[^\n]/g, c)); };
+  const fill = (a, b, c) => { const t = text.slice(a, b); out.push(t.includes('\n') ? t.replace(/[^\n]/g, c) : c.repeat(t.length)); };
   const stack = [];
   const depth = [0]; const within = new Set();
   const PAIR = { ')': '(', ']': '[', '}': '{' };
@@ -114,9 +114,8 @@ const MOST = 3000;
 
 // The top-level statements of a file and what it exports, or null where they cannot be read:
 // { regions: [{ start, end, kind: 'decl' | 'none' | 'exports' | 'other', names, words }], exports: Map(name -> { words, raw }), blank(line) }
-// why.large is set where it is too large to read by function
-function analyse(text, why = {}) {
-  const m = mask(text);
+// why.large is set where it is too large to read by function; m: its mask, where that is made already
+function analyse(text, why = {}, m = mask(text)) {
   if (!m.ok) return null;
   const lines = m.code.split('\n');
   const at = [0]; for (const l of lines) at.push(at[at.length - 1] + l.length + 1);
@@ -291,6 +290,11 @@ function callsInFile(an, u) {
   const home = u.parent || u;
   if (!home.near) { home.near = new Map(); for (const x of home.inside || []) for (const w of new Set(x.plain)) { if (!home.near.has(w)) home.near.set(w, []); home.near.get(w).push(x); } }
   for (const w of u.words) for (const x of home.near.get(w) || names.get(w) || []) if (x !== u) out.add(x);
+  // X.y = f, X.m(..., f) at the top of the file: X uses f
+  if (u.kind === 'decl' && !u.imports) {
+    if (!an.given) { an.given = new Map(); for (const x of an.units) if (x.kind === 'other') { const w = (/^([\w$]+)\s*[.[]/.exec(x.code) || [])[1]; if (w) { if (!an.given.has(w)) an.given.set(w, []); an.given.get(w).push(x); } } }
+    for (const n of u.names) for (const s of an.given.get(n) || []) for (const w of s.words) for (const x of names.get(w) || []) if (x !== u && !x.imports) out.add(x);
+  }
   for (const m of u.code.matchAll(/(?:\bthis\s*\.\s*(#?[\w$]+)|(#[A-Za-z_$][\w$]*))/g)) for (const x of an.members.get(m[1] || m[2]) || []) if (x !== u) out.add(x);
   u.calls = out;
   return out;
@@ -313,6 +317,17 @@ const runsAtLoad = (an, u) => {
   const x = /^([\w$]+)(?:\s*\.\s*[\w$]+)+\s*=(?!=)\s*(?:async\s*)?(function\b|\(?[\w$\s,]*\)?\s*=>)?/.exec(u.code);
   return !(x && inFile(an).has(x[1]) && (x[2] || !/[([`]/.test(u.code)));
 };
+
+// a declaration whose initial value is a call: const job = every(...)
+const MADE = /^(?:export\s+)?(?:const|let|var)\s+[^=]*=\s*(?:await\s+|new\s+)?(?!(?:async|function)\b)[\w$]+(?:\s*\.\s*[\w$]+)*\s*\(/;
+// Whether a change of these units is a change of what runs when the file is loaded: such a unit itself, a declaration
+// made by a call that nothing in the file reads or exports (it is there for what the call does), or what either of
+// them names, one call away
+function changesLoad(an, hit) {
+  const made = (u) => u.kind === 'decl' && !u.parent && !u.imports && MADE.test(u.code);
+  const read = (u) => u.names.some((n) => an.exports.has(n) || [...an.exports.values()].some((e) => e.words.has(n))) || an.units.some((x) => x !== u && callsInFile(an, x).has(u));
+  return an.units.some((u) => (runsAtLoad(an, u) ? hit.has(u) || (u.kind === 'other' && [...callsInFile(an, u)].some((x) => hit.has(x) && !x.imports)) : made(u) && ((hit.has(u) && !read(u)) || [...callsInFile(an, u)].some((x) => hit.has(x) && !x.imports))));
+}
 
 // the units of one side that a diff touched; a loose statement counts for the declarations it names; null: cannot be told
 function touched(an, ranges) {
@@ -351,9 +366,9 @@ function changedUnits(A, B, ranges) {
   for (const [an, rs] of [[A, ranges.before], [B, ranges.after]]) {
     const hit = touched(an, rs);
     if (!hit) return null;
-    if ([...hit].some((u) => runsAtLoad(an, u))) load = true;
     const seeds = new Set([...hit].filter((u) => !u.imports));
     if (moved.size) for (const u of an.units) if (!u.imports && [...u.words].some((w) => moved.has(w))) seeds.add(u);
+    if (changesLoad(an, new Set([...hit, ...seeds]))) load = true;
     const all = growth(an, seeds);
     for (const u of new Set([...hit, ...seeds])) if (u.kind !== 'exports') units.set(u.name, u);
     for (const u of all) if (u.kind !== 'exports') { reached.set(u.name, u); side.set(u, an); }

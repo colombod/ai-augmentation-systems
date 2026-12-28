@@ -1,10 +1,10 @@
 // scripts/lib/named-by.js — who names a file, anywhere in the product, and what may load it by a name made at run time.
-// For lib/capability-retire.js, where a file is called an orphan only when nothing here is found, and for
-// lib/capabilities.js (what reads a changed page or data file). It leans one way: a common word that is also a file's
-// name counts as naming it, and a path that cannot be told may be any file of its folder.
+// For lib/capability-retire.js, where a file is printed as named by nobody only when nothing here is found, and for
+// lib/capabilities.js (what may use a changed file and is not told). It leans one way: a common word that is also the
+// name of a file, or of a folder it stands in, counts as naming it, and a path that cannot be told may be any file of its
+// folder. The shapes of paths below only say more about a file: the rule that keeps one off the list is the name.
 const path = require('path');
 const C = require('./codemap.js');
-const N = require('./code-names.js');
 
 const isRegister = (f) => /(^|\/)\.delivery\/features\.json$/.test(f);
 const lineIn = (text, i) => { let n = 1; for (let k = text.indexOf('\n'); k >= 0 && k < i; k = text.indexOf('\n', k + 1)) n++; return n; };
@@ -13,10 +13,12 @@ const lineIn = (text, i) => { let n = 1; for (let k = text.indexOf('\n'); k >= 0
 
 const WORD = /[A-Za-z0-9_][\w-]*/g;
 const SHORT = 5; // in a file of bytes a shorter name is chance
+const INTO = /^\/\.?[\w@-]/; // the folder's name goes on to one named thing in it, and names that
 // Where each of these names stands as a word of its own, in every file of the commit, read by a rule or not:
-// Map(name -> [{ file, index }]). The register is left out: it says whose a file is and uses nothing. only: these files
-function find(map, names, only = null) {
-  const out = new Map([...new Set(names)].map((n) => [n, []]));
+// Map(name -> [{ file, index }]). The register is left out: it says whose a file is and uses nothing. only: these files.
+// folders: Map(name of a folder -> Map(file -> where it names that folder first)), to be filled in the same reading
+function find(map, names, only = null, folders = new Map()) {
+  const out = new Map([...new Set([...names, ...folders.keys()])].map((n) => [n, []])); const asked = new Set(names);
   const byWord = new Map(); const odd = [];
   for (const n of out.keys()) {
     const m = /^[\x20-\x7e]+$/.test(n) && /[A-Za-z0-9_][\w-]*/.exec(n);
@@ -28,9 +30,16 @@ function find(map, names, only = null) {
   for (const texts of [map.texts, unread]) for (const [file, text] of Object.entries(texts)) {
     if (isRegister(file) || (within && !within.has(file)) || (few && !few.some((n) => text.includes(n)))) continue;
     const bytes = texts === unread && text.includes('\0');
-    const add = (n, index) => { if (!bytes || n.length >= SHORT) out.get(n).push({ file, index }); };
+    const add = (n, index) => {
+      if (bytes && n.length < SHORT) return;
+      if (asked.has(n)) out.get(n).push({ file, index });
+      const dir = folders.get(n); if (dir && !dir.has(file) && !INTO.test(text.slice(index + n.length, index + n.length + 4))) dir.set(file, index);
+    };
     for (const m of text.matchAll(WORD)) {
-      const l = byWord.get(m[0]) || (m[0].endsWith('-') && byWord.get(m[0].replace(/-+$/, '')));
+      let l = byWord.get(m[0]) || (m[0].endsWith('-') && byWord.get(m[0].replace(/-+$/, '')));
+      // after a sign written as an escape: \n, %2F
+      const cut = l ? 0 : text[m.index - 1] === '\\' ? 1 : text[m.index - 1] === '%' ? 2 : 0;
+      if (cut) { l = byWord.get(m[0].slice(cut)); m.index += cut; }
       if (l) for (const [n, k] of l) if (text.startsWith(n, m.index - k) && !/[\w$]/.test(text[m.index - k + n.length] || '')) add(n, m.index - k);
     }
     for (const n of odd) for (let i = text.indexOf(n); i >= 0; i = text.indexOf(n, i + 1)) add(n, i);
@@ -45,17 +54,30 @@ function wordsFor(f) {
   if (FOLDERS.test(base) && folder !== '.') return /^(?:SKILL|README)/.test(base) ? [folder] : [folder, base];
   return [base.replace(/(?!^)\.\w+$/, '')];
 }
+// the folders a file stands in, each by its own name, the outermost first: a path to one, or the tail of such a path, ends in it
+const foldersOf = (f) => f.split('/').slice(0, -1);
 // Who names a file: [{ file, index, line(), whole, pathed }]; whole: with its ending, or the one it is built to; pathed:
-// after a slash
+// at the end of a path
 function namers(map, files, only = null) {
-  const found = find(map, files.flatMap(wordsFor), only);
-  return (f) => {
+  const folders = new Map(files.flatMap(foldersOf).map((d) => [d, new Map()]));
+  const found = find(map, files.flatMap(wordsFor), only, folders);
+  const name = (f) => {
     const ext = path.posix.extname(f); const ends = /^\.[cm]?tsx?$/.test(ext) ? [ext, ext.replace('t', 'j').replace('x', '')] : [ext];
     return wordsFor(f).flatMap((w) => found.get(w).filter((x) => x.file !== f).map(({ file, index }) => {
       const text = textOf(map, file); const next = text.slice(index + w.length, index + w.length + 8);
-      return { file, index, whole: ends.some((e) => e && next.startsWith(e) && !/\w/.test(next[e.length] || '')) || w === path.posix.basename(f), pathed: text[index - 1] === '/', line: () => lineIn(text, index) };
+      return { file, index, whole: ends.some((e) => e && next.startsWith(e) && !/\w/.test(next[e.length] || '')) || w === path.posix.basename(f), pathed: text[index - 1] === '/' && next[0] !== '/', line: () => lineIn(text, index) };
     }));
   };
+  // who names a folder the file stands in, and not one other thing in it: Map(file -> { file, folder, line() }), the file
+  // itself perhaps among them
+  const near = new Map();
+  name.folder = (f) => {
+    const dir = path.posix.dirname(f); if (near.has(dir)) return near.get(dir);
+    const by = new Map(); near.set(dir, by);
+    for (const d of foldersOf(f).reverse()) for (const [file, index] of folders.get(d)) if (!by.has(file)) by.set(file, { file, folder: d, line: () => lineIn(textOf(map, file), index) });
+    return by;
+  };
+  return name;
 }
 const textOf = (map, f) => { const t = map.texts[f]; return t === undefined ? map.unread().texts[f] || '' : t; };
 
@@ -66,6 +88,10 @@ const LONGEST = 4000; // a call longer than this is not read further
 const LOADS = /(?<![\w$.])(?:require(?:\s*\.\s*(?:resolve|context))?|import(?:\s*\.\s*meta\s*\.\s*glob)?|new\s+URL)\s*\(/g;
 const LISTS = /(?<![\w$])(?:readdir|readdirSync|opendir|opendirSync|glob|globSync)\s*\(/g;
 const READS = /(?<![\w$])(?:readFile|readFileSync|createReadStream|readJson|readJSON)\s*\(/g;
+
+// a file with none of these puts no path together, and is not read further: a load of anything but one plain name, or a
+// call that takes a path
+const OPENS = /(?:readdir|readdirSync|opendir|opendirSync|glob|globSync|readFile|readFileSync|createReadStream|readJson|readJSON|join|resolve|URL)\s*\(|(?<![\w$.])(?:require|import)(?:\s*\.\s*[\w$]+)*\s*\(\s*(?!(['"])[^'"\n]*\1\s*\))/;
 
 function closing(code, open) {
   let d = 0; const to = Math.min(code.length, open + LONGEST);
@@ -92,10 +118,12 @@ function pathsOfCode(f, text, code) {
   const alias = new Set(['path', 'posix', 'win32', ...[...brings.matchAll(/([\w$]+)\s*=\s*require\(\s*['"](?:node:)?path['"]|import\s+(?:\*\s+as\s+)?([\w$]+)\s+from\s+['"](?:node:)?path['"]/g)].map((m) => m[1] || m[2])]);
   const bare = new Set([...brings.matchAll(/\{([^{}]*)\}\s*(?:=\s*require\(\s*|from\s+)['"](?:node:)?path['"]/g)].flatMap((m) => m[1].split(',').map((x) => x.trim())).filter((x) => /^(?:join|resolve)$/.test(x)));
   const isJoin = (at) => { const m = /(?:([\w$]+)\s*\.\s*)?(join|resolve)\s*$/.exec(code.slice(Math.max(0, at - 60), at)); return Boolean(m && (m[1] ? alias.has(m[1]) : bare.has(m[2]))); };
-  let consts = null;
+  let consts = null; const again = new Map();
   const constant = (name) => {
-    if (!consts) { consts = new Map(); for (const m of code.matchAll(/(?<![\w$])(const|let|var)\s+([\w$]+)\s*=(?!=)/g)) consts.set(m[2], consts.has(m[2]) || m[1] === 'let' ? null : m.index + m[0].length); }
-    return consts.get(name);
+    if (!consts) { consts = new Map(); for (const m of code.matchAll(/(?<![\w$])(?:const|let|var)\s+([\w$]+)\s*=(?!=)/g)) consts.set(m[1], consts.has(m[1]) ? null : m.index + m[0].length); }
+    // a variable that is given a value again is no constant
+    if (consts.get(name) && !again.has(name)) again.set(name, [...code.matchAll(new RegExp(`(?<![\\w$.])${name.replace(/\$/g, '\\$')}\\s*(?:[-+*/%|&?]{0,2}=(?![=>])|\\+\\+)`, 'g'))].length > 1);
+    return again.get(name) ? null : consts.get(name);
   };
   const end = (i) => { let d = 0; for (let k = i; k < Math.min(code.length, i + LONGEST); k++) { const c = code[k]; if ('([{'.includes(c)) d++; else if (')]}'.includes(c)) { if (!d--) return k; } else if (!d && (c === ';' || c === ',' || (c === '\n' && /\S/.test(code.slice(i, k)) && !/^\s*[.+?:]/.test(code.slice(k + 1, k + 80))))) return k; } return Math.min(code.length, i + LONGEST); };
   const value = (a0, b0, deep) => {
@@ -190,7 +218,7 @@ function paths(map, look, only = null) {
     if (kept.has(from)) { all.push(...kept.get(from)); continue; }
     const text = map.texts[from]; const out = [];
     const lang = C.langOf(from);
-    const l = lang === 'js' ? pathsOfCode(from, text, (look(from) || N.mask(text)).code) : lang === 'sh' ? pathsOfShell(text) : lang === 'py' ? pathsOfPython(text) : [];
+    const l = lang === 'js' ? (OPENS.test(text) ? pathsOfCode(from, text, look.mask(from).code) : []) : lang === 'sh' ? pathsOfShell(text) : lang === 'py' ? pathsOfPython(text) : [];
     for (const x of l) { const to = aim(x, from); if (to && !(x.kind === 'load' && x.plain)) out.push({ from, index: x.index, line: () => lineIn(text, x.index), kind: x.kind, to }); }
     kept.set(from, out); all.push(...out);
   }
@@ -230,16 +258,20 @@ function openers(map, look, files) {
 // ---- by its place ----
 
 // a file some program loads because of where it stands, or whose language needs no name to use a file of the same folder
+// (a short list, and no more than that)
 const PLACES = [
   [/(^|\/)(?:skills\/[^/]+\/SKILL\.md|agents\/[^/]+\.md|commands\/.*\.md|hooks\/hooks\.json|\.claude-plugin\/.*|\.mcp\.json)$/, 'Claude Code loads it by its place'],
   [/(^|\/)(?:\.github\/.*|\.husky\/.*|\.gitlab-ci\.yml|Dockerfile[^/]*|(?:docker-)?compose[^/]*\.ya?ml|Procfile|Makefile|package\.json|pyproject\.toml|setup\.py|conftest\.py|manage\.py|__main__\.py|[\w.-]+\.config\.[cm]?[jt]s|\.[\w-]+rc(?:\.\w+)?)$/, 'a tool loads it by its place'],
+  [/(^|\/)(?:__mocks__|management\/commands|templatetags|migrations|versions)\/|\.d\.[cm]?ts$/, 'its framework loads it by its place'],
 ];
 const ROUTED = /"(?:next|nuxt|astro|gatsby|expo-router|@sveltejs\/kit|@remix-run\/[\w-]+|@react-router\/[\w-]+|@fastify\/autoload)"\s*:/;
 function placed(map) {
   const routed = map.files.some((f) => /(^|\/)vercel\.json$/.test(f) || (/(^|\/)package\.json$/.test(f) && ROUTED.test(map.texts[f] || '')));
+  const typed = map.files.filter((f) => /(^|\/)tsconfig[^/]*\.json$/.test(f)).map((f) => f.slice(0, f.lastIndexOf('/') + 1));
   return (f) => {
     const p = PLACES.find(([re]) => re.test(f)); if (p) return p[1];
     if (routed && /(^|\/)(?:pages|app|routes|api|middleware|plugins|server)(?:\/.*)?\.[cm]?[jt]sx?$|(^|\/)(?:pages|app|routes|api|middleware|plugins|server)\/.*\.[cm]?[jt]sx?$/.test(f)) return 'its framework loads it by its place';
+    if (/\.[cm]?tsx?$/.test(f) && typed.some((d) => f.startsWith(d))) return 'a tsconfig may take it in with no name';
     return ['go', 'jvm', 'c', 'rb', 'php', 'rs'].includes(C.langOf(f)) ? 'its language can use it with no name we read' : null;
   };
 }

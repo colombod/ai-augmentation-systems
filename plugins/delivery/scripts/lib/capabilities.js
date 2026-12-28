@@ -225,8 +225,8 @@ const MEASURED = ['measured on merges of two products it was not tuned on, again
 // of its own answer, and at the head for what the change adds or is the first to claim.
 //   head, base: maps (base null for a list of paths: there is no diff to read lines from)
 //   changes: [{ st: 'A' | 'M' | 'D' | 'T' | 'named' | 'planned', path }]
-//   at: { head, base } compiled registers, either may be null
-function impact({ repo, head, base = null, changes, at, ambiguous = [] }) {
+//   at: { head, base } compiled registers, either may be null; every: tell all that may use it, not the first of each kind
+function impact({ repo, head, base = null, changes, at, ambiguous = [], every = false }) {
   const st = new Map(changes.map((c) => [c.path, c.st]));
   const NOBODY = { kind: 'outside', owners: [], testOf: [], whole: [], fns: [], of: () => [], inText: () => [] };
   const claimed = (x) => x && !['unclaimed', 'outside'].includes(x.kind);
@@ -387,18 +387,33 @@ function impact({ repo, head, base = null, changes, at, ambiguous = [] }) {
     const sv = runsIn(map, p);
     if (sv) { for (const x of sv.found) for (const o of where(x.program).owners) if (!own(o)) rest(o, { file: p, names: null, user: x.program, fn: null, line: x.line, service: x.name }); r.services.push(...sv.unread.map((n) => `${p}: ${n}`)); }
   }
-  // who may use it and is not told above: code that only names a changed page or data file, and files no rule reads
-  const asked = (map, l, inUnread) => {
-    if (!l.length) return [];
-    const from = inUnread ? Object.keys(map.unread().texts) : map.analysed.filter((f) => isCode(f) && !isTest(f)); const name = W.namers(map, l, from);
-    return l.flatMap((p) => { const seen = new Set((map === base ? usersBefore : users).get(p) ? (map === base ? usersBefore : users).get(p).map((e) => e.from) : []); return name(p).filter((x) => (x.whole || (inUnread && x.pathed)) && !seen.has(x.file) && (inUnread || inString(x)) && seen.add(x.file)).map((x) => ({ file: x.file, line: x.line(), names: p, owners: where(x.file).owners })); });
+  // who names a changed file, or may load it, by the one search of lib/named-by.js, and is no tie above: a path a tool
+  // rewrites (an alias, a package's name), a page, a path made at run time. Each that names it as a path is told; of the
+  // words that may be chance, of the paths made at run time and of its folder's name, the first and how many
+  const inString = (map, x) => { if (C.langOf(x.file) !== 'js' || map.texts[x.file] === undefined) return true; const m = (map === base ? lookBase : lookHead).mask(x.file); return !m.ok || m.code[x.index] === '\u0001'; };
+  const idle = (f) => { const x = where(f); return isTest(f) || x.kind === 'none' || (!x.owners.length && C.langOf(f) === 'doc') || x.kind.endsWith('test') || (x.owners.length > 0 && x.owners.every((o) => changed.has(o))); };
+  const mayUse = [];
+  const unsure = (map, l) => {
+    if (!l.length) return;
+    const ask = map.files.filter((f) => !idle(f));
+    const name = W.namers(map, l, ask); const reach = W.reachers(map, map === base ? lookBase : lookHead, ask.filter((f) => map.texts[f] !== undefined)); const before = map === base ? usersBefore : users;
+    for (const p of l) {
+      const seen = new Set([p, ...(before.get(p) || []).map((e) => e.from), ...[rests, shares, sames].flatMap((m) => [...m.values()].flat().filter((x) => x.file === p).map((x) => x.user))]);
+      const by = []; const chance = []; const loads = []; const near = [];
+      const put = (list, f, x) => { if (!seen.has(f)) { seen.add(f); list.push({ file: f, line: x.line(), how: x.how, owners: where(f).owners }); } };
+      const names = name(p).filter((x) => !seen.has(x.file) && inString(map, x)).sort((x, y) => y.whole - x.whole || y.pathed - x.pathed); const sure = (x) => x.whole || x.pathed || (isCode(x.file) && C.langOf(x.file) !== 'js');
+      for (const x of names) if (sure(x)) put(by, x.file, { line: x.line, how: x.whole ? 'names it' : 'names it without its ending' });
+      for (const x of reach(p).may) put(loads, x.from, { line: x.line, how: 'may load it by a name made at run time' });
+      for (const x of names) put(chance, x.file, { line: x.line, how: 'holds its name as a word' });
+      for (const x of name.folder(p).values()) put(near, x.file, { line: x.line, how: `names its folder ${x.folder}` });
+      const known = (l) => [...l.filter((x) => x.owners.length), ...l.filter((x) => !x.owners.length)];
+      by.splice(0, by.length, ...known(by));
+      for (const x of [loads, chance, near].map(known)) by.push(...(every ? x : x.slice(0, 1).map((y) => ({ ...y, others: x.length - 1 }))));
+      if (by.length) mayUse.push({ path: p, by });
+    }
   };
-  const inString = (x) => { const an = lookHead(x.file); return !an || an.text !== head.texts[x.file] || an.code[x.index] === '\u0001'; };
   const live = changes.filter((x) => x.st !== 'planned' && !['none', 'outside', 'test', 'shared-test', 'proving-test'].includes(where(x.path).kind));
-  const sideOf = (gone, l) => l.filter((x) => (x.st === 'D') === gone).map((x) => x.path);
-  const inText = new Set(texts); const pages = live.filter((x) => inText.has(x.path));
-  const textNamed = [...asked(head, sideOf(false, pages), false), ...asked(base, sideOf(true, pages), false)];
-  const unreadUsers = [...asked(head, sideOf(false, live), true), ...asked(base, sideOf(true, live), true)];
+  unsure(head, live.filter((x) => x.st !== 'D').map((x) => x.path)); if (base) unsure(base, live.filter((x) => x.st === 'D').map((x) => x.path));
   const one = (id, x) => ({ id, name: caps.get(id).name, ...x });
   const order = [...caps.keys()];
   const sorted = (m, f) => [...m].sort((a, b) => order.indexOf(a[0]) - order.indexOf(b[0])).map(([id, v]) => one(id, f(v)));
@@ -415,7 +430,7 @@ function impact({ repo, head, base = null, changes, at, ambiguous = [] }) {
     capabilities: caps.size,
     atLeast: r.unclaimed.length > 0,
     notSeen: {
-      unclaimed: r.unclaimed, briefsNamingNothing: r.briefs, readWhole: r.whole, services: r.services, wideData: [...r.wide].sort(), unreadUsers, unsearched: head.unread().left, textNamed, tooLarge: [...lookHead.large].sort(), sharedUsers: [...r.sharedUsers].filter((f) => !r.shared.includes(f)).sort(),
+      unclaimed: r.unclaimed, briefsNamingNothing: r.briefs, readWhole: r.whole, services: r.services, wideData: [...r.wide].sort(), mayUse, unsearched: head.unread().left, tooLarge: [...lookHead.large].sort(), sharedUsers: [...r.sharedUsers].filter((f) => !r.shared.includes(f)).sort(),
       commentsOnly: r.comments, documents: r.none, planned: r.planned, ambiguous, outside: r.outside,
       problems: [...new Set(Object.values(at).filter(Boolean).flatMap((x) => x.problems))],
       registers: [...new Set(Object.values(at).filter(Boolean).flatMap((x) => x.others || []))],
@@ -519,7 +534,7 @@ function main(o, repo, write, { storyPaths, readText }) {
     if (h.broken || (h.missing && (!b || b.missing))) { write(say({ sha: head.sha, error: 'no-capabilities', why: h.missing }) || `map.js: refused: ${NONE(h.missing)}`); return 1; }
 
     if (o.cmd === 'capabilities') {
-      const s = { ...survey(head, h), orphans: require('./capability-retire.js').orphans(head, h), tooLarge: [...U.reader(head).large].sort() };
+      const s = { ...survey(head, h), unnamed: require('./capability-retire.js').unnamed(head, h), tooLarge: [...U.reader(head).large].sort() };
       const bad = s.unclaimed.length + s.dead.length + s.problems.length > 0;
       write(say({ register: h.where, ...s, ok: !bad }) || surveyText(s, h, o.all));
       return o.check && bad ? 1 : 0;
@@ -545,7 +560,7 @@ function main(o, repo, write, { storyPaths, readText }) {
     }
     if (!base && !paths.length) { write('map.js: impact needs paths, --diff or --story\n'); return 2; }
     const at = { head: h.missing ? null : h, base: b && !b.missing ? b : null };
-    const r = impact({ repo, head, base, changes, at, ambiguous });
+    const r = impact({ repo, head, base, changes, at, ambiguous, every: o.all });
     const from = !base || outside ? (h.where || b.where) : at.base && at.head ? `${b.where}, and for what the change adds at ${head.sha}` : at.base ? `${b.where}; the head has none (${h.missing})` : `${h.where}; ${b.broken ? `the base's is malformed: ${b.missing}` : 'the base has none'}`;
     const full = { sha: head.sha, base: base ? base.sha : null, register: from, draft: (at.head || at.base).draft, files: changes.length, ...r };
     write(say(full) || impactText(full, o.all));
@@ -571,9 +586,9 @@ function surveyText(s, h, all) {
   if (s.problems.length) part('Wrong in the list itself', s.problems);
   const cut = (l) => (all || l.length <= 12 ? l : [...l.slice(0, 12), `and ${l.length - 12} more (--all)`]);
   const L = require('./capability-retire.js');
-  t += `For information, orphans today: nothing we can read uses or names them (${L.limits(s.orphans, few, all)})\n  files (${s.orphans.files.length})${s.orphans.files.length ? ':' : ''}\n${cut(s.orphans.files).map((x) => `    ${x}\n`).join('')}`;
-  t += `  exported functions (${s.orphans.functions.length})${s.orphans.functions.length ? ':' : ''}\n${cut(s.orphans.functions.map((x) => `${x.file}:${x.line} ${x.name}`)).map((x) => `    ${x}\n`).join('')}`;
-  t += `  no user found, but named or perhaps loaded, so to be checked and no orphans (${s.orphans.check.length})${s.orphans.check.length ? ':' : ''}\n${cut(s.orphans.check.map((x) => `${x.file} <- ${few(x.by.map(L.told), all ? x.by.length : 1, all)}`)).map((x) => `    ${x}\n`).join('')}`;
+  t += `For information, today nothing we can read names it or its folder (${L.limits(s.unnamed, few, all)})\n  ${L.STILL}\n  files (${s.unnamed.files.length})${s.unnamed.files.length ? ':' : ''}\n${cut(s.unnamed.files).map((x) => `    ${x}\n`).join('')}`;
+  t += `  exported functions (${s.unnamed.functions.length})${s.unnamed.functions.length ? ':' : ''}\n${cut(s.unnamed.functions.map((x) => `${x.file}:${x.line} ${x.name}`)).map((x) => `    ${x}\n`).join('')}`;
+  t += `  no user found, but it or its folder is named, or it may be loaded: check each before deleting (${s.unnamed.check.length})${s.unnamed.check.length ? ':' : ''}\n${cut(s.unnamed.check.map((x) => `${x.file} <- ${few(x.by.map(L.told), all ? x.by.length : 1, all)}`)).map((x) => `    ${x}\n`).join('')}`;
   t += `  not seen: ${STANDING}\n`;
   if (s.tooLarge.length) t += `Too large to read by function, taken whole (${s.tooLarge.length}): ${few(s.tooLarge, 8, all)}\n`;
   if (h.others.length) t += `Not read: ${h.others.join(', ')}\n`;
@@ -616,9 +631,9 @@ function impactText(r, all) {
   line('data the change writes that too many capabilities name to tell who reads it', s.wideData);
   line('shared files that use what changed, followed one step', s.sharedUsers);
   line('files where only comments or layout changed', s.commentsOnly);
-  const said = (l) => l.map((x) => `${x.file}:${x.line}${x.owners.length ? ` of ${x.owners.join(', ')}` : ''} names ${x.names}`);
-  line('files not read that may use it', [...said(s.unreadUsers), ...s.unsearched.map((f) => `${f}, not searched either`)]);
-  line('code that names a changed page or data file, not told whether it reads it', said(s.textNamed));
+  line('files that cannot be searched for a name', s.unsearched);
+  const says = (x) => `${x.file}:${x.line}${x.owners.length ? ` of ${few(x.owners, 3, all)}` : ''} ${x.how}${x.others ? `, and so do ${x.others} more` : ''}`;
+  t += `   names it or may load it; not told whether it uses it (tests and documents left out): ${s.mayUse.length} of the changed files\n${cut(s.mayUse.map((m) => `${m.path} <- ${few(m.by.map(says), 5, all)}`), 12).map((x) => `      ${x}\n`).join('')}`;
   line('files too large to read by function, taken whole', s.tooLarge);
   line('documents and version files, which belong to no capability', s.documents);
   line('planned files, not in the commit', s.planned);

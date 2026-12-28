@@ -10,10 +10,13 @@ function reader(map) {
   if (readers.has(map)) return readers.get(map);
   const seen = new Map();
   const look = (f) => {
-    if (!seen.has(f)) { const why = {}; seen.set(f, C.langOf(f) === 'js' && map.texts[f] !== undefined ? N.analyse(map.texts[f], why) : null); if (why.large) look.large.add(f); }
+    if (!seen.has(f)) { const why = {}; seen.set(f, C.langOf(f) === 'js' && map.texts[f] !== undefined ? N.analyse(map.texts[f], why, look.mask(f)) : null); if (why.large) look.large.add(f); }
     return seen.get(f);
   };
   look.large = new Set();
+  // the code of a file with its strings and comments blanked, made once: { code, ok }
+  const masks = new Map();
+  look.mask = (f) => { if (!masks.has(f)) masks.set(f, N.mask(map.texts[f])); return masks.get(f); };
   readers.set(map, look);
   return look;
 }

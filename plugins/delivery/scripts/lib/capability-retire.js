@@ -1,10 +1,10 @@
 // scripts/lib/capability-retire.js — what would be left without a user if a capability were taken out (map.js retire
-// --by-capability), and what has none today (map.js capabilities). Candidates only: it deletes nothing, it shows who
-// uses what and not whether anybody still uses the product that way, and taking something out is the owner's decision.
+// --by-capability), and what has none today (map.js capabilities). It deletes nothing and offers no deletion: it shows
+// who uses what and not whether anybody still uses the product that way, and taking something out is the owner's decision.
 //
-// Somebody may delete on this answer, so one search serves both commands and it leans one way (lib/named-by.js): an
-// orphan is a file that nothing we can read names, in any file of the commit, and that nothing may load by a name made
-// at run time. A file that is only named, or that may be loaded so, is to be checked first, with file and line.
+// Somebody may delete on this answer, so one search serves both commands and one rule keeps a file off the first list
+// (lib/named-by.js): any file of the commit names it, its name without the ending or a folder it stands in, or it lies
+// where some program loads files by their place. Such a file is to be checked first, with file and line.
 const path = require('path');
 const C = require('./codemap.js');
 const U = require('./code-uses.js');
@@ -51,6 +51,8 @@ function asker(map, place, look, uses, files) {
     // what a runner starts by the look of its name is no part of the product: only a name counts for it
     if (!TEST_NAME.test(f)) for (const x of reached.may) if (!loose.has(x.from) && !(TESTS.includes(place(x.from).kind) && x.to.folder !== undefined)) { const line = x.line(); if (!goes(x.from, unitOf(x.from, line))) loose.set(x.from, line); }
     const [first] = loose; if (first) check.push({ file: first[0], line: first[1], how: `may load it by a name made at run time${loose.size > 1 ? `, and so may ${loose.size - 1} other${loose.size > 2 ? 's' : ''}` : ''}` });
+    const [near, more] = (function* () { for (const x of named.folder(f).values()) if (x.file !== f && !goes(x.file, null)) yield x; }());
+    if (near) check.push({ file: near.file, line: near.line(), how: `names its folder ${near.folder}${more ? ', and so do others' : ''}` });
     const why = placed(f) || (!TEST_NAME.test(f) && isCode(f) && (C.langOf(f) === 'sh' || PROGRAM.test(map.texts[f] || '')) ? 'it is a program: somebody may start it by hand' : null); if (why) check.push({ file: f, line: null, how: why });
     return { users: users.filter((x) => !quiet.includes(x)), check };
   };
@@ -118,7 +120,7 @@ function retire(map, cmp, id) {
   }
   return {
     sha: map.sha, draft: cmp.draft, id, name: cmp.caps.find((c) => c.id === id).name,
-    orphans: about.filter((x) => !x.users.length && !x.check.length).map(({ file, test }) => ({ file, test })),
+    unnamed: about.filter((x) => !x.users.length && !x.check.length).map(({ file, test }) => ({ file, test })),
     check: about.filter((x) => !x.users.length && x.check.length).map(({ file, test, check }) => ({ file, test, by: check })),
     stillUsed: about.filter((x) => x.users.length).map(({ file, test, users }) => ({ file, users, test })),
     shared: [...shared, ...part.filter((x) => !shared.some((y) => y.file === x.file))],
@@ -130,18 +132,21 @@ function retire(map, cmp, id) {
 }
 
 // Whether the users of a function on shared ground can be told at all: not where its file may be loaded by a name made at
-// run time, or where a file that is neither its own nor a test holds the function's name and does not load it by that name
+// run time, where any file that does not go holds the function's name and does not load it by that name, or where
+// its own file reads its exports by a name made at run time
 function keeps(map, look, place, free, gone) {
   const reach = W.reachers(map, look); const hits = W.find(map, free.flatMap(({ units }) => units.flatMap((u) => u.names)));
   const loose = new Map(free.map(({ f }) => [f, reach(f).may.some((x) => !gone(x.from) && !(TESTS.includes(place.get(x.from).kind) && x.to.folder !== undefined))]));
   const loads = (g, f) => (map.edges.get(g) || []).some((e) => e.to === f && e.kind !== 'mention');
-  return (f, u) => !loose.get(f) && u.names.every((n) => !(hits.get(n) || []).some((x) => x.file !== f && !gone(x.file) && !TESTS.includes(place.get(x.file).kind) && place.get(x.file).kind !== 'none' && isCode(x.file) && !loads(x.file, f) && !declares(look(x.file), n)));
+  return (f, u) => !loose.get(f) && !readsItself(look(f)) && u.names.every((n) => !(hits.get(n) || []).some((x) => x.file !== f && !gone(x.file) && !loads(x.file, f) && !declares(look(x.file), n)));
 }
+// module.exports[n], or the whole of it handed to something: any of them may be meant
+const readsItself = (an) => /(?<![\w$.])(?:module\s*\.\s*)?exports(?![\w$])(?!\s*(?:=(?!=)|\.\s*[\w$]+))/.test(an.code);
 const declares = (an, n) => Boolean(an && an.units.some((u) => u.names.includes(n) && !u.imports));
 
 // Code that nothing we can read uses or names today, by the same search with nothing taken out: files, and exported
 // functions of files that somebody loads. check: the files with no user that something names or may load
-function orphans(map, cmp) {
+function unnamed(map, cmp) {
   const look = U.reader(map); const uses = U.allUses(map, look); const { place } = cmp;
   const judged = map.files.filter((f) => isCode(f) && !TESTS.includes(place(f).kind) && !TEST_NAME.test(f) && !['outside', 'none'].includes(place(f).kind));
   const ask = asker(map, place, look, uses, judged);
@@ -155,7 +160,7 @@ function orphans(map, cmp) {
   const maybe = [];
   for (const f of judged) {
     const an = look(f);
-    if (!an || files.includes(f) || whole.has(f) || started(f)) continue;
+    if (!an || files.includes(f) || whole.has(f) || started(f) || readsItself(an)) continue;
     for (const n of an.exports.keys()) {
       if (n === null || n === 'default') continue;
       const l = N.behind(an, n);
@@ -169,14 +174,17 @@ function orphans(map, cmp) {
 const told = (x) => (x.line ? `${x.file}:${x.line} ${x.how}` : x.how);
 // what the search by name covers, and what it does not
 const limits = (s, few, all) => `searched by name: every file at the commit${s.unsearched.length ? `, but ${s.unsearched.length} that cannot be searched (${few(s.unsearched, 6, all)})` : ''}; not other repositories, machines, schedules or people`;
+// said beside every such list
+const STILL = 'A file may still be loaded in ways this cannot read. This deletes nothing and is no advice to delete.';
 function text(r, { list, all, few, always }) {
   const at = (u) => `${u.file}:${u.line}${u.fn ? ` (${u.fn})` : ''}${u.kind === 'mention' ? ', a text' : u.kind === 'name' ? ', by its name alone' : u.kind === 'path' ? ', by a path it puts together' : ''}${u.stays ? ', which stays' : ''}`;
   let t = `Taking out ${r.id} at ${r.sha}: ${r.name}\n${list}`;
   const part = (title, l, f) => { t += `${title} (${l.length})${l.length ? '' : ': none'}\n${l.map((x) => `   ${f(x)}\n`).join('')}`; };
-  part('1. Only its own, and nothing we can read names them: orphans, candidates to delete with it', r.orphans, (x) => `${x.file}${x.test ? ' (a test)' : ''}`);
-  part('2. Only its own, no user found, but named or perhaps loaded: check each before deleting', r.check, (x) => `${x.file}${x.test ? ' (a test)' : ''} <- ${few(x.by.map(told), 3, all)}`);
+  part('1. Only its own, and nothing we can read names it or its folder', r.unnamed, (x) => `${x.file}${x.test ? ' (a test)' : ''}`);
+  t += `   ${STILL}\n`;
+  part('2. Only its own, no user found, but it or its folder is named, or it may be loaded: check each before deleting', r.check, (x) => `${x.file}${x.test ? ' (a test)' : ''} <- ${few(x.by.map(told), 3, all)}`);
   part('3. Only its own, but still used', r.stillUsed, (x) => `${x.file}${x.test ? ' (a test)' : ''} <- ${few(uniq(x.users.map(at)), 3, all)}`);
-  part('4. On shared ground, with no user we can read but what goes: candidates too', r.ground, (x) => `${x.file}${x.whole ? ' (all of it)' : ''}: ${few(x.functions.map((u) => `${u.name}:${u.line}`), 8, all)}`);
+  part('4. On shared ground, with no user we can read but what goes: check each before deleting', r.ground, (x) => `${x.file}${x.whole ? ' (all of it)' : ''}: ${few(x.functions.map((u) => `${u.name}:${u.line}`), 8, all)}`);
   part('5. Files it shares, which stay', [...r.shared, ...r.sharedTests.map((file) => ({ file, with: [], functions: [] }))], (x) => `${x.file}${x.with.length ? ` with ${few(x.with, 3, all)}` : ''}${x.functions.length ? `; only its own in there: ${few(x.functions, 6, all)}` : ''}`);
   part('6. Rests on it, one step, and breaks if it goes', r.restsOn, (x) => `${x.id}: ${few(uniq(x.by.map((b) => `${at(b)} -> ${b.to}${b.uses ? ` (${b.uses})` : ''}`)), 3, all)}`);
   t += `7. Not seen\n   files of its own not read by function, so their users are taken whole: ${r.notSeen.unread.length}${r.notSeen.unread.length ? ` (${few(r.notSeen.unread, 6, all)})` : ''}\n   files nobody claims, which may be its: ${r.notSeen.unclaimed.length}${r.notSeen.unclaimed.length ? ` (${few(r.notSeen.unclaimed, 6, all)})` : ''}\n   ${limits(r.notSeen, few, all)}\n   ${always}\n`;
@@ -184,4 +192,4 @@ function text(r, { list, all, few, always }) {
   return t;
 }
 
-module.exports = { retire, orphans, text, told, limits };
+module.exports = { retire, unnamed, text, told, limits, STILL };
