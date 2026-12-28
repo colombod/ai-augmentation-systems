@@ -26,6 +26,32 @@ function servicesOf(text) {
   return out;
 }
 
+// Whose setting each line of a compose file is: Map(line -> { service, name }) for the lines of an `environment` block,
+// name null for the one that opens it, and null in place of both for an empty line or a remark. A line that is in no such
+// block, or that cannot be told, is not in the map
+function settingsOf(text) {
+  const out = new Map(); let top = null; let step = 0; let keys = 0; let service = null; let env = null;
+  text.split('\n').forEach((l, i) => {
+    if (!l.trim() || /^\s*#/.test(l)) { out.set(i + 1, null); return; }
+    const pad = /^ */.exec(l)[0].length;
+    if (pad === 0) { top = l.split(':')[0].trim(); service = null; env = null; return; }
+    if (top !== 'services') return;
+    if (!step) step = pad;
+    if (pad === step) { service = (/^\s*['"]?([\w.-]+)['"]?\s*:/.exec(l) || [])[1] || null; keys = 0; env = null; return; }
+    if (!service) return;
+    if (!keys) keys = pad;
+    if (env && (pad > keys || /^\s*-/.test(l))) {
+      if (!env.pad) env.pad = pad;
+      if (pad === env.pad) env.name = (/^\s*(?:-\s*)?['"]?([A-Za-z_]\w*)['"]?\s*(?:[:=]|$)/.exec(l) || [])[1] || null;
+      if (env.name) out.set(i + 1, { service, name: env.name });
+      return;
+    }
+    env = pad === keys && /^\s*environment\s*:\s*(?:#.*)?$/.test(l) ? { pad: 0, name: null } : null;
+    if (env) out.set(i + 1, { service, name: null });
+  });
+  return out;
+}
+
 // the files a program path may stand for: itself, or the source it was built from (dist/x.js, build/x.js -> src/x.ts)
 const sourcesOf = (program) => {
   const p = path.posix.normalize(program).replace(/^(?:\.?\/)?(?:app\/)?/, '');
@@ -45,4 +71,4 @@ function startedBy(text, known) {
   return any ? { names, all } : null;
 }
 
-module.exports = { isCompose, servicesOf, sourcesOf, startedBy };
+module.exports = { isCompose, servicesOf, settingsOf, sourcesOf, startedBy };

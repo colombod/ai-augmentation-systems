@@ -561,6 +561,31 @@ test('a file that declares or starts services names what runs in them, or says i
   assert.deepEqual(go({ 'shop/src/report.sh': 'docker compose ps\n' }), [[], []]);
 });
 
+test('a setting of a service reaches that service only, and there the code that reads it', () => {
+  const compose = 'services:\n  db:\n    image: a-database\n    environment:\n      DB_SIZE: 1\n  till:\n    command: ["node", "dist/pay/pay.js"]\n    environment:\n      TILL_VAT: 20\n      TILL_INK: blue   # of the slip\n      TILL_OLD: 1\n      TILL_AREA: x\n    volumes:\n      - ./x:/x\n  back:\n    command: node src/refund.js\n    environment:\n      - BACK_DAYS=30\n';
+  const caps = { pay: ['src/pay/**'], refund: ['src/refund.js'], vat: ['src/vat.ts'], slip: ['src/slip.ts#ink'], area: ['src/slip.ts#area'], runs: ['compose.yaml'] };
+  const files = { ...FILES(), 'compose.yaml': compose, '.delivery/features.json': JSON.stringify({ capabilities: Object.entries(caps).map(([id, anchors]) => ({ id, name: id, anchors })), shared: { anchors: ['src/config.ts', 'src/slip.ts'] }, none: ['.delivery/**', 'elsewhere/**', 'shop/**'] }),
+    'src/pay/pay.ts': "import { load } from '../config.js';\nimport { vat } from '../vat.js';\nimport { ink } from '../slip.js';\nconst cfg = load();\nvat(cfg); ink(cfg);\n",
+    'src/config.ts': "export function load(env = process.env) {\n  return {\n    vatRate: Number(env.TILL_VAT ?? 20),\n    // TILL_OLD is no more\n    lone: env.TILL_AREA,\n  };\n}\n",
+    'src/vat.ts': 'export function vat(cfg: any) {\n  return cfg.vatRate;\n}\n', 'src/slip.ts': "export function ink(cfg: any) {\n  return process.env.TILL_INK;\n}\nexport function area() {\n  return 1;\n}\n",
+    'src/refund.js': 'const DAYS = process.env.BACK_DAYS;\nfunction back(x) {\n  return x < DAYS;\n}\nmodule.exports = { back };\n' };
+  const go = (change) => { const r = touch(repo(files), { 'compose.yaml': change }); return [r.restsOn.map((x) => [x.id, x.by.map((b) => [b.service, b.setting, b.user, b.fn])]), r.notSeen.services]; };
+  assert.deepEqual(go((t) => t.replace('TILL_VAT: 20', 'TILL_VAT: 21')), [[['vat', [['till', 'TILL_VAT', 'src/vat.ts', 'vat']]]], []], 'read by its name in the settings, on shared ground');
+  assert.deepEqual(go((t) => t.replace('blue', 'red')), [[['slip', [['till', 'TILL_INK', 'src/slip.ts', 'ink']]]], []]);
+  assert.deepEqual(go((t) => t.replace('=30', '=31')), [[['refund', [['back', 'BACK_DAYS', 'src/refund.js', 'back']]]], []], 'as a list, and through a constant');
+  assert.deepEqual(go((t) => t.replace('      TILL_VAT: 20\n', ''))[0].map((x) => x[0]), ['vat'], 'taken away');
+  assert.deepEqual(go((t) => t.replace('# of the slip', '# of the bill'))[0].map((x) => x[0]), ['slip'], 'a remark on the line is not told from the value');
+  // nobody is named, and that is said
+  assert.deepEqual(go((t) => t.replace('TILL_OLD: 1', 'TILL_OLD: 2')), [[], ['compose.yaml: the setting TILL_OLD of till, which no code we can read there names']]);
+  assert.deepEqual(go((t) => t.replace('TILL_AREA: x', 'TILL_AREA: y')), [[], ['compose.yaml: the setting TILL_AREA of till, read only on shared ground (src/config.ts)']]);
+  assert.deepEqual(go((t) => t.replace('DB_SIZE: 1', 'DB_SIZE: 2')), [[], ['compose.yaml: what runs in db']]);
+  assert.deepEqual(go((t) => t.replace('  db:', '  # the rows\n  db:')), [[], []], 'a remark');
+  // anything else of the file, also beside a setting, as before: all that it runs
+  for (const f of [(t) => t.replace('./x:/x', './y:/x'), (t) => t.replace('./x:/x', './y:/x').replace('20', '21'), (t) => t.replace('      TILL_VAT: 20', '      <<: *all')]) assert.deepEqual(go(f)[0].map((x) => x[0]), ['pay', 'refund']);
+  const fx = repo(files); const h = fx.commit({ 'compose.yaml': (t) => t.replace('TILL_VAT: 20', 'TILL_VAT: 21') });
+  assert.match(run(fx.dir, 'impact', '--by-capability', '--diff', fx.base, h).out, /\n {3}vat: vat\n {6}compose\.yaml: the setting TILL_VAT of the service till is read by src\/vat\.ts:1 \(vat\)\n/);
+});
+
 test('taking a capability out: what is left without a user, what is still used and by whom, and who breaks', () => {
   const files = { ...FILES(), ...NOT_ITS_FOLDER, 'shop/src/pay/card.js': 'module.exports = { card: 1 };\n', 'shop/src/pay/pay.js': `const M = ${REQ}('../lib/money.js');\nconst C = ${REQ}('./card.js');\nmodule.exports = { pay: (xs) => M.total(xs) + C.card };\n`,
     'shop/src/lib/ink.js': 'function mix() {\n  return 1;\n}\n\nfunction ink() {\n  return mix();\n}\n\nfunction paper() {\n  return 2;\n}\n\nmodule.exports = { ink, paper };\n',

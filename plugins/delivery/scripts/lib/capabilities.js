@@ -451,8 +451,18 @@ function impact({ repo, head, base = null, changes, at, ambiguous = [], every = 
     }
     if (cu) cu.main = lookHead(p) && lookHead(p).units.some((u) => u.name === 'main');
     followUsers(map, look, p, cu, own, new Set([p]), null);
-    const sv = runsIn(map, p);
-    if (sv) { for (const x of sv.found) for (const o of where(x.program).owners) if (!own(o)) rest(o, { file: p, names: null, user: x.program, fn: null, line: x.line, service: x.name }); r.services.push(...sv.unread.map((n) => `${p}: ${n}`)); }
+    const lines = s === 'M' && S.isCompose(p) && base ? changedLines(patchesOf(repo, base.sha, head.sha, [p]).get(p)) : null;
+    const settings = lines && settingsIn(base.texts[p], head.texts[p], lines);
+    const sv = runsIn(map, p, settings);
+    if (sv && settings) {
+      // only settings changed: of each service the code that reads them, and where that is nobody's, that it is so
+      for (const x of sv.found) for (const name of settings.get(x.name)) {
+        const readers = settingReaders(map, look, x.program, name); let any = false;
+        for (const y of readers) for (const o of y.unit ? where(y.file).of(y.unit) : where(y.file).owners) { any = true; if (!own(o)) rest(o, { file: p, names: null, user: y.file, fn: y.unit && y.unit.names[0] ? y.unit.name : null, line: y.line, service: x.name, setting: name }); }
+        if (!any) r.services.push(`${p}: the setting ${name} of ${x.name}, ${readers.length ? `read only on shared ground (${uniq(readers.map((y) => y.file)).join(', ')})` : 'which no code we can read there names'}`);
+      }
+      r.services.push(...sv.unread.map((n) => `${p}: ${n}`));
+    } else if (sv) { for (const x of sv.found) for (const o of where(x.program).owners) if (!own(o)) rest(o, { file: p, names: null, user: x.program, fn: null, line: x.line, service: x.name }); r.services.push(...sv.unread.map((n) => `${p}: ${n}`)); }
   }
   // who names a changed file, or may load it, by the one search of lib/named-by.js, and is no tie above: a path a tool
   // rewrites (an alias), a page, the name of the package it stands in, a path made at run time. Each that names it as a path
@@ -545,16 +555,54 @@ function impact({ repo, head, base = null, changes, at, ambiguous = [], every = 
   return out;
 }
 
+// The settings a change of a compose file touches, where it touches nothing else of it: Map(service -> Set of names), or
+// null. before, after: its texts; lines: the changed lines of each
+function settingsIn(before, after, lines) {
+  const out = new Map();
+  for (const [text, l] of [[before, lines.before], [after, lines.after]]) {
+    const all = S.settingsOf(text);
+    for (const [a, b] of l) for (let n = a; n <= b; n++) {
+      if (!all.has(n)) return null;
+      const x = all.get(n); if (!x) continue;
+      if (!out.has(x.service)) out.set(x.service, new Set());
+      if (x.name) out.get(x.service).add(x.name);
+    }
+  }
+  return out;
+}
+// The code that reads a setting by its name, among all that a program loads: [{ file, unit, line }]. A record of settings
+// ({ vatRate: env.TILL_VAT }) or a constant hands it on, once, to who uses that name
+function settingReaders(map, look, program, name) {
+  const files = new Set([program]); for (const f of files) for (const e of map.edges.get(f) || []) if (e.kind !== 'mention') files.add(e.to);
+  const word = (w) => new RegExp(`(?<![\\w$])${w.replace(/\$/g, '\\$')}(?![\\w$])`, 'g'); const out = []; const next = [];
+  const put = (file, unit, line) => { if (!out.some((x) => x.file === file && x.unit === unit)) out.push({ file, unit, line }); };
+  const top = (unit) => (unit && unit.names.length ? unit.start : null);
+  for (const f of files) {
+    const an = look(f); const text = map.texts[f] || '';
+    for (const m of text.matchAll(word(name))) {
+      if (!an) { put(f, null, W.lineIn(text, m.index)); continue; }
+      if (!an.code[m.index].trim()) continue; // a remark
+      const line = N.lineAt(an, m.index); const u = N.unitAt(an, line); if (!u) continue;
+      for (const x of N.readersOf(an, u)) put(f, x, top(x) || line);
+      const key = /^\s*([\w$]+)\s*:/.exec(text.slice(text.lastIndexOf('\n', m.index) + 1, m.index));
+      if (key) next.push([f, u, new RegExp(`\\.\\s*${key[1].replace(/\$/g, '\\$')}(?![\\w$])`)]);
+      else if (u.kind === 'decl' && !/=>|\bfunction\b|\bclass\b/.test(u.code)) for (const n of u.names) if (an.exports.has(n)) next.push([f, u, word(n)]);
+    }
+  }
+  for (const [from, by, re] of next) for (const f of files) { const an = look(f); if (an) for (const u of an.units) if (!(f === from && u === by) && !u.imports && u.kind !== 'exports' && u.code.search(re) >= 0) put(f, u, top(u) || u.start); }
+  return out;
+}
+
 // The programs that run in the services a compose file declares (all of them: one fault in it stops them all) or a
 // script starts again: { found: [{ name, program, line }], unread: [what could not be told] }, or null for any other file
-function runsIn(map, p) {
+function runsIn(map, p, only = null) {
   const composes = map.files.filter(S.isCompose);
   const text = map.texts[p] || '';
   const services = new Map(composes.flatMap((f) => [...S.servicesOf(map.texts[f] || '')]));
   let names; let line = () => 1;
   if (S.isCompose(p)) {
     const own = S.servicesOf(text);
-    names = [...own.keys()];
+    names = [...own.keys()].filter((n) => !only || only.has(n));
     line = (n) => own.get(n).start;
   } else if (C.langOf(p) === 'sh') {
     const st = S.startedBy(text, [...services.keys()]);
@@ -757,7 +805,7 @@ function surveyText(s, h, all) {
   return t;
 }
 
-const tie = (b) => (b.service ? `${b.file}: the service ${b.service} runs ${b.user}`
+const tie = (b) => (b.setting ? `${b.file}: the setting ${b.setting} of the service ${b.service} is read by ${at(b.user, b.line, b.fn)}` : b.service ? `${b.file}: the service ${b.service} runs ${b.user}`
   : `${b.file}${b.names ? ` (${few(b.names, 4)})` : ' (whole file)'} <- ${b.user}:${b.line}${b.fn ? ` (${b.fn})` : ''}${b.through ? `; it uses ${b.through}` : ''}${b.proving ? '; a proving tool, used at run time' : ''}`);
 const at = (file, line, fn) => `${file}:${line}${fn ? ` (${fn})` : ''}`;
 const shared = (b) => `${b.name}: ${at(b.file, b.line, b.fn)} writes, ${at(b.user, b.userLine, b.userFn)} reads${b.through ? ` by ${b.through}` : ''}`;
@@ -805,7 +853,7 @@ function impactText(r, all) {
   line('files nobody claims', s.unclaimed);
   line('changed shared briefs that name no command, so what they change is not known', s.briefsNamingNothing);
   line('files whose changed functions cannot be told, taken whole', s.readWhole);
-  line('what runs in the services a changed file declares or starts', s.services);
+  line('what runs in the services a changed file declares or starts, and who reads their changed settings', s.services);
   // where there is such data, it has its own lines above
   if (!s.wideData.length) line('data the change writes that too many capabilities name to tell who reads it', s.wideData);
   line('shared files that use what changed, followed one step', s.sharedUsers);

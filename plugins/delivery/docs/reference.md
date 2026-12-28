@@ -1024,7 +1024,9 @@ is one knot, every change then reaches the same features. The map by capability 
     6. **Uses it, one step**: in another file or in the same one. A changed private function counts as a change of the
        functions of its file that call it. In any language but JavaScript and TypeScript, and where the function cannot be
        told, the whole file counts. A changed compose file names what runs in each service, and a script that starts
-       services what runs in those. Changed code that runs when its file is loaded reaches every file that is seen to
+       services what runs in those. Where only settings of a compose file changed (`environment`), it names the code of that
+       one service that reads them by name, also through one record of settings (`{ vatRate: env.TILL_VAT }`) or one
+       constant; a setting that no code we can read names is told under 10. Changed code that runs when its file is loaded reaches every file that is seen to
        load it: a statement outside any function, a function that such a statement calls or hands over, and one that
        is called, or handed over, where a variable at the top is given the result of a call (`const x = make()`), not
        where that call stands inside an object or an array. That is one call away and no further: what such a function
