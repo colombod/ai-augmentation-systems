@@ -234,7 +234,7 @@ function proofOf(root, bead, { team, verifyRecord, bd }, full = false) {
     const short = d.criteria.find((c) => !c.row && !c.waiver);
     const waived = counted.filter((c) => c.waiver).length;
     return { total, passed: counted.length - waived, waived, at: newest(counted.map((c) => (inp.rows.find((r) => r.id === c.row) || {}).at)),
-      rows: counted.filter((c) => c.row).map((c) => ({ criterion: c.n, id: c.row })), waivers: counted.filter((c) => c.waiver).map((c) => c.n), why: d.problem || (short ? `criterion ${short.n}: ${short.why}` : null), ...(full ? { problem: d.problem || null, criteria: d.criteria, evidence: inp.rows } : {}) };
+      rows: counted.filter((c) => c.row).map((c) => ({ criterion: c.n, id: c.row })), waivers: counted.filter((c) => c.waiver).map((c) => c.n), why: d.problem || (short ? `criterion ${short.n}: ${short.why}` : null), ...(full ? { problem: d.problem || null, criteria: d.criteria, evidence: inp.rows, surface: inp.surfaceId } : {}) };
   } catch (err) { return { total: 0, unknown: true, at: null, rows: [], why: oneLine(err) }; }
 }
 
@@ -312,7 +312,7 @@ function wordRead(name, items, ctx) {
     const verify = ctx.verifyRecord || ((root, id) => { if (!stores.has(root)) stores.set(root, R.makeStore(root)); return R.verifyRecord(root, id, { store: stores.get(root) }); });
     const r = require('./gate-context.js').ownerRecord(ctx.root, name, verify, { about: { items } });
     if (r.ok) return { kind: 'owner', day: day([...(r.inputs || []).map((x) => x.ts), r.head && r.head.ts].filter((t) => day(t)).sort()[0]) };
-    return { kind: r.unread || /could not be read/.test(r.why || '') ? 'unread' : 'not owner', why: oneLine(r.why || 'it does not verify') };
+    return { kind: r.unread || /could not be read/.test(r.why || '') ? 'unread' : 'not owner', why: String(r.why || 'it does not verify').split('\n')[0].slice(0, 400) };
   } catch (err) { return { kind: 'unread', why: oneLine(err) }; }
 }
 const sourcesOf = (row) => String(row.flags.src || '').split('+').map((x) => x.trim()).filter(Boolean);
@@ -370,7 +370,7 @@ function factsOf(id, byId, ctx) {
   const all = ctx.facts || (ctx.facts = new Map());
   if (all.has(id)) return all.get(id);
   const bead = byId.get(id);
-  const f = { id, bead, st: bead ? G.stateOf(bead) : null, seen: [], tests: [], untold: [], waived: [], failed: [], odd: [], none: [], missing: [], total: 0 };
+  const f = { id, bead, st: bead ? G.stateOf(bead) : null, seen: [], tests: [], untold: [], waived: [], failed: [], moved: [], odd: [], none: [], missing: [], total: 0 };
   all.set(id, f);
   if (!bead) return f;
   if (f.st === 'cut') { const c = cutUnder(ctx.root, bead, ctx.team); f.cutOn = Boolean(c.later || c.unread); }
@@ -384,6 +384,8 @@ function factsOf(id, byId, ctx) {
       if (how.missing) f.missing.push(how.missing);
     } else if (/, the latest run on the deployed sha$| is a (?!pass)\S+$/.test(c.why || '')) f.failed.push(c.n);
     else if (/^no pass row/.test(c.why || '')) f.none.push(c.n);
+    // the same place in other words: the gate compares the words
+    else if ((p.evidence.find((r) => (c.why || '').startsWith(`${r.id} ran on `)) || {}).surface === p.surface && p.surface) { f.moved.push(c.n); f.missing.push(`criterion ${c.n} passed on ${p.surface} as surface.json described it then, and that description was changed since: no pass is on record for it as it stands`); }
     else { f.odd.push(c.n); f.missing.push(`criterion ${c.n}: ${oneLine(c.why)}`); }
   }
   f.done = ['deployed', 'verified'].includes(f.st) && f.total > 0 && f.seen.length === f.total;
@@ -401,7 +403,7 @@ function reasonOf(f, first) {
   else if (!f.seen.length && !f.tests.length) out.push(f.bead.status !== 'closed' && (f.bead.started_at || f.bead.status === 'in_progress') ? 'started' : f.bead.status === 'open' ? 'not started' : '');
   if (f.bead.status === 'closed' && !first) out.push('closed');
   if (f.bead.status === 'deferred' && !first) out.push('put off by the team');
-  const passed = [[f.seen, 'passed'], [f.tests, 'passed only in a test run'], [f.untold, 'passed, and the record does not say whether it was looked at or only tested'], [f.waived, 'waived, which is no pass'], [f.odd, 'passed, but not so that it counts'], [f.failed, 'failed']].filter(([ns]) => ns.length);
+  const passed = [[f.seen, 'passed'], [f.tests, 'passed only in a test run'], [f.untold, 'passed, and the record does not say whether it was looked at or only tested'], [f.waived, 'waived, which is no pass'], [f.moved, 'passed, but where it was checked is described otherwise since, so that it no longer counts'], [f.odd, 'passed, but not so that it counts'], [f.failed, 'failed']].filter(([ns]) => ns.length);
   if (f.unread) out.push('its proof is not on this machine');
   else if (f.problem) out.push('its passes cannot be counted');
   else if (!f.total) out.push('names nothing to check it by');
@@ -434,7 +436,8 @@ function standingOf(row, byId, ctx) {
   const { dropped } = row.flags;
   const word = dropped ? wordOf(dropped, row.items, ctx) : null;
   if (word && word.kind === 'owner') return { state: LEFT, where: `${LEFT}, on your word of ${word.day} (${dropped})`, works: false, dropped: true, later: dropped };
-  const end = (parts, more = '') => { const state = parts.filter(Boolean).join('; '); return { state, where: `${state}${more}`, works: false }; };
+  let told = [];
+  const end = (parts, more = '') => { const state = parts.filter(Boolean).join('; '); return { state, where: `${state}${more}`, works: false, told: told.map((f) => f.id) }; };
   if (!ask) {
     if (row.items.length) return { state: 'not known', where: NO_BEAD, works: false };
     const off = row.flags.later ? putOff(row, ctx) : null;
@@ -461,7 +464,7 @@ function standingOf(row, byId, ctx) {
   if (!r.waits && row.flags.ok === ok && count.every((f) => f.done || f.unread)) return { state: 'works', where: get(row, row.col['where it stands']) || on, works: true, ok };
   // where the row names the ask's item alone and nothing is proven on that, the proof may be on what stands under it
   const kids = row.items.length === 1 && !items[0].seen.length ? under(ask.id, byId).map((id) => factsOf(id, byId, ctx)) : [];
-  const told = kids.filter((f) => f.st || f.seen.length || f.tests.length);
+  told = kids.filter((f) => f.st || f.seen.length || f.tests.length);
   const level = (f) => (f.st === 'merged' ? 1 : isUp(f) ? 2 : 0);
   const any = [...count, ...kids].some((f) => isUp(f) || f.seen.length);
   const part = any && (kids.some(isUp) || count.some((f) => f.seen.length) || new Set(count.map(level)).size > 1);
@@ -470,7 +473,7 @@ function standingOf(row, byId, ctx) {
   const begun = !closed && items.some((f) => f.bead && (f.bead.started_at || f.bead.status === 'in_progress'));
   const base = !any ? (begun ? 'started' : '') : part && !allSeen ? 'in part' : level(count[0]) === 1 ? 'merged' : r.waits ? 'live' : 'live but not seen working';
   const far = r.waits && base && base !== 'merged' ? `${base}, and a change waits to be installed` : base;
-  const reason = any || items.length > 1 || items.some((f) => f.tests.length || f.odd.length)
+  const reason = any || items.length > 1 || items.some((f) => f.tests.length || f.odd.length || f.moved.length)
     ? [...items.map((f, i) => reasonOf(f, i === 0)), ...told.map((f) => reasonOf(f)), ...(kids.length > told.length ? [`${kids.length - told.length} more under it with no mark and no pass`] : [])].join('; ') : '';
   const why = reason ? `. ${reason[0].toUpperCase()}${reason.slice(1)}` : '';
   if (own === 'cut') return { ...end([far, 'cut, and not on your word'], why), cut, later: cut };
@@ -630,7 +633,7 @@ function asksNamed(asks, lines, byId, inMain, ctx) {
     for (const piece of r.out) out.push({ kind: 'piece', words, id: piece });
     if (r.odd || 'day' in r.row.flags) out.push({ kind: 'day', words, id: r.id, odd: r.odd });
     else if (!r.day && !r.dropped) say('no day');
-    if (!r.works) for (const x of r.items) { const f = factsOf(x, byId, ctx); if (f.missing.length) notes.push({ kind: 'proof', words, id: x, missing: f.missing }); }
+    if (!r.works) for (const x of [...r.items, ...(r.told || [])]) { const f = factsOf(x, byId, ctx); if (f.missing.length) notes.push({ kind: 'proof', words, id: x, missing: f.missing }); }
   }
   for (const { id } of asks ? asks.removed : []) out.push({ kind: 'removed', id, words: (byId.get(id) || {}).title || 'an ask that had no item' });
   // a labelled item with no row; one that is proven and stands in what the owner has, or was taken back, needs none

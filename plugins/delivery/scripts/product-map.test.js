@@ -1303,3 +1303,14 @@ test('product map: an item labelled as an ask with no row is named, and the labe
   v.mem.beads.get('ex-q').labels = [];
   assert.doesNotMatch(command(v, 'check').out, /asked|owner-ask/);
 });
+
+test('product map: a pass on a place that is described otherwise since is said to be that, also on a piece the row does not name', () => {
+  const w = asksWorld([ask('One front', 'ex-c')], [bare('ex-c', { status: 'closed' }), bare('ex-c.1', { metadata: { initiative: 'vault', surface: 'S1' } })]);
+  const [s1] = JSON.parse(fs.readFileSync(path.join(w.root, '.delivery', 'initiatives', 'vault', 'surface.json'), 'utf8')).surfaces;
+  live(w, 'ex-c.1');
+  const add = (tuple, at) => { const b = w.mem.beads.get('ex-c.1'); b.metadata.evidence_head = G.appendEvidence(w.root, 'ex-c.1', { type: 'row', criterion: 1, criterion_hash: G.criterionHash(G.storyFromBead(b).criteria[0]), result: 'pass', sha: 'abcdef1', surface: 'S1', tuple, by: 'reality-checker', actor: 'dev@pc/reality-checker', at, arm: 'main', via: 'reality-check' }).head; };
+  add({ host: s1.host, app: 'the shop as it was', mode: s1.mode, install_artifact: s1.install_artifact }, '2026-10-15T08:00:00Z');
+  run(w);
+  assert.match(stands(w, 'One front').where, /^in part; closed, and not all of it proven\. .*item c\.1: live, criterion 1 passed, but where it was checked is described otherwise since, so that it no longer counts$/);
+  assert.match(command(w, 'check').out, /what the passes of ex-c\.1 lack to count: criterion 1 passed on S1 as surface\.json described it then/);
+});
