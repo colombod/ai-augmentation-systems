@@ -177,7 +177,8 @@ const lost = (before, after) => { const have = words(after); return words(before
 const around = (text) => text.split('\n').filter((l) => !l.startsWith('|') && !l.startsWith('True as of') && l.trim()).join('\n');
 
 test('product map: every word outside its own cells stands: an entry after the items in a row\'s comment, cap=<id> among them', () => {
-  const entry = (t, feature) => (/<!--.*-->/.exec(t.split('\n').find((l) => l.includes(`| ${feature} |`))) || [])[0];
+  // the page keeps its own mark of the items it judged ("m=<hash>") last in the same comment
+  const entry = (t, feature) => ((/<!--.*-->/.exec(t.split('\n').find((l) => l.includes(`| ${feature} |`))) || [])[0] || '').replace(/; m=[0-9a-f]+ -->$/, ' -->');
   const w = world({ rows: [row('Import a collection', 'planned', '', '', 'ex-a; cap=import-a-list'), `${row('Kept by hand', 'before the team', '2026-09-01', 'none recorded')} <!-- items: ; cap=by-hand -->`] });
   const total = criteriaOf(w).length;
   const kept = (state) => {
