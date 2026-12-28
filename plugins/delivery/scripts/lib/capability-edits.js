@@ -88,6 +88,9 @@ function quoted(text, index, base) {
   const said = path.posix.basename(m[2]); return said === base || said === base.replace(/(?!^)\.\w+$/, '');
 }
 
+// whether line n of code starts a program: spawn(...), execFile(...), run('node', ...)
+const starts = (map, file, n) => /(?<![\w$])(?:\w*spawn\w*|exec\w*|fork|run\w*)\s*\(|\bprocess\.execPath\b|(['"])node\1/i.test((map.texts[file] || '').split('\n')[n - 1] || '');
+
 // whether a name in any other JSON is there to be started: "run": "node report.js"
 function isCommand(map, file, index) {
   if (!/\.jsonc?$/.test(file) || RUN_LIST.test(file) || W.isRecord(file) || W.isRegister(file)) return false;
@@ -244,4 +247,4 @@ function openPlans(map, records) {
   return [...out.values()];
 }
 
-module.exports = { runs, meaning, standing, quoted, isCommand, headed, tells, edits, openPlans, isDoc, TEST_NAME };
+module.exports = { runs, meaning, standing, quoted, isCommand, starts, headed, tells, edits, openPlans, isDoc, TEST_NAME };

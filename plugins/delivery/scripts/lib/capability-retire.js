@@ -74,7 +74,7 @@ const aims = (f, to) => { const at = path.posix.dirname(f); const any = `zz-any$
 //   holds: running code of what stays, for certain or by its name in a string; named: a text, a test, a comment;
 //   perhaps: the word alone, which may be another thing, its folder's name, and code that may load it at run time
 function holder(map, place, look, uses, files) {
-  const mine = (g) => files.includes(g) && C.langOf(g) === 'js'; // code of its own that stays, and only says the name of another: that line is edited
+  const mine = (g) => files.includes(g) && C.langOf(g) === 'js'; // code of its own that stays, and only says the name of another, starting nothing there: that line is edited
   const isTest = (g) => TESTS.includes(place(g).kind) || TEST_NAME.test(g); const record = recordOf(place);
   const into = new Map(); for (const x of uses) if (x.from !== x.to && x.kind !== 'mention') { if (!into.has(x.to)) into.set(x.to, []); into.get(x.to).push(x); }
   const edges = new Map(); for (const [from, es] of map.edges) for (const e of es) if (e.kind !== 'mention') { if (!edges.has(e.to)) edges.set(e.to, []); edges.get(e.to).push({ from, ...e }); }
@@ -104,7 +104,7 @@ function holder(map, place, look, uses, files) {
         if (x.alone && loads.has(x.file) && !loads.get(x.file).blind) use({ from: x.file, unit, to: f, target: null, line: x.line, kind: 'name' });
         else if (!perhaps.has(x.file)) perhaps.set(x.file, { file: x.file, line: x.line, how: 'holds its name as a word', runs: runs(x.file) });
       } else if (x.told) use({ from: x.file, unit: null, to: f, target: null, line: x.line, kind: 'name' }, true);
-      else if (runs(x.file) && !mine(x.file) && ['path', 'code'].includes(x.stands)) { if (!holds.some((y) => y.from === x.file)) use({ from: x.file, unit: null, to: f, target: null, line: x.line, kind: 'name' }); }
+      else if (runs(x.file) && !(mine(x.file) && !(x.stands === 'path' && E.starts(map, x.file, x.line))) && ['path', 'code'].includes(x.stands)) { if (!holds.some((y) => y.from === x.file)) use({ from: x.file, unit: null, to: f, target: null, line: x.line, kind: 'name' }); }
       else only.push({ file: x.file, line: x.line, at: x.line });
     }
     // a name no common word has, in quotes anywhere in running code, where some code loads such files by a name made at run time
@@ -192,7 +192,7 @@ function retire(map, cmp, id, { register = null } = {}) {
     edits,
     restsOn: cmp.caps.filter((c) => breaks.has(c.id)).map((c) => ({ id: c.id, name: c.name, by: [...new Map(breaks.get(c.id).map((x) => [`${x.file}:${x.line}:${x.to}`, x])).values()] })),
     held: [...its].filter((f) => stay.has(f)).map((f) => ({ file: f, test: !own.has(f), users: dedupe(why.get(f).holds.map(say)), named: uniq(why.get(f).named.filter((y) => !its.has(y.file)).map((y) => `${y.file}:${y.at}`)), ...(why.get(f).holds.length ? {} : { tests: tries.get(f).filter((g) => stay.has(g)) }) })),
-    heldParts: [...needed].map(([k, l]) => [...k.split('\0'), l]).filter(([f, , l]) => !its.has(f) && l.length).map(([file, name, l]) => ({ file, name, users: dedupe(l.map(say)) })),
+    heldParts: [...needed].map(([k, l]) => [...k.split('\0'), l]).filter(([f, n, l]) => !its.has(f) && l.length && !(n.includes(':') && needed.has(`${f}\0${n.split(':')[0]}`))).map(([file, name, l]) => ({ file, name, users: dedupe(l.map(say)) })),
     shared: [...shared, ...part].map((f) => ({ file: f, with: place.get(f).owners.filter((o) => o !== id), functions: uniq(mineIn(f).map((u) => u.name)) })),
     sharedTests: map.files.filter((f) => place.get(f).testOf.length > 1 && place.get(f).testOf.includes(id)),
     records, open: E.openPlans(map, records),
