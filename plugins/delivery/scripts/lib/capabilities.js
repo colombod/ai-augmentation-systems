@@ -275,7 +275,7 @@ function impact({ repo, head, base = null, changes, at, ambiguous = [], every = 
   const caps = new Map([...(at.base ? at.base.caps : []), ...(at.head ? at.head.caps : [])].map((c) => [c.id, c]));
   const put = (m, id, x) => { if (!m.has(id)) m.set(id, []); m.get(id).push(x); };
   const changed = new Map(); const tested = new Map(); const named = new Map(); const rests = new Map(); const shares = new Map(); const sames = new Map();
-  const r = { shared: [], sharedTests: [], proving: [], unclaimed: [], briefs: [], whole: [], none: [], outside: [], planned: [], comments: [], services: [], sharedUsers: new Set(), wide: new Set() };
+  const r = { shared: [], sharedTests: [], proving: [], unclaimed: [], briefs: [], whole: [], none: [], outside: [], planned: [], comments: [], names: [], services: [], sharedUsers: new Set(), wide: new Set() };
   const lookHead = U.reader(head); const lookBase = base ? U.reader(base) : null;
   // a page, a prompt or a data file is also used by the code that opens it by a path put together in it
   const texts = changes.filter((x) => !isCode(x.path) && ['own', 'shared'].includes(where(x.path).kind) && x.st !== 'planned').map((x) => x.path);
@@ -298,6 +298,8 @@ function impact({ repo, head, base = null, changes, at, ambiguous = [], every = 
   const told = new Map();
   const unitsOf = (p) => { if (!told.has(p)) told.set(p, plan.has(p) ? (plan.get(p).fns || []).length ? N.namedUnits(lookHead(p), (n) => plan.get(p).fns.some((g) => nameRe(g).test(n))) : null : both(p) && C.langOf(p) === 'js' && !modes.has(p) && shebang(base.texts[p]) === shebang(head.texts[p]) && changedLines(patches.get(p)) ? N.changedUnits(lookBase(p), lookHead(p), linesOf(p)) : null); return told.get(p); };
   const nothing = (cu) => cu && !cu.units.length && !cu.exported.size && !cu.load;
+  // only names came to what a file gives out, or left it: no capability is changed, and of others only who still asks for one that left
+  const onlyNames = (cu) => cu && cu.names && !cu.units.length && !cu.load && [...cu.exported].every((n) => cu.gone.has(n));
   const briefs = base ? patchesOf(repo, base.sha, head.sha, changes.filter((x) => where(x.path).kind === 'shared' && isProse(x.path)).map((x) => x.path), WORDS) : new Map();
 
   // what a file that uses the changed one, p, gives out of it; one that passes all of it on (...x, export *) gives what
@@ -340,7 +342,13 @@ function impact({ repo, head, base = null, changes, at, ambiguous = [], every = 
         if (!cu || cu.load) { hit(unit, null); continue; }
         // a script run by its path is run through main, where it has one
         if (run) { if (!cu.main || cu.reached.some((x) => !x.names.length || x.names[0].split(':')[0] === 'main')) hit(unit, null); continue; }
-        if (names === null) { if (cu.exported.size) hit(unit, null); continue; }
+        if (names === null) {
+          // it holds the whole file: of names that only left, those it still asks for by .name
+          const left = cu.gone || new Set();
+          if ([...cu.exported].some((n) => !left.has(n))) hit(unit, null);
+          else { const l = [...left].filter((n) => unit && new RegExp(`\\.\\s*${n.replace(/\$/g, '\\$')}(?![\\w$])`).test(unit.code)); if (l.length) hit(unit, l); }
+          continue;
+        }
         const l = [...names].filter((n) => cu.exported.has(n) || (!cu.known.has(n) && cu.exported.size)); if (l.length) hit(unit, l);
       }
       if (cu && cu.load && !hits.size) hit(null, null);
@@ -402,6 +410,7 @@ function impact({ repo, head, base = null, changes, at, ambiguous = [], every = 
     if (grants) for (const [o, w] of grants.by) if (!pl.whole.includes(o)) put(named, o, { file: p, words: w, of: pl.whole });
     const map = s === 'D' ? base : head; const look = map === base ? lookBase : lookHead;
     const cu = unitsOf(p);
+    if (onlyNames(cu)) { r.names.push(p); if (cu.gone.size) followUsers(map, look, p, cu, () => false, new Set([p]), null); continue; }
     if (nothing(cu)) { r.comments.push(p); continue; }
     if (!cu && s !== 'A' && s !== 'planned' && !isProse(p)) r.whole.push(p);
     // whose the changed functions are. One the change adds, and the list at the base does not name, is the head's to claim
@@ -521,7 +530,7 @@ function impact({ repo, head, base = null, changes, at, ambiguous = [], every = 
     atLeast: r.unclaimed.length > 0,
     notSeen: {
       unclaimed: r.unclaimed, briefsNamingNothing: r.briefs, readWhole: r.whole, services: r.services, wideData: written, mayUse, mayLoad: [...mayLoad.values()].sort((a, b) => a.blind - b.blind || (b.owners.length > 0) - (a.owners.length > 0)).map(({ blind, paths, ...x }) => ({ ...x, paths: every ? paths : paths.slice(0, 1), ...(every || paths.length < 2 ? {} : { others: paths.length - 1 }) })), unsearched: head.unread().left, tooLarge: [...lookHead.large].sort(), sharedUsers: [...r.sharedUsers].filter((f) => !r.shared.includes(f)).sort(),
-      commentsOnly: r.comments, documents: r.none, planned: r.planned, ambiguous, outside: r.outside,
+      commentsOnly: r.comments, exportsOnly: r.names, documents: r.none, planned: r.planned, ambiguous, outside: r.outside,
       problems: [...new Set(Object.values(at).filter(Boolean).flatMap((x) => x.problems))],
       registers: [...new Set(Object.values(at).filter(Boolean).flatMap((x) => x.others || []))],
       notFound: NOT_FOUND, always: STANDING, measured: MEASURED,
@@ -765,7 +774,7 @@ function impactText(r, all) {
   const file = (x, f) => `${f}${x.onlyNamed && x.onlyNamed.includes(f) ? ' (named, not in the diff)' : ''}${x.functions[f] ? ` (${few(x.functions[f], 4, all)})` : x.unsure.includes(f) ? (x.saidBy ? ' (a file of several, not told whose part will change)' : ' (a file of several, not told whose part changed)') : ''}`;
   const parts = (x) => cap(x, [...(x.saidBy && x.saidBy.id ? ['the story names it by its id'] : []), ...(x.saidBy && x.saidBy.names.length ? [`named there: ${few(x.saidBy.names, 6, all)}`] : []), ...cut(x.files.map((f) => file(x, f)), 6), ...(x.grants ? cut(x.grants.map((g) => `what a role may run changed: ${g}`), 6) : []), ...(x.tests.length ? [`and its tests: ${few(x.tests, 6, all)}`] : [])]);
   const word = only ? 'named' : 'changed';
-  if (!only) { t += 'CERTAIN: what the change itself edits\n'; tier('1. Changed', r.changed, parts); }
+  if (!only) { t += 'CERTAIN: what the change itself edits. "Changed" says that its own code was edited, whether that was meant for it or not, and not that it behaves differently\n'; tier('1. Changed', r.changed, parts); }
   if (r.mayRun) {
     t += `What a role may run: new leave, for a command this change makes (${r.mayRun.leave.length})\n`;
     for (const x of r.mayRun.leave) t += `   ${x.program} ${x.subs.join(', ')}${x.conditions.length ? ` (with ${x.conditions.join(', ')})` : ''}, for ${x.groups.join(' and ')}: ${x.capabilities.length ? x.capabilities.map((c) => `${c.id} (${c.name})`).join(', ') : 'a program no capability claims'}\n      ${x.file}\n`;
@@ -800,6 +809,7 @@ function impactText(r, all) {
   if (!s.wideData.length) line('data the change writes that too many capabilities name to tell who reads it', s.wideData);
   line('shared files that use what changed, followed one step', s.sharedUsers);
   line('files where only comments or layout changed', s.commentsOnly);
+  line('files where only the names they export changed, which by itself changes no capability', s.exportsOnly);
   line('files that cannot be searched for a name', s.unsearched);
   const says = (x) => `${x.file}:${x.line}${x.owners.length ? ` of ${few(x.owners, 3, all)}` : ''} ${x.how}${x.others ? `, and so do ${x.others} more` : ''}`;
   t += `   names it or may load it; not told whether it uses it (tests and documents left out): ${new Set(s.mayUse.flatMap((m) => m.paths || [m.path])).size} of the changed files\n${cut(s.mayUse.map((m) => `${m.path}${m.paths ? ` and ${m.paths.length - 1} more of its package` : ''} <- ${few(m.by.map(says), 5, all)}`), 12).map((x) => `      ${x}\n`).join('')}`;

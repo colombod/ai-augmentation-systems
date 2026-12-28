@@ -993,7 +993,11 @@ is one knot, every change then reaches the same features. The map by capability 
 - **`map.js impact --by-capability`** takes paths, `--story <file>` or `--diff <base> [<head>]` and answers in this order,
   each with its files:
   - **Certain**, the change edits it:
-    1. **Changed**: a file or a function the capability owns, with the functions named. "A file of several, not told whose
+    1. **Changed**: a file or a function the capability owns, with the functions named. It says that the capability's own
+       code was edited, whether that was meant for it or not, and not that it behaves differently. An edit that only puts a
+       name on the list of what a file gives out (`module.exports = {…}`, `exports.x = x`, `export { x }`, the word
+       `export`), takes one off it or puts them in another order changes no capability: the file is listed under 10. Whoever
+       still uses a name that was taken off is under 6 or 7. Where the function behind the name is new or edited, that counts. "A file of several, not told whose
        part" is said where the function cannot be told. A change of comments or layout alone changes nothing, and is
        listed. Where git shows no line of a change, the file's mode or its first line (`#!`) changed, the whole file
        counts. The answer is read from the two commits: no attribute of the working tree and no git setting alters it.

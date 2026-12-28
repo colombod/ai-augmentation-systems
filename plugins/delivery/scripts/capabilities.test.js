@@ -157,6 +157,7 @@ test('impact by capability: the certain, the possible and what was not seen, in 
   const { code, out } = run(fx.dir, ...args);
   assert.equal(code, 0);
   assert.match(out, new RegExp(`^Impact by capability at ${head} against ${fx.base}: at least 1 of 4 capabilities changed, 1 more may rest on it, 0 more share data or a file with it, by 9 files\n`));
+  assert.match(out, /\nCERTAIN: [^\n]*"Changed" says that its own code was edited, whether that was meant for it or not, and not that it behaves differently\n1\. Changed/);
   const heads = ['CERTAIN:', '1. Changed (1)', '2. Only its tests changed (1)', '3. Named by the changed words of a shared brief', '4. Shared ground changed (1)', '5. The proving tools changed (1)', 'POSSIBLE:', '6. Uses it, one step (1)', '7. Uses it through shared ground, not followed further (0): none', '8. Shares data with it, no call between them (0): none', '9. In the same file, not changed itself (0): none', '10. Not seen'];
   const at = heads.map((h) => out.indexOf(h));
   assert.ok(at.every((x, i) => x >= 0 && (!i || x > at[i - 1])), out);
@@ -241,7 +242,7 @@ test('a story names files and not lines: nothing is said to be certain, and what
   const head = fx.commit({ 'shop/src/refund.js': (t) => t.replace('-round', '- round') });
   const both = ['impact', '--by-capability', T, '--diff', fx.base, head]; const r = json(fx.dir, ...both);
   assert.deepEqual([r.changed.map((x) => [x.id, x.files, x.onlyNamed]), ids(r.mayBeChanged)], [[['refund', ['shop/src/refund.js', T], [T]]], ['pay', 'report']]);
-  assert.match(run(fx.dir, ...both).out, /1 of 4 capabilities changed, 2 more may be changed[\s\S]*CERTAIN: what the change itself edits\n1\. Changed \(1\)[\s\S]*till\.js \(named, not in the diff\)[\s\S]*NOT CERTAIN[\s\S]*1a\. May be changed: it has a part in one of these files \(2\)/);
+  assert.match(run(fx.dir, ...both).out, /1 of 4 capabilities changed, 2 more may be changed[\s\S]*CERTAIN: what the change itself edits[^\n]*\n1\. Changed \(1\)[\s\S]*till\.js \(named, not in the diff\)[\s\S]*NOT CERTAIN[\s\S]*1a\. May be changed: it has a part in one of these files \(2\)/);
 });
 
 test('rests on it: by function, one step, and by the whole file where the function cannot be told', () => {
@@ -925,6 +926,34 @@ test('a proving tool that the product uses at run time: its users rest on it, an
   assert.deepEqual(go((t) => t.replace('return 1', 'return 3')), [[RUN], true, [['report', [['sealed', true]]], ['print', [['lane', true]]]]]);
   assert.deepEqual(go((t) => t.replace('return 2', 'return 3'))[2].map((x) => x[0]), ['print'], 'by function where it can be told');
   assert.deepEqual(go((t) => `// runs all\n${t}`)[2], [], 'a comment changes nobody');
+});
+
+test('an edit that only gives a name out, or no longer, changes nobody and nothing rests on it', () => {
+  // both.js belongs to two capabilities, one by a function; a third uses the file
+  const T = 'shop/src/both.js'; const BODY = 'function a(x) {\n  return x;\n}\nfunction b(x) {\n  return x + 1;\n}\nconst K = 5;\n';
+  const go = (before, after, file = T) => { const r = touch(repo({ ...FILES(), [T]: before, [file]: before, 'shop/src/report.js': `const B = ${REQ}('./both.js');\nmodule.exports = { report: () => B.a(1), all: () => B };\n`, 'shop/src/print.js': "import { a } from './both.mjs';\nexport function print() {\n  return a(1);\n}\n",
+    [REG]: withReg((x) => { x.capabilities[0].anchors.push('shop/src/both.mjs'); x.capabilities[1].anchors[1] += '#b'; x.capabilities[1].anchors.push('shop/src/both.mjs#b'); }) }), { [file]: after }); return [ids(r.changed), ids(r.restsOn), r.notSeen.exportsOnly, r]; };
+  const LIST = (l) => `${BODY}module.exports = { ${l} };\n`; const DOTS = (...l) => BODY + l.map((n) => `exports.${n};\n`).join(''); const ES = (l) => `${BODY}export { ${l} };\n`; const X = 'shop/src/both.mjs';
+  for (const [what, before, after, file] of [
+    ['added', LIST('a'), LIST('a, b')], ['removed', LIST('a, b'), LIST('a')], ['another order', LIST('a, b, K'), LIST('K, a, b')], ['a line each', LIST('a'), LIST('\n  b,\n  a,\n')], ['by another name', LIST('a'), LIST('a, bee: b')], ['written out', LIST('a'), LIST('a: a')],
+    ['exports.x added', DOTS('a = a'), DOTS('a = a', 'b = b')], ['exports.x removed', DOTS('a = a', 'b = b'), DOTS('a = a')], ['exports.x in another order', DOTS('a = a', 'b = b'), DOTS('b = b', 'a = a')], ['from the one way to the other', LIST('a'), DOTS('a = a', 'b = b')],
+    ['export { x } added', ES('a'), ES('a, b as bee'), X], ['export { x } removed', ES('a, b'), ES('a'), X], ['export { x } in another order', ES('a, b'), ES('b, a'), X],
+    ['the word export added', ES('a'), ES('a').replace('function b', 'export function b'), X], ['the word export removed', ES('a').replace('const K', 'export const K'), ES('a'), X], ['from the word to the list', BODY.replace('function a', 'export function a'), ES('a'), X],
+  ]) assert.deepEqual(go(before, after, file).slice(0, 3), [[], [], [file || T]], what);
+  assert.match(run(repo().dir, 'impact', '--by-capability', 'src/both.js').out, /files where only the names they export changed, which by itself changes no capability: 0\n/);
+
+  // whoever still asks for a name that left is cut off: that is told, and still nobody is changed
+  assert.deepEqual(go(LIST('a, b'), LIST('b')).slice(0, 3), [[], ['report'], [T]]);
+  assert.deepEqual(go(ES('a, b'), ES('b'), X).slice(0, 3), [[], ['print'], [X]]);
+  // what it gives out is new or edited in the same change: that function counts, for whoever claims it, and nobody else
+  const NEW = LIST('a').replace('const K', 'function c(x) {\n  return x;\n}\nconst K').replace('{ a }', '{ a, c }');
+  assert.deepEqual(go(LIST('a'), NEW).slice(0, 2), [['pay'], ['report']]);
+  assert.deepEqual(go(LIST('a'), LIST('a, b').replace('x + 1', 'x + 2')).slice(0, 2), [['refund'], ['report']], 'report hands the whole file on');
+  assert.deepEqual(go(LIST('a, b'), LIST('b').replace('return x;', 'return -x;'))[0], ['pay']);
+  assert.deepEqual(go(ES('a'), ES('a').replace('function a(x) {\n  return x;', 'export function a(x) {\n  return -x;').replace('export { a };\n', ''), X).slice(0, 2), [['pay'], ['print']]);
+  // an entry with something of its own, or one that stands for something else, is no mere name
+  for (const l of ['a, c: () => 1', 'a, c: 7', 'a, c: true', 'a, c() { return 1; }', 'a: b']) assert.ok(go(LIST('a'), LIST(l))[0].length, l);
+  assert.ok(go(DOTS('a = a'), DOTS('a = a', 'c = () => 1'))[0].length);
 });
 
 test('in the same file: what a changed dispatcher runs, and what a run goes on to', () => {

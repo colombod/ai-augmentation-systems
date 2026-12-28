@@ -107,7 +107,8 @@ accounts for, when that is not the folder that holds `.delivery/`.
   we can read names the file or its folder today, with the limits of the search. With `--check` it exits 1 on a file nobody
   claims, a pattern that matches nothing or a mistake in the list.
 - `node ${CLAUDE_PLUGIN_ROOT}/scripts/map.js impact --by-capability <path>...` (or `--story`, `--diff`) — first what is
-  **certain**, because the change edits it: capabilities changed (with the functions), what a role may run (leave for a
+  **certain**, because the change edits it: capabilities changed (with the functions; their own code was edited, meant or
+  not, which does not say that they behave differently), what a role may run (leave for a
   command this change makes; any other change of that list is a change of the lane rule), only their tests changed, named by
   the changed words of a shared brief, shared ground, the proving tools. Then what is **possible**, because it uses what
   was edited: straight, or through shared ground; because it reads data that the change writes, with the shared name; or

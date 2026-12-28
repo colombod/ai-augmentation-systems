@@ -112,6 +112,14 @@ const MAIN = /^if\s*\(\s*require\.main\s*===\s*module\s*\)/;
 // more parts than this and a file is not read by function: it is a bundle, and no part of it is one somebody named
 const MOST = 3000;
 
+// What an entry of the exports stands for, where it only gives a name out: 'x', 'k: x', 'exports.k = x', 'x as k' and a
+// declaration with export before it stand for x. null: it holds something of its own, a value or a function
+function standsAs(raw, code) {
+  const d = DECL.exec(code); const v = !d && /^export\s+(?:const|let|var)\s/.test(code);
+  const x = d ? d[3] : v ? null : (/^([\w$]+)(?:\s+as\s+[\w$]+)?$/.exec(raw) || /^[\w$]+\s*:\s*([\w$]+(?:\.[\w$]+)*)$/.exec(raw) || /^(?:module\.)?exports\.[\w$]+\s*=\s*([\w$]+(?:\.[\w$]+)*)\s*;?$/.exec(raw) || /^export\s+default\s+([\w$]+)\s*;?$/.exec(raw) || [])[1];
+  return x && !/^(?:\d|(?:true|false|null|undefined|NaN|Infinity)$)/.test(x) ? x : null;
+}
+
 // The top-level statements of a file and what it exports, or null where they cannot be read:
 // { regions: [{ start, end, kind: 'decl' | 'none' | 'exports' | 'other', names, words }], exports: Map(name -> { words, raw }), blank(line) }
 // why.large is set where it is too large to read by function; m: its mask, where that is made already
@@ -124,7 +132,7 @@ function analyse(text, why = {}, m = mask(text)) {
   const regions = []; const exported = new Map();
   if (starts.length > MOST) { why.large = true; return null; }
   let one = null;
-  const add = (name, a, b) => { if (!one || one.a !== a || one.b !== b) one = { a, b, x: { decl: DECL.test(m.code.slice(a, a + 200)) || VARS.test(m.code.slice(a, a + 200)), words: wordsOf(m.code.slice(a, b)), raw: text.slice(a, b).replace(/\s+/g, ' ').trim() } }; exported.set(name, one.x); };
+  const add = (name, a, b) => { if (!one || one.a !== a || one.b !== b) one = { a, b, x: { decl: DECL.test(m.code.slice(a, a + 200)) || VARS.test(m.code.slice(a, a + 200)), words: wordsOf(m.code.slice(a, b)), raw: text.slice(a, b).replace(/\s+/g, ' ').trim(), as: null } }; one.x.as = VARS.test(m.code.slice(a, a + 200)) ? name : standsAs(one.x.raw, m.code.slice(a, b).trim()); exported.set(name, one.x); };
   for (let s = 0; s < starts.length; s++) {
     const a = at[starts[s]]; const b = s + 1 < starts.length ? at[starts[s + 1]] : m.code.length;
     const code = m.code.slice(a, b);
@@ -356,16 +364,23 @@ const importsIn = (an) => new Map(an.units.flatMap((u) => (u.imports ? [...u.imp
 
 // What a change of one file changed: { units (those whose own code changed), reached (they and the units of the file
 // that use them), exported (the exported names that stand for any of these), known (all exported names), load (something
-// that runs when the file is loaded changed: whoever loads it) }; null when it cannot be told. No unit: only comments changed. A name brought in from elsewhere than before counts as changed; one
+// that runs when the file is loaded changed: whoever loads it), names (the list of what it gives out changed), gone (the exported
+// names that only left that list) }; null when it cannot be told. No unit: only comments changed. A name brought in from elsewhere than before counts as changed; one
 // that only came or went does not, as the code that uses it is changed itself.
 function changedUnits(A, B, ranges) {
   if (!A || !B) return null;
   const units = new Map(); const reached = new Map(); const exported = new Set(); const side = new Map(); let load = false;
+  // a declaration that only gained or lost its export keyword is as it was
+  const whole = (an, u) => an.text.slice(an.at[u.start - 1], an.at[u.end] - 1).trim();
+  const bare = (t) => t.replace(/^export\s+(?:default\s+)?/, '');
+  const word = (an, u) => { const x = u.parent || u; if (x.kind !== 'decl' || !x.names.length) return false; const y = (an === A ? B : A).units.find((z) => !z.parent && z.kind === 'decl' && z.name === x.name); if (!y) return false; const s = whole(an, x); const t = whole(an === A ? B : A, y); return s !== t && bare(s) === bare(t); };
+  let names = false;
   const from = [importsIn(A), importsIn(B)];
   const moved = new Set([...from[0]].filter(([n, x]) => from[1].has(n) && from[1].get(n) !== x).map(([n]) => n));
   for (const [an, rs] of [[A, ranges.before], [B, ranges.after]]) {
     const hit = touched(an, rs);
     if (!hit) return null;
+    for (const u of [...hit]) if (word(an, u)) { hit.delete(u); names = true; } else if (u.kind === 'exports') names = true;
     const seeds = new Set([...hit].filter((u) => !u.imports));
     if (moved.size) for (const u of an.units) if (!u.imports && [...u.words].some((w) => moved.has(w))) seeds.add(u);
     if (changesLoad(an, new Set([...hit, ...seeds]))) load = true;
@@ -374,14 +389,17 @@ function changedUnits(A, B, ranges) {
     for (const u of all) if (u.kind !== 'exports') { reached.set(u.name, u); side.set(u, an); }
     for (const n of exportsOf(an, all)) exported.add(n);
   }
-  // an entry of the export list that came, went or stands for something else
+  // an entry of the export list that stands for something else, or that came or went with something of its own in it. A
+  // name that is only given out changes nothing: what it stands for is told above where it changed. One that is no longer
+  // given out is gone for whoever still asks for it by that name, and for nobody else
+  const gone = new Set();
   for (const n of new Set([...A.exports.keys(), ...B.exports.keys()])) {
     const x = A.exports.get(n); const y = B.exports.get(n);
     if (n === null && (!x || !y || x.raw !== y.raw)) return null; // what is passed on whole (...x, export *)
-    if (n !== null && (!x || !y)) exported.add(n);
-    else if (n !== null && x.raw !== y.raw && !(x.decl && y.decl)) exported.add(n);
+    if (n !== null && (!x || !y)) { if (!(x || y).as) exported.add(n); else if (x) { exported.add(n); gone.add(n); } }
+    else if (n !== null && x.raw !== y.raw && !(x.as && x.as === y.as) && !(x.decl && y.decl)) exported.add(n);
   }
-  return { units: [...units.values()], reached: [...reached.values()], side, exported, load, known: new Set([...A.exports.keys(), ...B.exports.keys()].filter((n) => n !== null)) };
+  return { units: [...units.values()], reached: [...reached.values()], side, exported, load, names, gone, known: new Set([...A.exports.keys(), ...B.exports.keys()].filter((n) => n !== null)) };
 }
 
 // The same for functions that are only named, with no diff: what a change of these would be, or null where the file has
