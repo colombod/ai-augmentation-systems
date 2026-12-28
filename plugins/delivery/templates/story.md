@@ -15,7 +15,7 @@ supersedes: []          # story IDs this replaces, if any
 superseded_by: []       # story IDs that replace this, if any
 superseded_reason:      # one line — WHY the design changed, not just what replaced it
 phase: <roadmap phase>
-requirements: [FR-1]
+requirements: [FR-1]    # the requirements of the plan this story builds, by id; another initiative's as other/FR-1
 depends_on: []
 size: S
 surface: <surface id from surface.json, e.g. S1>

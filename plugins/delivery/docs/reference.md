@@ -957,6 +957,37 @@ items: `<!-- items: a, b -->`. (`.delivery/feature-map.md` is the **Code map**, 
   `none <item> --why '<reason>'` records that an item changes nothing a customer sees, and `settle <item>` or
   `settle text` that a row or the text is settled; these two are the Product Manager's. With no page nothing is written.
 
+### From requirement to proof: `trace.js`
+
+`node scripts/trace.js requirements [--initiative <name>] [--json]` gives every requirement of every plan one answer, read
+only from the plans, the stories, the tracker's marks and the evidence rows. No model, no clock, no network; it writes
+nothing and does not bring the project folder up to date first. The head names the commit read, the plan files changed
+since and a digest of the records: the same three give the same output.
+
+- **What is followed.** Requirement -> story -> item -> merge -> deploy -> pass rows that count. Ids repeat across
+  initiatives, so a requirement is `<initiative>/<id>`. Each line names the links it was read from, or the one missing.
+- **The answers.** **proven**: every piece of work that names it is checked, with pass rows that count here. **live**:
+  every piece is deployed. **merged**: at least one piece is merged. **started**: a story or item names it and nothing is
+  merged. **nothing**: no story that stands names it; superseded stories and cut items do not count. **dropped**: the
+  plan's own section of what is not done (out of scope, non-goals, "not doing") has a line that begins with the id, or a
+  row for it, with the owner's record where the table asks for one, and nothing of it is merged. **not read**: something
+  names it in a form that is not read.
+- **What defines a requirement** in an initiative's `prd.md`: a row of a table whose first columns are ID and Requirement,
+  a list line ``- `FR-1` — text``, or a heading `### F1. Title`.
+- **How a story names it: the `requirements:` field** of its frontmatter, `[FR-1, FR-4]`; `other/FR-1` is a requirement of
+  another initiative. Also read: the field as a list with one id to a line, spans (`FR-1–FR-4`), a line "Requirements:
+  FR-1" in the body where the field is empty, a criterion that begins with the id or ends with it in code marks, and, for
+  an item with no story, its own criteria that begin with an id ("Done when: FR-1 ..."). Anything else is listed under
+  "Not read" with its file.
+- **`trace.js check`** exits 1 when a story that stands names a requirement that is not there, a plan defines an id twice,
+  or an item is closed as done for requirements while it has no proof. Everything else is information. Exit 2: the plans or
+  the tracker could not be read, and nothing is said of any requirement.
+- **`--items <file>`** reads the tracker's items from the saved output of `bd list --all --limit 0 --json`.
+- **What it cannot know**, said at the end of each run: that a check tests the right thing; whether the stories that name a
+  requirement cover all of it; requirements written only as prose; work from before the tracker kept records.
+- `lib/trace.js` `withCapabilities(trace, lookup)` adds to each merged piece the capabilities that a lookup, handed in by
+  the caller, gives for `{ item, commit, pr }`. Nothing in the plugin calls it yet.
+
 ### Review records and the merge gate
 
 Owner rulings: builders cannot merge; the Delivery Manager asks independent reviewers to review each

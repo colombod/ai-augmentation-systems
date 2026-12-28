@@ -1008,7 +1008,8 @@ test('1a acceptance group: every role reads warnings, surfaces, ready checks and
   const s = (f) => `${PLUGIN_ROOT}/scripts/${f}`;
   const allow = (role, command) => decideLane({ toolName: 'Bash', toolInput: { command }, policy: POLICIES[role], ...ctx() }).allow;
   for (const role of [COS, PM, PO, DL]) {
-    for (const command of [`node ${s('warnings.js')} list --open`, `node ${s('surface.js')} check vault`, `node ${s('ready.js')} ex-1`, `node ${s('evidence.js')} list ex-1`]) assert.equal(allow(role, command), true, `${role}: ${command}`);
+    for (const command of [`node ${s('warnings.js')} list --open`, `node ${s('surface.js')} check vault`, `node ${s('ready.js')} ex-1`, `node ${s('evidence.js')} list ex-1`,
+      `node ${s('trace.js')} requirements --initiative vault --json`, `node ${s('trace.js')} check`]) assert.equal(allow(role, command), true, `${role}: ${command}`);
   }
   for (const command of [`node ${s('warnings.js')} ack w-x-1 --reason ok`, `node ${s('ready.js')} ex-1 --record`, `node ${s('evidence.js')} add ex-1 --criterion 1 --result pass --surface S1 --sha d1`, `node ${s('evidence.js')} state ex-1 deployed --sha d1`, `node ${s('evidence.js')} cut ex-1 --record dec-x-1 --reason r`]) {
     assert.equal(allow(DL, command), true, command);
@@ -1018,6 +1019,12 @@ test('1a acceptance group: every role reads warnings, surfaces, ready checks and
   const { laneAllowRules } = require('./lane.js');
   assert.ok(!laneAllowRules(POLICIES[COS], GROUPS, PLUGIN_ROOT).some((r) => r.includes('ready.js')));
   assert.ok(laneAllowRules(POLICIES[COS], GROUPS, PLUGIN_ROOT).some((r) => r.includes('evidence.js check')));
+});
+
+test('lane: trace.js is read by the two commands it has; any other word is not approved', () => {
+  const groups = (command) => classifySegment(command, GROUPS, ctx());
+  assert.ok(groups(`node ${PLUGIN_ROOT}/scripts/trace.js check`).includes('read'));
+  for (const command of [`node ${PLUGIN_ROOT}/scripts/trace.js`, `node ${PLUGIN_ROOT}/scripts/trace.js write`, `node ${PLUGIN_ROOT}/scripts/trace.js.bak check`]) assert.ok(!groups(command).includes('read'), command);
 });
 
 test('nativeApproval approves nothing for a non-Bash tool, an any lane or the reviewer lane', () => {
