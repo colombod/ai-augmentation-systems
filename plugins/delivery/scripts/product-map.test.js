@@ -1431,7 +1431,7 @@ test('product map: a change waits only when the installed version lacks it, for 
   run(w);
   const both = (id) => [shows(w, `Has ${id}`).proof, stands(w, id).where];
   for (const id of ['ex-in', 'ex-title']) {
-    assert.doesNotMatch(both(id).join(' '), /waits|no install is on record|cannot tell/, id);
+    assert.doesNotMatch(both(id).join(' '), /waits|cannot tell/, id);
     assert.match(both(id)[1], /^live but not seen working\. .*its last change came after what its passes checked$/, 'and its passes are of the version before');
   }
   assert.match(both('ex-out')[0], /; a change waits to be installed$/);
@@ -1559,9 +1559,9 @@ test('product map: a clone that does not reach back never says that a change is 
   const env = { ...process.env, CLAUDE_CONFIG_DIR: dir };
   run(w, { env });
   assert.match(stands(w, 'Lend to a friend').where, /^live, and this machine cannot tell whether the installed version holds the change\. /);
-  // no install on record at all is another thing
+  // with no install on record there is nothing to compare: the item's own deploy record says it
   run(w, { env: { ...process.env, CLAUDE_CONFIG_DIR: tmp('pm-none-') } });
-  assert.match(stands(w, 'Lend to a friend').where, /^live, and no install is on record since its last change\. /);
+  assert.match(stands(w, 'Lend to a friend').where, /^live, and a change waits to be installed\. /);
   const role = path.join(w.root, '..', `${w.team.project}-team`, 'builder-1');
   fs.mkdirSync(role, { recursive: true });
   try {
@@ -1973,4 +1973,24 @@ test('product map: an empty answer, or none, is no look, whatever the program pr
   all.forEach(([command, printed], i) => { live(w, `ex-${i}`); pass(w, `ex-${i}`, 1, { command, more: { tuple: SHOP } }); fs.writeFileSync(path.join(w.root, '.delivery', 'evidence', `artifacts/ex-${i}/c1-2026-10-15.txt`), `$ ${command}\n${printed}`); });
   run(w);
   all.forEach(([command, printed], i) => assert.match(stands(w, `Wish ${i}`).where, i < none.length ? NOTHING_TELLS : /^works/, `${command}\n${printed}`));
+});
+
+test('product map: a product with no plugin install on this machine reads its waiting changes from its own deploy records', () => {
+  const env = { ...process.env, CLAUDE_CONFIG_DIR: tmp('pm-noinstall-') };
+  // a deployed item beside a merged one, one merged again after its deploy, and one deployed after its last merge
+  const w = world({ rows: [row('Lend', 'planned', '', '', 'ex-a, ex-b'), row('Count', 'planned', '', '', 'ex-c'), row('Print', 'planned', '', '', 'ex-d')], beads: ['ex-a', 'ex-b', 'ex-c', 'ex-d'].map((id) => bare(id)) });
+  const at = (n) => `2026-10-${n}T08:00:00Z`;
+  for (const id of ['ex-a', 'ex-d']) set(w, id, { ...mergedAt(at(10)), ...deployedAt(at(11)) }, 'merged', 'deployed');
+  set(w, 'ex-b', mergedAt(at(12)), 'merged');
+  set(w, 'ex-c', { ...mergedAt(at(12)), ...deployedAt(at(11)) }, 'merged', 'deployed');
+  const proofs = () => ['Lend', 'Count', 'Print'].map((x) => shows(w, x).proof);
+  const said = ['ex-a; ex-b; a change waits to be installed', 'ex-c; a change waits to be installed', 'ex-d'];
+  assert.equal(run(w, { env }).ok, true);
+  assert.deepEqual(proofs(), said);
+  // an install record that holds other plugins alone is none of this product's
+  fs.mkdirSync(path.join(env.CLAUDE_CONFIG_DIR, 'plugins'));
+  fs.writeFileSync(path.join(env.CLAUDE_CONFIG_DIR, 'plugins', 'installed_plugins.json'), JSON.stringify({ plugins: { 'other@market': [{ scope: 'user', version: '1.0.0', gitCommitSha: RELEASE.has }] } }));
+  fs.writeFileSync(path.join(env.CLAUDE_CONFIG_DIR, 'plugins', 'known_marketplaces.json'), JSON.stringify({ market: { source: { source: 'github', repo: 'someone/else' } } }));
+  assert.equal(run(w, { env }).changed, undefined, 'nothing to write');
+  assert.deepEqual(proofs(), said);
 });

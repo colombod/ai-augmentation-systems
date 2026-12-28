@@ -35,9 +35,8 @@ const LIMIT_MS = 20000;
 const LOOK_MS = 3000;
 const TRIES = 3;
 const WAITS = 'a change waits to be installed';
-const UNSURE = 'no install is on record since its last change';
 const UNTOLD = 'this machine cannot tell whether the installed version holds the change';
-const WAITING = [WAITS, UNSURE, UNTOLD];
+const WAITING = [WAITS, UNTOLD];
 const UNCOUNTED = 'count not on this machine';
 // how much a state claims; any other word claims nothing
 const RANK = { merged: 1, live: 2, checked: 3 };
@@ -317,9 +316,10 @@ function proofOf(root, bead, { team, verifyRecord, bd }, full = false) {
 }
 
 // Whether the change an item last merged is in what is installed -> '' (it is, or its deploy came after it), WAITS (the
-// install lacks it), UNSURE (no install is on record here) or UNTOLD (one is, and nothing here ties the two). A deploy on record that is older than the merge says nothing by itself: a later release may
-// hold the change and nobody recorded it on the item. So the merge commit is looked for in the installed one, by this
-// machine's install record and the clone beside it (product-view.js), without the network.
+// install lacks it) or UNTOLD (nothing here ties the two). Where this machine has an install of the product on record, a deploy
+// that is older than the merge says nothing by itself: a later release may hold the change and nobody recorded it on the item.
+// So the merge commit is looked for in the installed one, by the install record and the clone beside it (product-view.js),
+// without the network. With no such install, as for every product that is no plugin, the item's own deploy record decides.
 function waitsOf(bead, ctx) {
   const m = bead.metadata || {};
   const st = G.stateOf(bead);
@@ -327,7 +327,7 @@ function waitsOf(bead, ctx) {
   const known = ctx.installed || (ctx.installed = new Map());
   if (!known.has(bead.id)) known.set(bead.id, inInstalled(m, ctx));
   const inside = known.get(bead.id);
-  return inside === true ? '' : inside === false ? WAITS : inside === 'no install' ? UNSURE : UNTOLD;
+  return inside === true ? '' : inside === false ? WAITS : UNTOLD;
 }
 function inInstalled(m, ctx) {
   try {
@@ -335,7 +335,8 @@ function inInstalled(m, ctx) {
     const env = ctx.env || process.env;
     const git = (args) => spawnSync('git', args, { encoding: 'utf8', timeout: LOOK_MS });
     if (!ctx.install) ctx.install = V.installOf(ctx.root, ctx.team, { readFile: (f) => fs.readFileSync(f, 'utf8'), configDir: env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude') });
-    if (ctx.install.unavailable) return 'no install';
+    // nothing to compare with: the deploy on record is older than the merge, so the change waits
+    if (ctx.install.unavailable) return false;
     const pr = (/(\d+)\s*$/.exec(String(m.merged_pr || '')) || [])[1];
     const known = m.merged_sha || (pr && ([...(require('./reviews.js').read(ctx.root, pr).rows || [])].reverse().find((x) => x.type === 'merged') || {}).merge_commit);
     for (const clone of clonesOf(ctx, git)) {
