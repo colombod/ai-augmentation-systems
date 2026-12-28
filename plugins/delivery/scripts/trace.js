@@ -21,7 +21,7 @@ const USAGE = 'usage: trace.js requirements | check [--initiative <name>] [--jso
 
 const totals = (t) => T.ANSWERS.filter((a) => t[a]).map((a) => `${t[a]} ${a}`).join(', ') || 'none';
 const short = (sha) => String(sha).slice(0, 12);
-const tieText = (t) => `tied to it afterwards by ${t.by}${t.builder ? ', who built it,' : ''} on ${String(t.at).slice(0, 10)} (criteria ${t.criteria.join(', ')}; "${t.reason}")`;
+const tieText = (t) => `tied to it afterwards by ${t.by}${t.builder ? ', who built it,' : ''} on ${String(t.at).slice(0, 10)} (criteria ${t.criteria.join(', ')}; "${T.oneLine(t.reason)}")`;
 function pieceText(p) {
   const out = [p.tie ? tieText(p.tie) : null, p.note ? `its done-when was extended to it by a note of ${p.note.at} (${p.note.by})` : null, p.story ? `story ${p.story}${p.points.length ? ` (${p.points.join(', ')}${p.covers ? '; points named in covers' : ''})` : ''}` : null, p.item ? `item ${p.item}` : null].filter(Boolean);
   if (p.merge) out.push(p.merge.commit ? `merge ${short(p.merge.commit)}${p.merge.pr ? ` (PR ${p.merge.pr})` : ''}` : `merged${p.merge.pr ? ` in PR ${p.merge.pr}` : ''}, its commit not recorded`);

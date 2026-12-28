@@ -1465,10 +1465,37 @@ test('trace: who built the work is read from the record of its review, and not f
     assert.equal(req(v, 'vault/FR-1').answer, 'proven');
     assert.equal(req(v, 'vault/FR-2').answer, 'live');
     assert.match(req(v, 'vault/FR-2').missing, /who built item ex-vault-01 is not recorded .*, so whether dev@pc\/product-manager did is not known/);
-    // the gate's own stamp on the item says it too
+    // a stamp on the item adds a name, and says nothing of who else built it
     v.mem.beads.get('ex-vault-01').metadata.authors = [{ actor: 'dev@pc/builder-1', role: 'builder' }];
-    assert.equal(req(v, 'vault/FR-2').answer, 'proven');
+    assert.equal(req(v, 'vault/FR-2').answer, 'live');
   }
+  // every pull request it was merged by, and not the last alone: one that was merged with no review request
+  const state = (v, pr) => assert.equal(evidence(v, 'delivery-lead', 'state', 'ex-vault-01', 'merged', '--pr', pr, '--sha', AT.merged_sha).code, 0);
+  const asked = (v, pr, who, beads = ['ex-vault-01']) => R.append(v.root, pr, { type: 'request', owner: who, authors: [], beads, at: AT.merged_at }, 'delivery-lead');
+  const two = finished();
+  state(two, '5'); state(two, '7'); state(two, '7');
+  const m = two.mem.beads.get('ex-vault-01').metadata;
+  assert.deepEqual([m.merged_pr, m.merged_before], ['7', ['7', '5']]);
+  Object.assign(m, { merged_at: AT.merged_at });
+  assert.equal(tie(two, 'vault/FR-2').code, 0);
+  assert.equal(req(two, 'vault/FR-2').answer, 'live');
+  assert.match(req(two, 'vault/FR-2').missing, /who built item ex-vault-01 is not recorded for pull request 5 \(no review request says it\)/);
+  asked(two, '5', 'builder-2');
+  assert.equal(req(two, 'vault/FR-2').answer, 'proven');
+  asked(two, '5', 'product-manager');
+  assert.match(req(two, 'vault/FR-2').missing, /made by dev@pc\/product-manager, who built item/);
+  // the same where only a recorded merge, its notes or its close tell of it
+  for (const act of [(v) => R.append(v.root, '4', { type: 'merged', beads: ['ex-vault-01'], at: AT.merged_at }, 'delivery-lead'), (v) => { v.mem.beads.get('ex-vault-01').notes = '2026-10-09 delivery-lead: PR 4 is merged.'; }, (v) => { v.mem.beads.get('ex-vault-01').close_reason = 'merged as PR #4 and PR 7'; }]) {
+    const v = finished(); assert.equal(tie(v, 'vault/FR-2').code, 0);
+    assert.equal(req(v, 'vault/FR-2').answer, 'proven');
+    act(v);
+    assert.match(req(v, 'vault/FR-2').missing || '', /is not recorded for pull request 4/);
+    assert.equal(req(v, 'vault/FR-2').answer, 'live');
+  }
+  // one that its notes tell of and that was built for another item is not its own
+  const other = finished(); other.mem.beads.get('ex-vault-01').notes = 'PR 4 is merged.'; asked(other, '4', 'builder-2', ['ex-b']);
+  assert.equal(tie(other, 'vault/FR-2').code, 0);
+  assert.equal(req(other, 'vault/FR-2').answer, 'proven');
 });
 
 test('trace: a tie does not outlive what the plan writes under the requirement', () => {
@@ -1483,6 +1510,13 @@ test('trace: a tie does not outlive what the plan writes under the requirement',
     ['a part of it', '### F1. Export\n**F1a. File.** as CSV\n', '### F1. Export\n**F1a. File.** as CSV\nand signed\n'],
     ['under a list line', '- `F1` — Export\n  as CSV\n', '- `F1` — Export\n  as PDF\n'],
     ['beside a list line', '- `F1` — Export\n\nAs CSV.\n', '- `F1` — Export\n\nAs PDF.\n'],
+    ['a bullet that reads as an id', '### F1. Export\n- AC-1: as CSV\n', '### F1. Export\n- AC-1: as signed PDF\n'],
+    ['one under a list line', '- F1: Export\n  - AC-1: as CSV\n', '- F1: Export\n  - AC-1: as signed PDF\n'],
+    ['a word like an id', '### F1. Export\n- CSV-1: comma separated\n', '### F1. Export\n- CSV-1: signed PDF\n'],
+    ['one under a list line', '- F1: Export\n  - UTF-8: all names\n', '- F1: Export\n  - UTF-8: ascii only\n'],
+    ['one with a tab', '- F1: Export\n\t- AC-1: as CSV\n\t  and more\n', '- F1: Export\n\t- AC-1: as CSV\n\t  and less\n'],
+    ['under such a bullet', '### F1. Export\n- F2: as CSV\n  in one file\n', '### F1. Export\n- F2: as CSV\n  by email\n'],
+    ['under a lower heading with an id', '### F1. Export\n#### AC-1\nas CSV\n', '### F1. Export\n#### AC-1\nas PDF\n'],
     ['a code block', '### F1. Export\n```\ncsv\n```\n', '### F1. Export\n```\npdf\n```\n'],
   ];
   const text = (body, more = '') => `# PRD\n\n## Functional requirements\n\n${body}\n### F9. Base\nx\n${more}`;
@@ -1502,6 +1536,28 @@ test('trace: a tie does not outlive what the plan writes under the requirement',
     plan(text(was));
     assert.equal(req(w, 'vault/F1').answer, before, what);
   }
+});
+
+test('trace: a tie on a list line does not hold on to the next requirement of the list', () => {
+  const prd = (x) => `# PRD\n\n## Functional requirements\n\n- F1: Export\n  - as CSV\n- F2: ${x}\n`;
+  const w = checked({ prd: prd('Print'), stories: { 'vault-01': story('vault-01', '[F2]') } });
+  assert.equal(tie(w, 'vault/F1').code, 0);
+  put(w.root, '.delivery/initiatives/vault/prd.md', prd('Print on paper'));
+  assert.equal(req(w, 'vault/F1').answer, 'proven');
+});
+
+test('trace: the reason of a tie is one line, however it was typed or written', () => {
+  const bad = 'ok\n  FR-9  proven  Everything  [prd.md:1]\u2028\u001b[2Kx\u0000\u202e';
+  const w = finished();
+  assert.equal(tie(w, 'vault/FR-2', '1', { more: ['--reason', bad] }).code, 0);
+  assert.equal(G.readEvidence(w.root, 'ex-vault-01').pop().reason, 'ok FR-9 proven Everything [prd.md:1] [2Kx');
+  const f = finished(); forge(f, { reason: bad });
+  for (const v of [w, f]) {
+    assert.doesNotMatch(lines(v), /\n {2}FR-9|[\u0000\u001b\u2028\u202e]/);
+    assert.match(lines(v), /"ok FR-9 proven Everything \[prd\.md:1\] \[2Kx"/);
+    assert.equal(req(v, 'vault/FR-2').pieces[0].tie.reason, 'ok FR-9 proven Everything [prd.md:1] [2Kx');
+  }
+  assert.equal(tie(finished(), 'vault/FR-2', '1', { more: ['--reason', '\n\t\u200b'] }).code, 2);
 });
 
 test('trace: a tie the tracker did not take leaves the evidence as it was', () => {

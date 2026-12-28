@@ -150,6 +150,7 @@ function citedRecord(who, bead, record, verifyRecord, store) {
 function tie(cmd, a, { who, store, bead, inp, by, actor, at, verifyRecord }) {
   const T = require('./lib/trace.js');
   const id = bead.id;
+  const reason = T.oneLine(a.reason);
   const requirement = String(a.requirement || '').trim();
   if (!/^[a-z0-9][a-z0-9-]*\/\S+$/.test(requirement)) return badFlag(`--requirement must name a requirement, or one point of it, with its initiative, as vault/FR-1 or vault/F1.2 (${got(a.requirement)})`);
   // a row beside a file that is on another machine, or was changed, would leave its rows without their proof
@@ -160,17 +161,17 @@ function tie(cmd, a, { who, store, bead, inp, by, actor, at, verifyRecord }) {
   const failed = (r) => (r.undone ? refuse(`nothing is changed for ${id}: ${r.undone}. Run the same command again once the tracker answers.`)
     : r.unsure ? refuse(`${r.full.id} is in the evidence file of ${id}, and whether the tracker recorded it is not known (${r.unsure}). Once the tracker answers, run evidence.js check ${id}: where it says that the file does not end at the recorded row, message the Delivery Manager; till then nothing of that file counts.`) : null);
   if (cmd === 'untie') {
-    if (!String(a.reason || '').trim()) return badFlag("untie needs --reason '<why the tie is wrong>'");
+    if (!reason) return badFlag("untie needs --reason '<why the tie is wrong>'");
     if (!T.tiesOf(who.root, bead).ties.some((r) => r.requirement === requirement)) return refuse(`${id} is not tied to ${requirement}.`);
-    const r = add({ type: 'untie', requirement, reason: a.reason });
+    const r = add({ type: 'untie', requirement, reason });
     return failed(r) || { code: 0, out: `${r.full.id}: ${id} is no longer tied to ${requirement}` };
   }
   if (!/^\d{1,3}(?:\s*[,+]\s*\d{1,3})*$/.test(String(a.criterion || '').trim())) return badFlag(`--criterion must name the criteria of ${id} that show the requirement is met, by number, as 1 or 1,3 (${got(a.criterion)})`);
-  if (!String(a.reason || '').trim()) return badFlag("tie needs --reason '<how those criteria show that the requirement is met>': it stands beside the tie wherever that is shown");
+  if (!reason) return badFlag("tie needs --reason '<how those criteria show that the requirement is met>': it stands beside the tie wherever that is shown");
   const criteria = String(a.criterion).split(/[,+]/).map((n) => ({ n: Number(n) }));
-  const { tied } = T.trace(who.root, { beads: store.list({ all: true }), team: who.team, verifyRecord, tie: { item: id, row: { requirement, criteria, reason: a.reason, by, actor } } });
+  const { tied } = T.trace(who.root, { beads: store.list({ all: true }), team: who.team, verifyRecord, tie: { item: id, row: { requirement, criteria, reason, by, actor } } });
   if (tied.why) return refuse(`${id} is not tied to ${requirement}: ${tied.why}.`);
-  const r = add({ type: 'tie', requirement, criteria: tied.row.criteria, words: tied.row.words, reason: a.reason });
+  const r = add({ type: 'tie', requirement, criteria: tied.row.criteria, words: tied.row.words, reason });
   if (failed(r)) return failed(r);
   const row = r.full;
   return { code: 0, out: [`${row.id}: ${id} is tied to ${requirement} by criteria ${row.criteria.map((c) => c.n).join(', ')}, as said by ${actor}. The scope of its story is as it was. trace.js requirements shows it.`,
@@ -254,7 +255,10 @@ function run(argv, { cwd = process.cwd(), env = process.env, bd, storeFor, now, 
       const sha = a.sha || row.merge_commit || row.head;
       if (!sha) return refuse(`${id} is not marked merged: no merge of pull request ${n} is recorded, so its commit is not known. Record the merge (merge-gate.js merged ${n}), or name the commit it put on the base (--sha <commit>).`);
       const again = String(m.merged_pr || '') === String(a.pr) && m.merged_at;
-      store.update(id, { addLabels: [G.STATE.merged], metadata: { ...m, merged_pr: a.pr, merged_sha: sha, merged_at: again ? m.merged_at : at } });
+      // the pull requests it was merged by before this one: who built them counts too (lib/trace.js buildersOf)
+      const last = String(m.merged_pr || '');
+      const before = last && (/(\d+)\/?$/.exec(last) || [])[1] !== n ? { merged_before: [...new Set([...(Array.isArray(m.merged_before) ? m.merged_before : []), last])] } : {};
+      store.update(id, { addLabels: [G.STATE.merged], metadata: { ...m, ...before, merged_pr: a.pr, merged_sha: sha, merged_at: again ? m.merged_at : at } });
       return { code: 0, out: `${id}: merged (${a.pr}), not verified` };
     }
     if (word === 'deployed' && !SHA.test(a.sha || '')) return SHA_FLAG(a.sha);

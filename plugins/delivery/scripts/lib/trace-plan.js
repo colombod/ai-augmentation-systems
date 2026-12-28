@@ -341,7 +341,7 @@ function readPlan(all, prefixes, names) {
     const x = sp.first(undress(plainOf(words)));
     const rest = x && undress(plainOf(words)).slice(x.raw.length);
     if (!x || x.point || !(l.heading !== null ? /^(?!['’])/ : /^\s*(?:\([^)]*\)\s*)?(?:[:.]|\p{Pd}\s|[\])"]+\s*(?::|\p{Pd}\s))/u).test(rest)) return null;
-    const q = { id: x.base, text: bare(undress(rest)), line: l.n, own: l.was, words: rest, lines: [] };
+    const q = { id: x.base, text: bare(undress(rest)), line: l.n, words: rest, lines: [] };
     forms.loose.push(q);
     return q;
   };
@@ -349,7 +349,7 @@ function readPlan(all, prefixes, names) {
     if (l.heading !== null) {
       level = l.level;
       const m = single(l.heading) && HEADING.exec(l.heading);
-      if (m && !OTHER.test(m[1]) && !l.not) { after = []; under = { id: m[1], text: bare(m[2]), line: l.n, own: l.was, level: l.level, words: m[2], lines: [], parts: [], delivered: DELIVERED.test(l.heading) }; forms.heading.push(under); used.add(l.n); continue; }
+      if (m && !OTHER.test(m[1]) && !l.not) { after = []; under = { id: m[1], text: bare(m[2]), line: l.n, level: l.level, words: m[2], lines: [], parts: [], delivered: DELIVERED.test(l.heading) }; forms.heading.push(under); used.add(l.n); continue; }
       if (l.level <= floor) after = [];
       if (under && l.level < under.level) under = null; else if (under) under.lines.push(l.level === under.level || under.past ? { ...l, apart: true } : l);
       if (under && l.level === under.level) under.past = true; // another section beside it: what counts there is not followed
@@ -364,7 +364,7 @@ function readPlan(all, prefixes, names) {
       const part = !l.code && new RegExp(`^\\*\\*(${under.id}[a-z])\\b[.:]?\\s*([^*]*)`).exec(l.line);
       if (part) { under.parts.push({ id: part[1], text: bare(part[2]), line: l.n, lines: [{ ...l, line: l.line.slice(part[0].length).replace(/^\*+/, '') }] }); parts.set(part[1], under.id); used.add(l.n); } else if (!under.past) (under.parts[under.parts.length - 1] || under).lines.push(l); else if (!l.not && !ASIDE.test(bare(l.section))) under.lines.push({ ...l, apart: true });
     }
-    if (starts) { after = [{ id, text: bare(b[3]), line: l.n, own: l.was, words: b[3], lines: [], open: true }]; floor = Math.max(level, 1); forms.list.push(after[0]); used.add(l.n); continue; }
+    if (starts) { after = [{ id, text: bare(b[3]), line: l.n, words: b[3], lines: [], open: true }]; floor = Math.max(level, 1); forms.list.push(after[0]); used.add(l.n); continue; }
     if (rowOf.has(l.n)) { if (after !== rowOf.get(l.n)) { after = rowOf.get(l.n); floor = Math.max(level, 1); } continue; }
     if (!l.line.trim()) continue;
     const [entry] = after;
@@ -381,6 +381,7 @@ function readPlan(all, prefixes, names) {
   const isReq = (id, itself) => ids.has(canon(id)) || (!itself && uses.has(prefixOf(id)));
   const read = new Set(uses);
   const reqs = new Map(); // by the key of the id
+  const starts = new Set([...forms.list.map((q) => q.line), ...rowOf.keys()]); // the lines another definition begins on
   const blocks = new Map(); // id -> all the plan writes under it, for a tie to hold on to
   const same = (a, b) => [a, b].map((x) => x.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()).reduce((x, y) => x === y);
   for (const [form, list] of [['table', forms.table], ['heading', forms.heading], ['list', forms.list], ['loose', forms.loose]]) {
@@ -401,7 +402,7 @@ function readPlan(all, prefixes, names) {
         if (q.delivered) kept.delivered = true;
       }
       inForm.add((kept || q).id);
-      if (form !== 'loose' || q.text) blocks.set((kept || q).id, bare(`${blocks.get((kept || q).id) || ''} ${blockOf(form, q)}`));
+      if (form !== 'loose' || q.text) blocks.set((kept || q).id, bare(`${blocks.get((kept || q).id) || ''} ${blockOf(form, q, all, starts)}`));
     }
   }
   // Every id of a prefix this plan uses, wherever it stands and however it is written, and every line that begins with an
@@ -471,12 +472,19 @@ function readPlan(all, prefixes, names) {
   if (lines.unclosed) unread.push({ id: null, line: lines.unclosed, text: '', why: 'a code block that is never closed: nothing after this line is read' });
   return { reqs: list.sort((a, b) => byId(a.id, b.id)), parts, unread: unread.sort((a, b) => a.line - b.line || byId(String(a.key || a.id), String(b.key || b.id))), others, prefixes: read, blocks };
 }
-// Everything a definition says: a heading's lines down to the next requirement or section beside it, its parts and lower
-// headings with them; a table's whole row; a list line with all that follows it, to the next one or the next heading.
-function blockOf(form, q) {
-  const lines = form === 'loose' ? [] : [...q.lines, ...(q.parts || []).flatMap((x) => x.lines)];
-  const end = lines.findIndex((l) => l.apart && (form !== 'list' || l.heading !== null));
-  return [q.own, ...(end < 0 ? lines : lines.filter((l, i) => !l.apart || i < end)).map((l) => l.was || l.line)].join('\n');
+// Everything a definition says, by the lines of the plan as they stand and not by how they are read, since a line under it
+// may read as a requirement of its own ("- AC-1: as CSV"): from a heading to the next one of its level or a higher one; from
+// a list line to the next definition that is not indented under it, or the next heading; a table's whole row, with the
+// rows that go on with it; a paragraph to its end.
+function blockOf(form, q, all, starts) {
+  if (form === 'table') return [q.own, ...q.lines.filter((l) => !l.apart).map((l) => l.was)].join('\n');
+  const at = all.findIndex((l) => l.n === q.line);
+  const indent = (l) => /^\s*/.exec(l.line)[0].replace(/\t/g, '    ').length;
+  const ends = (l) => !l.code && (form === 'heading' ? l.heading !== null && l.level <= q.level
+    : l.heading !== null || (form === 'list' ? starts.has(l.n) && indent(l) <= indent(all[at]) : !l.line.trim()));
+  const rest = all.slice(at + 1);
+  const end = rest.findIndex(ends);
+  return [all[at], ...(end < 0 ? rest : rest.slice(0, end))].map((l) => l.line).join('\n');
 }
 
 // What the plan itself says is not done: a line of such a section that begins with the ids, or a table row whose first

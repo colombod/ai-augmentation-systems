@@ -1223,14 +1223,18 @@ refused there like every writer.
     other that carries the id, has its own pass and no waiver. All else that keeps a requirement from proven still does.
     Points are tied one by one (`vault/F13.2`).
   - One made by somebody who built the item is shown as theirs and proves nothing. Who built it is read from the review
-    requests that name the item (the owner of the pull request and the authors taken down then) and the authors stamped on
-    it; whoever it is assigned to now is only added to them. Where neither a request of the pull request it was merged by nor
-    a stamp says who built it, the tie goes no further than live.
+    requests that name the item: the owner of the pull request and the authors taken down then. Authors stamped on the item
+    and whoever it is assigned to now are only added to them. Each pull request it was merged by needs such a request: the
+    last, those before it (`merged_before`, kept by `evidence.js state merged` from this version on), any whose recorded
+    merge names the item, and any that its notes or its close say was merged, unless a request names that one for other
+    items. Where one has none, the tie goes no further than live, and the line says which. A merge that is written nowhere
+    cannot be seen.
   - It is refused, and does not count when found, where: the item is not finished, is cut, only checks another or belongs to
     another initiative; its story is superseded or cut, puts the id out of its scope or has a criterion that denies it; a
     criterion named is not there or carries another id; the criterion has other words since, or
-    anything the plan writes under the requirement has (from its heading or list line to the next one, or its whole table
-    row); it gives no reason; who made it is not
+    anything the plan writes under the requirement has (every line from its heading to the next heading of the
+    same or a higher level, from its list line to the next requirement of the list or the next heading, or its whole table
+    row, whatever those lines look like); it gives no reason; who made it is not
     known to hold one of the two roles; or the evidence file is not as `evidence.js` wrote it. It is then told under "Not read", and keeps the
     requirement from proven till it is taken back.
   - The evidence file stays on the machine that wrote it: ties are made there, and are not seen on another.

@@ -99,6 +99,8 @@ function spanOf(ids) {
   }
   return out.map((x) => (x.from === x.end ? x.from : `${x.from} to ${x.end}`)).join(', ');
 }
+// one line of plain text, whatever was typed: no line break or control character, so it cannot look like another line
+const oneLine = (v) => String(v === undefined || v === null ? '' : v).replace(/[\p{Cc}\p{Cf}\s]+/gu, ' ').trim();
 const low = (v) => String(v === undefined || v === null ? '' : v).trim().toLowerCase();
 
 function namesIn(dir) { try { return fs.readdirSync(dir).sort(byText); } catch (err) { if (err.code === 'ENOENT' || err.code === 'ENOTDIR') return []; throw err; } }
@@ -274,7 +276,7 @@ function tiesOf(root, bead) {
   const file = G.readEvidenceChecked(root, bead.id);
   const last = new Map();
   for (const r of file.rows) if (r.type === 'tie' || r.type === 'untie') last.set(String(r.requirement), r);
-  const ties = [...last.values()].filter((r) => r.type === 'tie');
+  const ties = [...last.values()].filter((r) => r.type === 'tie').map((r) => ({ ...r, ...Object.fromEntries(['requirement', 'reason', 'by', 'actor', 'at'].map((k) => [k, oneLine(r[k])])) }));
   const problem = ties.length ? G.headProblem(file, bead) : null;
   return { ties: problem ? [] : ties, problem };
 }
@@ -283,26 +285,40 @@ function tiesOf(root, bead) {
 const wordsHash = (plan, q, point) => crypto.createHash('sha1').update(JSON.stringify([plan.blocks.get(q.id) || bare(q.text), point ? [point, bare((q.points.find((x) => x.id === point) || {}).text)] : null])).digest('hex').slice(0, 12);
 
 // Who built an item, as recorded when its work was reviewed: the owner of each pull request that a review request names it
-// for, and the authors that request took down (reviews.js, chained rows), with those stamped on the item. The item's
-// assignee, which anyone may change afterwards, only adds a name. known: the pull request it was last merged by has such a
-// request, or the item has stamped authors; else nobody can say that whoever ties it did not build it.
+// for, and the authors that request took down (reviews.js, chained rows). The authors stamped on the item and who it is
+// assigned to now only add a name. unknown: the merged pull requests of the item with no such request, where nobody can say
+// that whoever ties it did not build it: the last (merged_pr), those before it (merged_before, which evidence.js keeps),
+// those whose recorded merge names it, and those its notes or its close say were merged, unless a request names them for
+// other items.
+const SAID_MERGED = [/\b(?:PRs?|pull requests?) #?(\d+)\b[^.;\n]{0,40}\bmerged\b/gi, /\bmerged\b[^.;\n]{0,40}?\b(?:PRs?|pull requests?) #?(\d+)\b/gi];
+const numberOf = (pr) => (/(\d+)\/?$/.exec(String(pr || '')) || [])[1] || null;
 function buildersOf(root, instances) {
-  let byItem = null;
+  let prs = null; // pull request -> { by: Map item -> [who built it], merged: Set of the items its merge names }
   const load = () => {
-    byItem = new Map();
-    for (const pr of R.listPrs(root)) for (const row of R.read(root, pr).rows) {
-      const who = row.type === 'request' ? [row.owner, ...(row.origin === 'outside' && !row.owner ? [] : Array.isArray(row.authors) ? row.authors : [])].filter(Boolean) : [];
-      if (who.length) for (const id of Array.isArray(row.beads) ? row.beads : []) byItem.set(low(id), [...(byItem.get(low(id)) || []), { pr, who }]);
+    prs = new Map();
+    for (const pr of R.listPrs(root)) {
+      const x = { by: new Map(), merged: new Set() };
+      prs.set(pr, x);
+      for (const row of R.read(root, pr).rows) {
+        const items = (Array.isArray(row.beads) ? row.beads : []).map(low);
+        if (row.type === 'merged') items.forEach((id) => x.merged.add(id));
+        const who = row.type === 'request' ? [row.owner, ...(row.origin === 'outside' && !row.owner ? [] : Array.isArray(row.authors) ? row.authors : [])].filter(Boolean) : [];
+        if (who.length) for (const id of items) x.by.set(id, [...(x.by.get(id) || []), ...who]);
+      }
     }
   };
   return (bead) => {
-    if (!byItem) load();
+    if (!prs) load();
     const m = bead.metadata || {};
-    const on = byItem.get(low(bead.id)) || [];
+    const id = low(bead.id);
+    const on = [...prs].filter(([, x]) => x.by.has(id));
     const stamped = G.authorsOf(bead, instances);
-    const [, pr] = /(\d+)\/?$/.exec(String(m.merged_pr || '')) || [];
-    const actors = uniq([...stamped.actors, ...on.flatMap((x) => x.who)]);
-    return { actors, roles: uniq([...stamped.roles, ...actors.map((a) => G.roleOfActor(R.norm(a), instances)).filter(Boolean)]), known: on.some((x) => x.pr === pr) || (Array.isArray(m.authors) && m.authors.some((a) => a && a.actor)) };
+    const actors = uniq([...stamped.actors, ...on.flatMap(([, x]) => x.by.get(id))]);
+    const own = [m.merged_pr, ...(Array.isArray(m.merged_before) ? m.merged_before : [])].map(numberOf).concat([...prs].filter(([, x]) => x.merged.has(id)).map(([pr]) => pr));
+    const text = [bead.notes, bead.close_reason].filter(Boolean).join('\n');
+    const said = SAID_MERGED.flatMap((re) => [...text.matchAll(re)].map((x) => x[1])).filter((pr) => !(prs.has(pr) && prs.get(pr).by.size));
+    const unknown = uniq([...own.filter((pr) => !pr || !prs.has(pr) || !prs.get(pr).by.has(id)), ...said]);
+    return { actors, roles: uniq([...stamped.roles, ...actors.map((a) => G.roleOfActor(R.norm(a), instances)).filter(Boolean)]), unknown };
   };
 }
 
@@ -739,12 +755,13 @@ function trace(root, { beads, team = null, verifyRecord, initiative = null, tie 
     const x = s && (carriedBy.get(s) || []).find((y) => y.bead === b);
     const authors = builders(b);
     const builder = R.isAuthor(authors.actors, row.actor) || authors.roles.includes(row.by);
-    const unsure = !builder && !authors.known;
+    const unsure = !builder && authors.unknown.length > 0;
+    const which = authors.unknown.filter(Boolean).sort(byId);
     // with the criteria named, every other that carries the id or is about it
     const all = [...read.tags.filter((t) => t.key === name.key && (!name.point || t.at === name.point)).map((t) => t.n), ...[...read.about].filter(([, on]) => on.some((y) => y.keys.includes(name.key) && (!name.point || y.id === name.point))).map(([n]) => n)];
     const stands = uniq([...ns, ...all]).sort((y, z) => y - z);
-    return { no: null, name, full, criteria: stands, said: stands.map((n) => ({ n, text: bare(at(n).text) })), who, builder, unsure, story: s,
-      why: [builder ? `the tie was made by ${row.actor}, who built item ${b.id}: somebody else has to say it` : unsure ? `who built item ${b.id} is not recorded (no review request of the pull request it was merged by names it), so whether ${row.actor} did is not known` : null, x && x.why, s && twin.get(s.file), s && m.story_file ? unagreed(s, b) : null] };
+    return { no: null, name, full, criteria: stands, said: stands.map((n) => ({ n, text: oneLine(bare(at(n).text)) })), who, builder, unsure, story: s,
+      why: [builder ? `the tie was made by ${row.actor}, who built item ${b.id}: somebody else has to say it` : unsure ? `who built item ${b.id} is not recorded${which.length ? ` for pull request ${which.join(', ')} (no review request says it)` : ''}, so whether ${row.actor} did is not known` : null, x && x.why, s && twin.get(s.file), s && m.story_file ? unagreed(s, b) : null] };
   };
   const tieRows = [];
   for (const b of sorted) {
@@ -939,4 +956,4 @@ function trace(root, { beads, team = null, verifyRecord, initiative = null, tie 
 
 const count = (reqs) => ({ all: reqs.length, ...Object.fromEntries(ANSWERS.map((a) => [a, reqs.filter((r) => r.answer === a).length])) });
 
-module.exports = { trace, tiesOf, namedBy, requirementsOf: P.requirementsOf, droppedOf: P.droppedOf, idsIn, ANSWERS, UNNAMED, LIMITS, TIERS };
+module.exports = { trace, tiesOf, oneLine, namedBy, requirementsOf: P.requirementsOf, droppedOf: P.droppedOf, idsIn, ANSWERS, UNNAMED, LIMITS, TIERS };
