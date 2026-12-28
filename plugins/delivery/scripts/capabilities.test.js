@@ -537,7 +537,6 @@ const HAND = (more = {}) => ({
   '.delivery/initiatives/ovens/architecture.md': '| file | what |\n|---|---|\n| `skills/pass/SKILL.md` | extended with ovens |\n| `skills/join/SKILL.md` | read only |\n',
   '.delivery/initiatives/ovens/stories/1.md': '---\nid: 1\nepic: ovens\nstatus: ready\n---\nAdd to `/shop:pass`.\n',
   '.delivery/reviews/a.md': 'We read skills/pass/SKILL.md.\n',
-  '.delivery/initiatives/ovens/spikes/try.js': "read('skills/pass/SKILL.md');\n",
   '.delivery/features.json': JSON.stringify({ capabilities: [{ id: 'hand', name: 'Another baker can bake it', anchors: ['skills/pass/**', 'skills/sprint/references/bakers.md', 'skills/sprint/SKILL.md'] }, { id: 'plan', name: 'You plan', anchors: ['skills/sprint/SKILL.md', 'skills/glossary/**', 'skills/join/**', 'scripts/start.js'] }], shared: { anchors: ['docs/**'] }, proving: { anchors: ['scripts/skills.test.js'] }, none: ['.delivery/**', '.claude-plugin/**'] }, null, 2), ...more });
 
 test('taking a capability out: what only names a file is a line to edit, with its place, and holds nothing', () => {
@@ -590,10 +589,13 @@ test('taking a capability out: what the head of a text names is opened by a prog
 
 test('documents about the product use nothing: told once, and an open plan that changes what goes stands out', () => {
   const fx = repo(HAND()); const r = json(fx.dir, 'retire', '--by-capability', 'hand');
-  assert.deepEqual([...new Set(r.records.map((x) => x.file))].sort(), ['.delivery/glossary.md', '.delivery/initiatives/ovens/architecture.md', '.delivery/initiatives/ovens/spikes/try.js', '.delivery/initiatives/ovens/stories/1.md', '.delivery/reviews/a.md']);
+  assert.deepEqual([...new Set(r.records.map((x) => x.file))].sort(), ['.delivery/glossary.md', '.delivery/initiatives/ovens/architecture.md', '.delivery/initiatives/ovens/stories/1.md', '.delivery/reviews/a.md']);
+  // a spike is code: it opens what it opens, and so holds it
+  const spike = json(repo(HAND({ '.delivery/initiatives/ovens/spikes/try.js': "read('skills/pass/SKILL.md');\n" })).dir, 'retire', '--by-capability', 'hand');
+  assert.deepEqual(spike.held.map((x) => `${x.file} <- ${x.users[0].file}:${x.users[0].line}`), ['skills/pass/SKILL.md <- .delivery/initiatives/ovens/spikes/try.js:1']);
   assert.deepEqual(r.open.map((o) => [o.plan, `${o.file}:${o.line}`, o.of, o.open, o.stories]), [['ovens', '.delivery/initiatives/ovens/architecture.md:3', 'skills/pass/SKILL.md', 1, 1]]);
   const { out } = run(fx.dir, 'retire', '--by-capability', 'hand');
-  assert.match(out, /\nD\. Told once, not as users: [^\n]*\(5\): [^\n]*\n {3}STILL OPEN: the plan ovens \(1 of its 1 stories not finished\) means to change skills\/pass\/SKILL\.md/);
+  assert.match(out, /\nD\. Told once, not as users: [^\n]*\(4\): [^\n]*\n {3}STILL OPEN: the plan ovens \(1 of its 1 stories not finished\) means to change skills\/pass\/SKILL\.md/);
   assert.match(run(fx.dir, 'retire', '--by-capability', 'hand', '--all').out, /\n {3}\.delivery\/reviews\/a\.md:1\n/);
   // a plan whose stories are all finished is not open
   const done = json(repo(HAND({ '.delivery/initiatives/ovens/stories/1.md': '---\nid: 1\nepic: ovens\nstatus: done\n---\n' })).dir, 'retire', '--by-capability', 'hand');
@@ -728,6 +730,24 @@ const left = (files, file = R1) => {
   const says = goes ? [...goes.named.map((x) => [x, 'names it']), ...goes.perhaps.map((x) => [`${x.file}:${x.line}`, x.how]), ...(goes.note ? [[`${file}:null`, goes.note]] : [])] : [];
   return { in: held ? 'held' : !goes ? '' : says.length ? 'check' : 'alone', today: all.files.includes(file), fns: all.functions.filter((x) => x.file === file).map((x) => x.name), by: held ? held.users.map((x) => `${x.file}:${x.line}`) : says.map(([at]) => at), how: says.map(([, how]) => how).join('; '), r, dir };
 };
+
+test('a document about the product is prose: a page or code with such a name, or in such a folder, uses what it loads', () => {
+  const ask = (file, text) => { const x = left({ [R1]: RUN, [file]: text }); return [x.in, x.by, x.today, x.r.records.map((r) => r.file)]; };
+  const page = '<!doctype html>\n<script src="../src/rep/report.js"></script>\n'; const load = `${REQ}('../src/rep/report.js').run();\n`;
+  // by its name, and by its folder: each stays, and holds the script
+  for (const f of ['site/history.html', 'site/HISTORY.htm', 'site/glossary.html', 'site/changelog.html', 'site/a-retrospective.html', 'site/postmortem.htm']) assert.deepEqual(ask(f, page), ['held', [`${f}:2`], false, []], f);
+  for (const f of ['site/changelog.js', 'site/history.ts', 'site/glossary.tsx', 'site/history.jsx', 'site/retrospective-export.js']) assert.deepEqual(ask(f, load), ['held', [`${f}:1`], false, []], f);
+  for (const f of ['site/history.vue', 'site/Changelog.svelte']) assert.deepEqual(ask(f, '<script>\nimport { run } from "../src/rep/report.js";\n</script>\n'), ['held', [`${f}:2`], false, []], f);
+  assert.deepEqual(ask('site/changelog.mdx', 'import { run } from "../src/rep/report.js";\n\n# Log\n'), ['held', ['site/changelog.mdx:1'], false, []]);
+  for (const d of ['docs/reviews', 'docs/plans', 'docs/decisions', '.delivery/reviews', '.superpowers/tools']) {
+    assert.deepEqual(ask(`${d}/x.js`, load.replace('../', '../../')), ['held', [`${d}/x.js:1`], false, []], d);
+    assert.deepEqual(ask(`${d}/x.html`, page.replace('../', '../../')), ['held', [`${d}/x.html:2`], false, []], d);
+  }
+  // prose with the same name, or in the same folder, holds nothing and is told once; the script is then named by nobody
+  for (const f of ['site/HISTORY.md', 'CHANGELOG.md', 'site/glossary.txt', 'site/ovens-retrospective.md', 'site/2026-postmortem.rst', 'docs/reviews/x.md', '.delivery/reviews/x.md', '.delivery/runs/x.ndjson']) assert.deepEqual(ask(f, 'We wrote src/rep/report.js.\n'), ['alone', [], true, [f]], f);
+  // any other prose is somebody who names it
+  assert.deepEqual(ask('site/NOTES.md', 'We wrote src/rep/report.js.\n').slice(2), [false, []]);
+});
 
 test('the first list holds a file only where nothing we can read names it, in any file of the commit, and both commands agree', () => {
   const alone = left({ [R1]: RUN });

@@ -7,13 +7,18 @@ const path = require('path');
 const C = require('./codemap.js');
 
 const isRegister = (f) => /(^|\/)\.delivery\/(features|capabilities)\.json$/.test(f);
-// A document ABOUT the product, by where it stands: a plan, a story, a review, a decision, the glossary, a log of a run. It
-// tells what was meant or done, and uses nothing. Settings beside them (JSON, YAML) are none of these. Ask it only of a
-// file the list does not give to a capability: a product may ship such a page
-const PAPER = /\.(?:md|markdown|txt|rst|adoc|html?|ndjson|jsonl|log)$/i;
-const SPIKE = /(^|\/)\.delivery\/initiatives\/(?:.*\/)?spikes\//; // code written once to find something out
-const isRecord = (f) => SPIKE.test(f) || (PAPER.test(f) && !/(^|\/)(?:templates|skills|agents|roles|commands)\//.test(f.replace(/^.*\/\.(?:delivery|superpowers)\//, ''))
-  && (/(^|\/)\.(?:delivery|superpowers)\//.test(f) || /(^|\/)docs?\/(?:.*\/)?(?:plans|specs|stories|reviews|sprints|initiatives|decisions|adrs?|rfcs?|retrospectives|postmortems)\//.test(f) || /(^|\/)(?:(?:CHANGELOG|HISTORY|glossary)\.\w+|[\w.-]*(?:retrospective|postmortem)[\w.-]*)$/i.test(f)));
+// A document ABOUT the product: prose, by where it stands or by its name: a plan, a story, a review, a decision, the
+// glossary, a change log. It tells what was meant or done, and uses nothing. A web page, a component, a script and settings
+// can load or run a file, so none of them is one, whatever its name or folder: a page history.html, a changelog.js, code in
+// a folder of reviews, a spike. A log of a run (ndjson, jsonl, log) is one only among the product's own papers. Ask it only
+// of a file the list does not give to a capability: a product may ship such a text
+const PROSE = /\.(?:md|markdown|txt|rst|adoc|html?)$/i;
+const OWN_PAPERS = /(^|\/)\.(?:delivery|superpowers)\//;
+const PAPERS = /(^|\/)docs?\/(?:.*\/)?(?:plans|specs|stories|reviews|sprints|initiatives|decisions|adrs?|rfcs?|retrospectives|postmortems)\//;
+const HISTORY = /(^|\/)(?:(?:CHANGELOG|HISTORY|glossary)\.\w+|[\w.-]*(?:retrospective|postmortem)[\w.-]*)$/i;
+const PRODUCT_TEXT = /(^|\/)(?:templates|skills|agents|roles|commands)\//;
+const isRecord = (f) => !PRODUCT_TEXT.test(f.replace(/^.*\/\.(?:delivery|superpowers)\//, ''))
+  && (PROSE.test(f) ? OWN_PAPERS.test(f) || PAPERS.test(f) || HISTORY.test(f) : /\.(?:ndjson|jsonl|log)$/i.test(f) && OWN_PAPERS.test(f));
 const lineIn = (text, i) => { let n = 1; for (let k = text.indexOf('\n'); k >= 0 && k < i; k = text.indexOf('\n', k + 1)) n++; return n; };
 
 // ---- by name ----

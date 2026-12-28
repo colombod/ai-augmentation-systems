@@ -1084,8 +1084,10 @@ is one knot, every change then reaches the same features. The map by capability 
   its neighbours. It deletes nothing and does not say whether people still use the feature. A file under A may still be
   loaded in ways this cannot read, and taking it out is the owner's decision.
 - **Documents about the product use nothing**, in all four commands: a plan, a story, a review, a decision, the
-  glossary, the change log, by the folder or the name they have (`.delivery/`, `docs/plans/` and the like). One that the list
-  gives to a capability is part of the product and counts.
+  glossary, the change log, by the folder or the name they have (`.delivery/`, `docs/plans/`, `HISTORY.md` and the like).
+  Only prose is one (Markdown or plain text), and a log of a run under `.delivery/`. A web page, a component, a script or a
+  spike is not, whatever its name or folder: `history.html` holds the script it loads. A document that the list gives to a
+  capability is part of the product and counts.
 - **The search by name** behind `retire`, and behind the code that `capabilities` says nothing names, reads every file at the
   commit, also those no rule reads.
   - `capabilities` leaves a file off that list whenever anything but such a document names it, with or without its
