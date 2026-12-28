@@ -20,6 +20,9 @@ const isNotice = (f) => /(^|\/)[A-Z][A-Z\d_-]*$/.test(f) && (ASSET.test(f) || /(
 // a file that builds or installs the product, though it ends as a text does
 const isBuild = (f) => /(^|\/)(?:CMakeLists|(?:[\w.-]*[-_.])?(?:requirements|constraints)(?:[-_.][\w.-]*)?)\.txt$/i.test(f);
 const isDoc = (f) => !isBuild(f) && (isNotice(f) || (C.langOf(f) === 'doc' && !/\.(?:html?|mdx)$/i.test(f)) || /\.adoc$/i.test(f)); // a web page runs what it loads
+// a file without an ending whose first line says what runs it is code, whatever it is called: INSTALL with #!/bin/sh
+const isScript = (map, f) => !path.posix.extname(f) && W.textOf(map, f).startsWith('#!');
+const isText = (map, f) => isDoc(f) && !isScript(map, f);
 const TEST_NAME = /\.(?:test|spec)\.[cm]?[jt]sx?$|(^|\/)(?:test_[^/]*|[^/]*_test)\.\w+$/;
 // a settings file that some program runs commands from; any other JSON is a list, read by code that is judged itself
 const RUN_LIST = /(^|\/)(?:package\.json|hooks\.json|settings(?:\.local)?\.json|\.mcp\.json|\.claude-plugin\/[^/]*\.json|(?:tasks|launch|crontab|vercel)\.json)$/;
@@ -32,7 +35,7 @@ const isAsset = (f) => ASSET.test(path.posix.extname(f) ? `x${path.posix.extname
 
 // What stays and runs: code, a script, a compose or a unit file, a page of a framework, anything no rule here reads. A
 // text, a test, a log and a list kept as JSON do not run by themselves
-const runs = (map, f, isTest) => !isTest(f) && !TEST_NAME.test(f) && !isDoc(f) && !W.isRegister(f) && (!/\.jsonc?$/.test(f) || RUN_LIST.test(f)) && (isBuild(f) || !isAsset(f)) && !/\.(?:jsonl|snap)$/i.test(f);
+const runs = (map, f, isTest) => !isTest(f) && !TEST_NAME.test(f) && !isText(map, f) && !W.isRegister(f) && (!/\.jsonc?$/.test(f) || RUN_LIST.test(f)) && (isBuild(f) || isScript(map, f) || !isAsset(f)) && !/\.(?:jsonl|snap)$/i.test(f);
 
 // the unbroken path around text[a, b): { run, at }, without what a variable stands for
 function pathAt(text, a, b) {
@@ -261,9 +264,9 @@ function edits({ map, id, isTest, named, gone, shared, parts, counts, register }
     if (own) put(f, own[0], own[1], 'its own entry');
     for (const n of more) if (!own || n < own[0] || n > own[1]) put(f, n, n, 'names what goes');
   }
-  const kind = (f) => (W.isRegister(f) ? 'list' : isTest(f) || TEST_NAME.test(f) ? 'test' : shared.includes(f) ? 'shared' : isPrompt(f) ? 'prompt' : isDoc(f) || /\.jsonc?$/.test(f) ? 'text' : 'code');
+  const kind = (f) => (W.isRegister(f) ? 'list' : isTest(f) || TEST_NAME.test(f) ? 'test' : shared.includes(f) ? 'shared' : isPrompt(f) ? 'prompt' : isText(map, f) || /\.jsonc?$/.test(f) ? 'text' : 'code');
   const order = ['shared', 'code', 'test', 'prompt', 'text', 'list'];
-  return [...by].map(([file, l]) => ({ file, kind: kind(file), places: places(linesOf(file), l, isDoc(file)) })).sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind) || (a.file < b.file ? -1 : 1));
+  return [...by].map(([file, l]) => ({ file, kind: kind(file), places: places(linesOf(file), l, isText(map, file)) })).sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind) || (a.file < b.file ? -1 : 1));
 }
 
 // In the list itself: the lines of the capability's entry, and the other lines whose text matches only what goes, or
@@ -297,7 +300,7 @@ function inList(text, id, map, gone) {
 //   the others; skip(f): what is no document to tell of
 function naming(map, { files, whole, parts, isProgram, skip }) {
   const CALLED = /(?:^|\/)(?:skills\/[^/]+\/SKILL|commands\/.*[^/])\.md$/; const means = meaning(map); const out = [];
-  const its = files.filter((f) => CALLED.test(f) || isProgram(f)); const name = W.namers(map, its, map.files.filter((f) => (C.langOf(f) === 'doc' || isDoc(f)) && !skip(f)));
+  const its = files.filter((f) => CALLED.test(f) || isProgram(f)); const name = W.namers(map, its, map.files.filter((f) => (C.langOf(f) === 'doc' || isDoc(f)) && !isScript(map, f) && !skip(f)));
   const inPlugin = (f) => map.pluginRoots.find((r) => { const at = r ? `${r}/` : ''; return f.startsWith(at) && /^(?:skills|commands)\//.test(f.slice(at.length)); });
   for (const f of its) {
     const base = path.posix.basename(f); const word = base === 'SKILL.md' ? path.posix.basename(path.posix.dirname(f)) : base.replace(/\.md$/, '');

@@ -1032,7 +1032,8 @@ is one knot, every change then reaches the same features. The map by capability 
     8. **Shares data with it**, with no call between them: a changed function writes what a function of the capability
        reads, told by the name both hold, with file and line on each side. The names are tables and series of a query, the
        `kind` or `type` of a record, fields written with an underscore, data files, and folders under a dot folder. A
-       field and a kind count where their own line changed. A name that more than eight capabilities hold, or half of all,
+       field and a kind count where their own line changed; `+=`, `||=`, `++` and the like write a field as `=` does. A
+       statement outside any function counts where one of its own lines changed. A name that more than eight capabilities hold, or half of all,
        ties nobody: it is told apart, as widely shared data (below). JavaScript and TypeScript only.
     9. **In the same file**, not changed itself and the weakest sign: what a changed `main` or dispatcher runs, what a
        program it starts by a path holds, the tools that share a server's changed part, and what `main` runs after the
@@ -1051,6 +1052,16 @@ is one knot, every change then reaches the same features. The map by capability 
     (more than 3,000 parts), mistakes in the list, and what is never read: programs started by a string, what a changed prompt makes an agent do, and data under a name made at run
     time. The answer also says that it does not find a tie through data or settings that no code names, nor one through
     a file that is loaded while none of the edited functions is used.
+
+    Four more cases that it does not find, so look for them by hand:
+    - A command that has a second name, where the names stand on several lines (`record: save,` and below it
+      `rec: save,`): the second name is not seen to be the same command, so a new one can be told as a new command.
+    - A record put together by a helper that only returns it, and kept by somebody else: the helper is not seen to write
+      its fields.
+    - A value that changed while the line that writes it did not (`const hash = …` changed, `rec.ready_hash = hash` as
+      before): the field is not told as written.
+    - A write made by a helper in another file: when only the helper changed, or only the value handed to it, the write
+      may not be told.
 
   **A story or a list of files names files, not lines**, so nothing in the answer is certain, and it says so: each
   capability with a part in one of the files is listed as "may be changed", and who uses any part of them as "at most",
@@ -1083,7 +1094,7 @@ is one knot, every change then reaches the same features. The map by capability 
   text, a test or a list that only names it: each of those is a line to edit. In a file of settings (JSON, YAML, TOML) a
   path, a name with its ending, a command, or a key that calls by name (`"skills": ["x"]`) is a use. A keyword, a name, a
   description or any other bare word is not. A `.txt` that builds or installs (`CMakeLists.txt`, `requirements.txt`) counts as
-  code, and in any other a path or a name with its ending is a use unless it stands in a sentence. The head of a role, an agent or a skill is
+  code, and so does a file without an ending that starts with `#!`, whatever it is called (`INSTALL`). In any other `.txt` a path or a name with its ending is a use unless it stands in a sentence. The head of a role, an agent or a skill is
   read by a program, so a file it names there (`composes: agents/x.md`) is held. It answers in five parts:
   - **A. Goes.** Its files and tests that no such code is seen to use, and functions on shared ground that only they use.
     Beside each file stands what to look at before deleting: that something loads it by its place, that somebody may start

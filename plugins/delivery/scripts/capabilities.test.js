@@ -707,6 +707,12 @@ test('a file that only a keyword, a text, a test or the capability itself names 
   for (const f of ['src/license.js', 'src/licenses.ts', 'src/LICENSE.js', 'src/notice.mjs']) assert.deepEqual(heldOf({ [f]: `${REQ}('../scripts/till.js');\n` }), { 'scripts/till.js': [`${f}:1`] }, f);
   assert.deepEqual(heldOf({ 'src/license_check.py': "import subprocess\nsubprocess.run(['node', 'scripts/till.js'])\n" }), { 'scripts/till.js': ['src/license_check.py:2'] });
   assert.deepEqual(heldOf({ 'site/license': '#!/bin/sh\nnode scripts/till.js\n' }), { 'scripts/till.js': ['site/license:2'] });
+  // without an ending the first line says it: a script is code, whatever it is called, and no text to edit
+  for (const f of ['INSTALL', 'VERSION', 'TODO', 'docs/NOTICE', 'LICENSE']) {
+    const r = taken({ [f]: '#!/bin/sh\nnode scripts/till.js\n' });
+    assert.deepEqual(r.held.map((x) => [x.file, x.users.map((u) => `${u.file}:${u.line}`)]), [['scripts/till.js', [`${f}:2`]]], f);
+    assert.deepEqual([r.edits.filter((e) => e.file === f && e.kind === 'text'), r.documents.filter((d) => d.file === f)], [[], []], f);
+  }
   // the folder of a path in pieces is that folder, and not a text of the same name
   const more = { '.claude-plugin/plugin.json': '{"name": "shop", "keywords": ["milk", "bread"]}', 'README.md': 'See bread.md.\n', 'scripts/till.js': `const p = ${REQ}('path');\nconst F = p.join(__dirname, '..', 'skills', 'bread', 'SKILL.md');\n${REQ}('fs').readFileSync(F);\nconsole.log(process.argv.length);\n`, 'scripts/x.test.js': "read('templates/bread.md');\n" };
   assert.deepEqual(heldOf(more), {});
@@ -801,6 +807,14 @@ test('shares data: who reads what the changed functions write, by the name and b
   assert.deepEqual(go((t) => t.replace('VALUES (1)', 'VALUES (2)'), same).s, []);
   const calls = go((t) => t.replace('VALUES (1)', 'VALUES (2)'), { 'shop/src/count.js': `const P = ${REQ}('./pay/note.js');\nfunction count(db) {\n  P.row(db);\n  return db.all('SELECT id FROM baskets');\n}\nmodule.exports = { count };\n` });
   assert.deepEqual([ids(calls.r.restsOn), calls.s], [['count'], []]);
+  // a value added to, or set only where there is none, is written as well; one that is compared is not
+  const sets = (op) => go((t) => t.replace('r.sent_at;', op.includes('r.') ? op : `r.sent_at ${op}`), { [NOTE]: "function add(r, x) {\n  r.sent_at;\n  return JSON.stringify(r);\n}\nmodule.exports = { add };\n" }).s;
+  for (const op of ['+= x;', '-= x;', '*= x;', '/= x;', '%= x;', '**= x;', '||= x;', '&&= x;', '??= x;', '|= x;', '&= x;', '^= x;', '<<= x;', '>>= x;', '>>>= x;', '++;', '--;']) assert.deepEqual(sets(op), [['when', [['field sent_at', 'add', 'when']]]], op);
+  assert.deepEqual(sets('++r.sent_at;'), [['when', [['field sent_at', 'add', 'when']]]]);
+  for (const op of ['== x;', '=== x;', '!= x;', '!== x;', '<= x;', '>= x;', '&& x;', '|| x;', '+ x;']) assert.deepEqual(sets(op), [], op);
+  // a statement outside any function writes too, where its own lines changed
+  const loose = { [NOTE]: `const fs = ${REQ}('fs');\nconst path = ${REQ}('path');\nconst BOOK = path.join('.shop', 'book');\nfs.appendFileSync(BOOK, 'a');\nconsole.log('b');\n` };
+  assert.deepEqual([go((t) => t.replace("'a'", "'c'"), loose).s, go((t) => t.replace("'b'", "'c'"), loose).s], [[['look', [['folder .shop/book', null, 'look', 'open']]]], []]);
   // a new file writes all that it writes
   const fresh = touch(repo(DATA()), { 'shop/src/pay/more.js': "function more(db) {\n  db.run('INSERT INTO baskets (id) VALUES (9)');\n}\nmodule.exports = { more };\n" });
   assert.deepEqual(ids(fresh.sharesData), ['count']);
