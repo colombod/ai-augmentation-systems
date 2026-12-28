@@ -384,6 +384,15 @@ function changedUnits(A, B, ranges) {
   return { units: [...units.values()], reached: [...reached.values()], side, exported, load, known: new Set([...A.exports.keys(), ...B.exports.keys()].filter((n) => n !== null)) };
 }
 
+// The same for functions that are only named, with no diff: what a change of these would be, or null where the file has
+// none of them
+function namedUnits(an, isIt) {
+  const hit = new Set(an ? an.units.filter((u) => u.kind !== 'exports' && !u.imports && u.names.some(isIt)) : []);
+  if (!hit.size) return null;
+  const all = growth(an, hit); const reached = [...all].filter((u) => u.kind !== 'exports');
+  return { units: [...hit], reached, side: new Map(reached.map((u) => [u, an])), exported: new Set(exportsOf(an, all)), load: changesLoad(an, hit), known: new Set([...an.exports.keys()].filter((n) => n !== null)) };
+}
+
 // the exported names that stand for any of these units. A member of a class is reached through whoever holds the object,
 // a constructor through the class
 function exportsOf(an, all) {
@@ -476,4 +485,4 @@ function usersIn(an, isIt) {
   return found ? out : null;
 }
 
-module.exports = { mask, analyse, changedUnits, usersIn, reachOf, callsInFile, standsFor, behind, unitAt, lineAt, readersOf };
+module.exports = { mask, analyse, changedUnits, namedUnits, usersIn, reachOf, callsInFile, standsFor, behind, unitAt, lineAt, readersOf };

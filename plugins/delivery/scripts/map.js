@@ -19,10 +19,11 @@
 //       --check exits 1 on a file nobody claims, a pattern that matches nothing or a list that is wrong
 //   map.js impact --by-capability (<path>... | --diff <base> [<head>] | --story <file>) [--all] [--json]
 //       what a change touches, by capability: first what is certain (edited), then what is possible (it uses what
-//       was edited, one step), and what was not seen (lib/capabilities.js)
+//       was edited, one step), and what was not seen (lib/capabilities.js). A story or a list of files names files and not
+//       lines: nothing is certain then, and the answer says "may be changed". file.js#fn names a function
 //   map.js retire --by-capability <capability-id> [--all] [--json]
-//       what would have no user left that we can read, what is named or perhaps loaded and must be
-//       checked first, what is still used and by whom, what it shares, and which capabilities would break (lib/capability-retire.js). It deletes nothing
+//       what goes (only running code of something that stays holds a file), the lines to edit in what only names it, which
+//       capabilities would break, and the plans that name it, told once (lib/capability-retire.js). It deletes nothing
 //   map.js relations [--repo <dir>] [--at <ref>] [--all] [--json]   which capability rests on which, one step
 //       These four are information: no gate reads them. The list is the product's own, in its .delivery/features.json
 //       at the commit; where it has none, the project's .delivery/capabilities.json beside the page, whose names are the
