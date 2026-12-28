@@ -997,13 +997,20 @@ is one knot, every change then reaches the same features. The map by capability 
        part" is said where the function cannot be told. A change of comments or layout alone changes nothing, and is
        listed. Where git shows no line of a change, the file's mode or its first line (`#!`) changed, the whole file
        counts. The answer is read from the two commits: no attribute of the working tree and no git setting alters it.
+       A change of `hooks/lane-groups.json` is a change of the lane rule, so its owner is here, with each change in words:
+       "what a role may run changed: `<group>`: `<script>` `<subcommands>` added", "removed" or "moved here from" another
+       group. New leave is the one exception.
+    - **What a role may run**, only where there is new leave: a command, the groups that may now run it and the
+      capability whose command it is (`mayRun` in `--json`). It is new leave only when something is only added, the command
+      or subcommand did not exist before the change, and its program is among the files the change edits. It then puts the
+      lane rule under 1 only if something else of the rule changed, and names nothing that rests on the list. Where nothing
+      else of the rule changed, the changed tests of the rule stand here and not under 2. Leave taken away or moved, a
+      condition changed, every subcommand allowed, or leave for a command that already existed is a change of the rule,
+      and so is any doubt: a program that held the word before, one that does not hold it now, or a new program that is an old one renamed.
     2. **Only its tests changed.**
     3. **Named by a brief, or by a row of what a role may run**: the changed words of a shared document name its script
-       or skill. A long line names only what changed in it. Every change of `hooks/lane-groups.json` changes what a role may
-       run, so its owner is always under 1, with each change in words: "what a role may run changed: `<group>`:
-       `<script>` `<subcommands>` added", "removed" or "moved here from" another group. The capability whose script the row
-       names is named here, as its wiring changed. So a grant for somebody's command reads apart from a change of the
-       code that holds the roles to it, where a file and its functions are named.
+       or skill. A long line names only what changed in it. The capability whose script a changed row of
+       `hooks/lane-groups.json` names is named here, as its wiring changed.
     4. **Shared ground changed.**
     5. **The proving tools changed**: the whole suite is asked.
   - **Possible**, it was not edited but uses what was, so it may behave differently; each has the file, the line and the

@@ -319,6 +319,71 @@ test('every change of the commands a role may run changes the lane rule, says in
   assert.deepEqual([ids(other.changed), other.changed[0].grants, other.named], [['gate'], undefined, []]);
 });
 
+// a shop whose list of commands is read by two: the code that holds each to its lane, and the set-up of a team
+const LANES = 'shop/hooks/lane-groups.json'; const LANE = 'shop/hooks/lane.js'; const DRAWER = 'shop/src/till.js';
+const verbs = (...l) => `const [cmd] = process.argv.slice(2);\n${l.map((x) => `if (cmd === '${x}') console.log(1);\n`).join('')}`;
+const runs = (f, ...sub) => ({ first: 'node', arg_prefix: `\${CLAUDE_PLUGIN_ROOT}/src/${f}`, ...(sub.length ? { sub } : {}) });
+const LANED = (more = {}) => ({ ...FILES(),
+  [LANES]: `${JSON.stringify({ all: [{ first: 'ls' }, runs('till.js', 'show')], clerk: [runs('till.js', 'record')], boss: [runs('report.js', 'day')] }, null, 1)}\n`,
+  [LANE]: "const FIELDS = ['a'];\nfunction holds(x) {\n  return read('hooks/lane-groups.json')[x] || FIELDS;\n}\nmodule.exports = { holds };\n",
+  'shop/hooks/lane.test.js': `${REQ}('./lane.js');\n`, [DRAWER]: verbs('show', 'record'), 'shop/src/report.js': verbs('day'),
+  'shop/src/setup.js': `const fs = ${REQ}('fs');\nconst path = ${REQ}('path');\nfunction setUp() {\n  return fs.readFileSync(path.join(__dirname, '../hooks/lane-groups.json'));\n}\nmodule.exports = { setUp };\n`,
+  [REG]: withReg((r) => { r.capabilities.push({ id: 'lane', name: 'Each keeps to its own job', anchors: ['shop/hooks/**'], tests: ['shop/hooks/lane.test.js'] }, { id: 'till', name: 'You open the till', anchors: ['shop/src/till.js', 'shop/src/count.js'] }, { id: 'setup', name: 'A team is set up', anchors: ['shop/src/setup.js'] }); }), ...more });
+const lanes = (f) => (t) => { const j = JSON.parse(t); f(j); return `${JSON.stringify(j, null, 1)}\n`; };
+// [who is changed, the new leave, the tests with it, whose tests alone changed, whether the set-up is named, the words of the rule's change]
+const laned = (change, more) => { const r = touch(repo(LANED(more)), change); const lane = r.changed.find((x) => x.id === 'lane');
+  const away = [r.restsOn, r.sharesData, r.sameFile, r.named].some((l) => ids(l).includes('setup')) || [...r.notSeen.mayUse, ...r.notSeen.mayLoad].some((x) => JSON.stringify(x).includes(LANES));
+  return { changed: ids(r.changed), leave: (r.mayRun ? r.mayRun.leave : []).map((x) => `${x.program} ${x.subs.join(', ')} for ${x.groups.join(' and ')}: ${ids(x.capabilities)}`), tests: r.mayRun ? r.mayRun.tests : null, alone: ids(r.testsChanged), setup: away, files: lane ? lane.files : [], says: lane ? lane.grants : undefined, r }; };
+const LANE_TEST = { 'shop/hooks/lane.test.js': (t) => `${t}check(1);\n` };
+
+test('new leave alone, for commands this change makes, is told apart: the lane rule is not changed, and nothing that rests on it is named', () => {
+  const change = { [DRAWER]: verbs('show', 'record', 'count', 'sum'), 'shop/src/count.js': verbs('all', 'check'), [LANES]: lanes((j) => { j.boss.push(runs('count.js', 'all', 'check')); j.all[1].sub = ['show', 'count', 'sum']; }), ...LANE_TEST };
+  const x = laned(change);
+  assert.deepEqual([x.changed, x.leave, x.tests, x.alone, x.setup, x.r.named], [['till'], ['till.js count, sum for all: till', 'count.js all, check for boss: till'], ['shop/hooks/lane.test.js'], [], false, []]);
+  assert.ok(x.r.tests.files.includes('shop/hooks/lane.test.js'), 'the tests of the rule are still asked for');
+  assert.ok(!x.r.notSeen.readWhole.includes(LANES));
+  const fx = repo(LANED()); const { out } = run(fx.dir, 'impact', '--by-capability', '--diff', fx.base, fx.commit(change));
+  assert.match(out, /\nWhat a role may run: new leave, for a command this change makes \(2\)\n {3}till\.js count, sum, for all: till \(You open the till\)\n {6}shop\/hooks\/lane-groups\.json\n {3}count\.js all, check, for boss: till \(You open the till\)\n {6}shop\/hooks\/lane-groups\.json\n {3}and the tests of the rule: shop\/hooks\/lane\.test\.js\n2\. Only its tests changed \(0\)/);
+});
+
+test('new leave beside a change of the code of the lane rule: the rule is changed by its code, not by the list', () => {
+  const x = laned({ [LANE]: (t) => t.replace("['a']", "['a', 'b']"), [DRAWER]: verbs('show', 'record', 'count'), [LANES]: lanes((j) => { j.clerk[0].sub.push('count'); j.boss.push(runs('till.js', 'count')); }), ...LANE_TEST });
+  assert.deepEqual([x.changed, x.files, x.says, x.leave, x.tests, x.setup], [['lane', 'till'], [LANE], undefined, ['till.js count for clerk and boss: till'], [], false]);
+});
+
+test('a change of the code of the lane rule alone has no part for new leave', () => {
+  const x = laned({ [LANE]: (t) => t.replace("['a']", "['a', 'b']") });
+  assert.deepEqual([x.changed, x.files, 'mayRun' in x.r], [['lane'], [LANE], false]);
+  const fx = repo(LANED()); assert.doesNotMatch(run(fx.dir, 'impact', '--by-capability', '--diff', fx.base, fx.commit({ [LANE]: (t) => t.replace("['a']", "['a', 'b']") })).out, /\nWhat a role may run/);
+});
+
+test('any other change of what a role may run is a change of the lane rule, in doubt too', () => {
+  const rule = (name, f, more = {}, files) => { const x = laned({ [LANES]: lanes(f), ...more }, files); assert.ok(x.changed.includes('lane') && x.files.includes(LANES) && x.setup, `${name}: changed, with what rests on it`); return [x.says, x.leave]; };
+  const TOUCHED = { [DRAWER]: (t) => `${t}console.log(2);\n` }; const COUNT = { [DRAWER]: verbs('show', 'record', 'count') };
+  // leave for a command that was there, its program changed by the same merge or not: a boss may now record
+  for (const more of [{}, TOUCHED]) assert.deepEqual(rule('there before', (j) => { j.boss.push(runs('till.js', 'record')); }, more), [['boss: till.js record added'], []]);
+  assert.deepEqual(rule('taken away', (j) => { j.all.pop(); }, TOUCHED), [['all: till.js show removed'], []]);
+  assert.deepEqual(rule('moved', (j) => { j.boss.push(j.clerk.pop()); }, TOUCHED), [['boss: till.js record moved here from clerk'], []]);
+  assert.deepEqual(rule('a condition', (j) => { j.clerk[0].flags_none = ['--all']; }, TOUCHED), [['clerk: till.js its conditions changed (flags_none)'], []]);
+  assert.deepEqual(rule('every subcommand', (j) => { delete j.clerk[0].sub; }, COUNT), [['clerk: till.js every subcommand added (was record)'], []]);
+  assert.deepEqual(rule('every subcommand of a new program', (j) => { j.clerk.push(runs('count.js')); }, { 'shop/src/count.js': verbs('all') }), [['clerk: count.js (every subcommand) added'], []]);
+  // a new command in place of an old one, or with a condition changed, is not only added
+  assert.deepEqual(rule('in its place', (j) => { j.clerk[0].sub = ['count']; }, COUNT), [['clerk: till.js count added', 'clerk: till.js record removed'], []]);
+  assert.deepEqual(rule('and a condition', (j) => { Object.assign(j.clerk[0], { sub: ['record', 'count'], flags_none: ['--all'] }); }, COUNT), [['clerk: till.js count added', 'clerk: till.js its conditions changed (flags_none)'], []]);
+  assert.deepEqual(rule('and another order', (j) => { j.all.reverse(); j.all.push(runs('till.js', 'count')); }, COUNT), [['all: its commands put in another order'], ['till.js count for all: till']]);
+  // both in one list: each is told as what it is
+  assert.deepEqual(rule('both', (j) => { j.boss.push(runs('till.js', 'record', 'count')); }, COUNT), [['boss: till.js record added'], ['till.js count for boss: till']]);
+  // in doubt: the program is not in the merge, does not hold the word, or is nobody we can find
+  assert.deepEqual(rule('not in the merge', (j) => { j.boss.push(runs('till.js', 'count')); })[1], []);
+  assert.deepEqual(rule('the program does not know it', (j) => { j.boss.push(runs('till.js', 'count')); }, TOUCHED)[1], []);
+  assert.deepEqual(rule('no program of ours', (j) => { j.boss.push({ first: 'git', sub: ['push'] }); }, COUNT)[1], []);
+  // it was there before by another way: a group had leave for it, a file the program loads answers to it, a comment shows it run, the program had another name
+  assert.deepEqual(rule('given before', (j) => { j.boss.push(runs('till.js', 'count')); }, COUNT, { [LANES]: `${JSON.stringify({ clerk: [runs('till.js', 'count')], boss: [] })}\n` })[1], []);
+  assert.deepEqual(rule('answered elsewhere', (j) => { j.boss.push(runs('till.js', 'count')); }, { [DRAWER]: `${REQ}('./verbs.js');\n${verbs('count')}` }, { [DRAWER]: `${REQ}('./verbs.js');\n`, 'shop/src/verbs.js': 'module.exports = { count: () => 1 };\n' })[1], []);
+  assert.deepEqual(rule('shown', (j) => { j.boss.push(runs('till.js', 'count')); }, COUNT, { [DRAWER]: `// till.js count   counts it\n${verbs('show', 'record')}` })[1], []);
+  assert.deepEqual(rule('renamed', (j) => { j.boss.push(runs('count.js', 'record')); }, { [DRAWER]: null, 'shop/src/count.js': verbs('show', 'record') })[1], []);
+});
+
 const TS = () => ({
   '.delivery/features.json': JSON.stringify({ features: [{ id: 'app', name: 'App', anchors: ['src/app.ts'] }], capabilities: [
     { id: 'app', name: 'You see the rooms', anchors: ['src/app.ts'], tests: ['test/app.test.ts'] },
