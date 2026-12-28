@@ -976,9 +976,24 @@ is one knot, every change then reaches the same features. The map by capability 
        services what runs in those.
     7. **Uses it through shared ground**: a shared function uses what changed, and the capability uses that function. Not
        followed further.
-  - 8. **Not seen**, always: files nobody claims (the count above is then "at least"), briefs that name no command, files
-    whose functions cannot be told, services whose program cannot be read, and what is never read: programs started by a
-    string, what a changed prompt makes an agent do, and data that one part writes and another reads.
+    8. **Shares data with it**, with no call between them: a changed function writes what a function of the capability
+       reads, told by the name both hold, with file and line on each side. The names are tables and series of a query, the
+       `kind` or `type` of a record, fields written with an underscore, data files, and folders under a dot folder. A
+       field and a kind count where their own line changed. A name that more than eight capabilities hold, or half of all,
+       ties nobody: it is counted under "not seen". JavaScript and TypeScript only.
+    9. **In the same file**, not changed itself and the weakest sign: what a changed `main` or dispatcher runs, what a
+       program it starts by a path holds, the tools that share a server's changed part, and what `main` runs after the
+       changed function.
+  - 10. **Not seen**, always: files nobody claims (the count above is then "at least"), briefs that name no command, files
+    whose functions cannot be told, services whose program cannot be read, data too many capabilities name, and what is
+    never read: programs started by a string, what a changed prompt makes an agent do, and data under a name made at run
+    time.
+
+  A proving tool that the product also loads, starts or names at run time names those users under 6 or 7, besides asking for
+  the whole suite. Measured on 20 merges of two products against a reading by hand: of the capabilities first
+  named under 8, 10 were in the reading and 13 were not; under 9, 2 were and 3 were not. Take both as places to look, not
+  as findings. What a changed function calls is not named: tried on calls whose own lines changed, it added ten
+  capabilities, and none of them was in the reading.
 
   A diff is read with the list at its base, so that a change cannot take a file out of its own answer; what the change adds
   is read with the list at its head. The answer names both commits.

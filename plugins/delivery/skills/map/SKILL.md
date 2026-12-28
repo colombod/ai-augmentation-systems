@@ -84,7 +84,8 @@ accounts for, when that is not the folder that holds `.delivery/`.
 - `node ${CLAUDE_PLUGIN_ROOT}/scripts/map.js impact --by-capability <path>...` (or `--story`, `--diff`) — first what is
   **certain**, because the change edits it: capabilities changed (with the functions), only their tests changed, named by
   the changed words of a shared brief, shared ground, the proving tools. Then what is **possible**, because it uses what
-  was edited: straight, or through shared ground. Then what was not seen.
+  was edited: straight, or through shared ground; because it reads data that the change writes, with the shared name; or
+  because it stands in the same file as a changed dispatcher. Then what was not seen.
 - `node ${CLAUDE_PLUGIN_ROOT}/scripts/map.js relations` — which capability rests on which.
 - `node ${CLAUDE_PLUGIN_ROOT}/scripts/map.js retire --by-capability <capability-id>` — what would have no user left if it
   were taken out: its own files and tests that nothing else uses, shared code that only it uses, what is still used and
@@ -93,7 +94,8 @@ accounts for, when that is not the folder that holds `.delivery/`.
   the commit.
 
 Reading it: a **possible** one is a question, not a finding. Read the named line and say whether the change alters what
-that code relies on; many will not. It is one step, by function where that can be told, else by the whole file. "At least" before the count means that some changed file
+that code relies on; many will not. **Shares data** and **in the same file** are weaker signs than a use: about half of
+them mean nothing. It is one step, by function where that can be told, else by the whole file. "At least" before the count means that some changed file
 belongs to nobody. Quote **Not seen** with the rest: it says what the answer does not cover. "This product has no list
 of capabilities" means that nothing can be said, never that nothing is affected: write the list first.
 
