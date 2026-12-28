@@ -1109,8 +1109,11 @@ names the row's capability in the list beside the page (The map by capability). 
 `node scripts/trace.js requirements [--initiative <name>] [--json]` gives every requirement of every plan one answer, read
 only from the plans, the stories, the tracker's marks and the evidence rows. No model, no clock, no network; it writes
 nothing and does not bring the project folder up to date first. A role session reads its own project: `--project` there
-reaches only a product that project serves (`served_by` in the product's committed team.json), and naming any other
-prints first that it was not used and which project was read (`project_not_used` in `--json`), with the exit code unchanged.
+reaches only a product that project serves (`served_by` in the product's committed team.json). Any other is refused with
+the reason, exit 2, and nothing is said of any requirement (`--json` then holds `project_not_used` alone), so that no answer
+about one folder is taken for an answer about another. A check step (`DELIVERY_ROLE_DROPPED=1`) acts for no role: there
+both commands answer for the folder that `--project` names, which they need, and still write nothing; `evidence.js tie` is
+refused there like every writer.
 
 - **The same heads, the same output.** The first line names the commit read and how many plan and story files changed since,
   with two digests. *Plans and stories* covers the text of every plan and story file read. *Records* covers every item as
@@ -1139,7 +1142,8 @@ prints first that it was not used and which project was read (`project_not_used`
   - nothing else names it that is unfinished, cut, in a form that is not read, without an id or without an initiative. That
     holds for a mere mention too: an item that is open or cut, or a story that is not finished or cut, with the id anywhere
     in its text. A mention in finished work, or only in the notes of an open epic, is shown ("written in passing") and is
-    no doubt. A
+    no doubt. An item that writes ids which several plans have, and names no initiative, is told once under "Not read", with
+    all its ids together, and on a requirement only where nothing else keeps that one from proven. A
     superseded story counts for nothing where the story that replaced it names the requirement, and is a doubt otherwise;
   - the plan defines it once, and any `F1b` beside an `F1` is proven too.
 - **The other answers.** **in part**: some of its points are proven, or all the work that names it is while one of the
@@ -1147,8 +1151,9 @@ prints first that it was not used and which project was read (`project_not_used`
   item names it and nothing is merged. **no record**: built by what is written, with no merge to show for it: a story
   marked done, a story superseded with a reason that begins "Shipped", "Delivered", "Released" or "Already built", an item
   with a pull request number and no merge, or a heading of the plan that ends in "— delivered" or "— shipped" (a remark in
-  brackets or after a comma may follow) and no story. **nothing**: no
-  story names it, or only superseded and cut ones; it does not say that the thing is not built. **dropped**: a section of
+  brackets or after a comma may follow) and no story. **no story names it**: that, or only superseded and cut ones do, and no
+  item or tie either. It is about the records alone: the thing may be built all the same, and only a look at the product
+  tells. ("No record" is the other way round: something written says that it is built.) **dropped**: a section of
   the plan whose whole title is out of scope, non-goals, not doing, won't do or dropped has a line that begins with the id,
   or a row for it, with the owner's record where the table asks for one, and nothing of it is merged. **not read**: the
   plan, a story or an item writes it in a form that is not read.
@@ -1182,6 +1187,38 @@ prints first that it was not used and which project was read (`project_not_used`
   another id, is only about other requirements or points, or denies an id; each has to have its own pass, with no waiver, as has every other criterion that carries the point. The line
   says "points named in covers". `trace.js check` refuses an entry that does not hold. In a superseded or cut story it
   names nothing.
+- **A done-when that a note extended.** An item with no story, whose notes hold a line that begins with a day and
+  `delivery-lead:` or `product-manager:` and has the sentence "Done-when is now FR-1..FR-4 plus FR-6", names those of its own
+  initiative; the last such line stands. It counts as far as the item is merged and deployed, and never as proven: the
+  note's writer is not verified, and the item was checked on the criteria it states. The line has to stand in its place: not
+  after the merge or the close, by its day and by the lines before it. A note that only mentions an id, also "Added FR-6", is
+  written in passing.
+- **What a story comes from may be an ask.** Where no plan says what the owner asked, the story names the item that holds
+  the ask in its `requirements:` line, by the item's id or the end of it that no other item has: `[proj-12]` or `[12]`.
+  `12-R2` is what that item's text numbers 2. Such a story is listed under that item, after the plans, with how far it is
+  in the words above; for one story **dropped** means that it, or its item, is cut or superseded. An ask is held to what a
+  requirement is held to, and every criterion of the story counts. It is proven only when besides the item of the ask is
+  closed and not cut, everything under it is closed, work of its own is proven too, and stories do not name only parts of
+  it; one that states several criteria itself, and is not proven by its own check, is not proven by stories that do not say
+  which of them they meet. Asks are not in the totals of the requirements. A word that is neither a requirement nor one item
+  is still told as a label.
+- **Finished work tied to a requirement afterwards.** The `requirements:` line of a finished story cannot change: it is part
+  of the agreed scope. `node scripts/evidence.js tie <item> --requirement vault/FR-2 --criterion 1,3 --reason '...'` says
+  that the item met it, by the criteria that show so. The Product Manager or the Delivery Manager makes a tie; `untie` with a
+  reason takes it back. It is a row in the item's evidence file, chained like the pass rows, with who made it, when, and the
+  words of the criteria and of the requirement at that time. The story, the agreed scope, the pass rows and the gates are as
+  they were. The output says "tied to it afterwards by ...".
+  - A tie is one more piece of work that names the requirement, no further than the item's own merge, deploy and pass rows
+    show. It is proven only where the item is closed, its story is as it was made ready, and each criterion named, and each
+    other that carries the id, has its own pass and no waiver. All else that keeps a requirement from proven still does.
+    Points are tied one by one (`vault/F13.2`).
+  - One made by somebody who built the item is shown as theirs and proves nothing.
+  - It is refused, and does not count when found, where: the item is not finished, is cut, only checks another or belongs to
+    another initiative; its story is superseded or cut, puts the id out of its scope or has a criterion that denies it; a
+    criterion named is not there or carries another id; the plan or the criterion has other words since; who made it is not
+    known to hold one of the two roles; or the evidence file is not as `evidence.js` wrote it. It is then told under "Not read", and keeps the
+    requirement from proven till it is taken back.
+  - The evidence file stays on the machine that wrote it: ties are made there, and are not seen on another.
 - **How a story names it: the `requirements:` field** of its frontmatter, `[FR-1, FR-4]`; `other/FR-1` is a requirement of
   another initiative, and of that one alone; spans (`FR-1–FR-4`) are written out. Also read, and never proven: the field as
   a list with one id to a line, or over several lines, or as `Requirements:`, and, where the frontmatter has no such field
@@ -1196,14 +1233,15 @@ prints first that it was not used and which project was read (`project_not_used`
 - **`trace.js check`** exits 1 when a story that stands names a requirement, or a point of one, that is not there; a plan
   defines an id twice; two stories have one id or one file name; a story names an item that carries another story; a
   story names its requirements in a form that the agreed scope does not cover; an entry of `covers:` does not hold; or an
-  item is closed as done for requirements while it has no proof. It also names each story that puts an item's id or another
-  label in `requirements:`, from which nothing is followed; that, and everything else, is information. Exit 2: the plans or
-  the tracker could not be read, and nothing is said of any requirement.
+  item is closed as done for requirements while it has no proof. It also counts the asks, and names each story that puts a
+  label in `requirements:` that is neither a requirement nor an item, from which nothing is followed; that, and everything
+  else, is information. Exit 2: the plans, the tracker or the project named could not be read, and nothing is said of any
+  requirement.
 - **`--items <file>`** reads the tracker's items from the saved output of `bd list --all --limit 0 --json`.
 - **What it cannot know**, said at the end of each run: that a check tests the right thing; whether a story that names a
   requirement or a point builds all that its words ask; requirements written only as prose, and points that carry no
   number or letter or whose numbers stand unmarked inside a sentence; a denial in an unusual wording, since it is read from
-  a list of phrases;
+  a list of phrases; whether a tie made afterwards is right, or the stories of an ask build all it asks;
   work from before the tracker kept records.
 
 ### Review records and the merge gate

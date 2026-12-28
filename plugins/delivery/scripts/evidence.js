@@ -6,6 +6,9 @@
 //   evidence.js state <bead> merged --pr <n> [--sha <its commit, where no merge is recorded>] | deployed --sha <sha> [--version <what the surface shows>]
 //   evidence.js waive <bead> --criterion <n> --record <dec-...> --risk '<risk accepted>'
 //   evidence.js cut <bead> --record <dec-...> --reason '<why the story is not delivered>'
+//   evidence.js tie <bead> --requirement <initiative/id> --criterion <n[,n]> [--reason '<why>']   finished work met a requirement
+//               its story does not name: said afterwards, read by trace.js alone; no story, scope or check changes
+//   evidence.js untie <bead> --requirement <initiative/id> --reason '<why>'                      takes that back
 //   evidence.js list <bead> | evidence.js check <bead>       read only
 //   evidence.js sprint-line [<item>]      the line the owner has not been told yet (lib/sprint-line.js); after closing an item
 //   evidence.js told [<item> ...] [--merged <item>,...] [--ended <item>,...]   that line was sent
@@ -13,7 +16,7 @@
 // writer's role (from the session marker), actor, time and the criterion's own hash. Writes need a
 // role session: rows by the Delivery Manager, or by a Reality Checker through reality-check.js run-record
 // (which checks the version on screen and the capture first), never by an author of the story;
-// states, waivers and cuts by the Delivery Manager. A row whose surface or observed tuple
+// states, waivers and cuts by the Delivery Manager; ties by the Product Manager or the Delivery Manager. A row whose surface or observed tuple
 // (--host/--app/--mode override the declared one) differs from the story's is kept as a side arm (D2);
 // one on another sha than the deployed one is a side arm (D3). When every criterion has a counting row
 // the bead gets state-verified. Exit codes: 0 done; 1 refused; 2 usage.
@@ -21,8 +24,8 @@ const G = require('./lib/gates.js');
 const { tupleOf, sameTuple, describe, TUPLE } = require('./lib/surface.js');
 const { whoAmI, gateInputs, writerProblem, recordChecker, EVIDENCE_WRITERS } = require('./lib/gate-context.js');
 
-const USAGE = 'usage: evidence.js add <bead> --criterion <n> --result pass|fail --surface <id> --sha <sha> [--run <ref>] | state <bead> merged --pr <n> [--sha <sha>] | state <bead> deployed --sha <sha> [--version <v>] | waive <bead> --criterion <n> --record <dec-...> --risk <text> | cut <bead> --record <dec-...> --reason <text> | list <bead> | check <bead> | sprint-line [<item>] | told [<item> ...] [--merged <item>,...] [--ended <item>,...]';
-const VALUE = ['--criterion', '--result', '--surface', '--sha', '--run', '--pr', '--record', '--risk', '--reason', '--project', '--host', '--app', '--mode', '--install-artifact', '--version', '--ended', '--merged'];
+const USAGE = 'usage: evidence.js add <bead> --criterion <n> --result pass|fail --surface <id> --sha <sha> [--run <ref>] | state <bead> merged --pr <n> [--sha <sha>] | state <bead> deployed --sha <sha> [--version <v>] | waive <bead> --criterion <n> --record <dec-...> --risk <text> | cut <bead> --record <dec-...> --reason <text> | tie <bead> --requirement <initiative/id> --criterion <n[,n]> [--reason <text>] | untie <bead> --requirement <initiative/id> --reason <text> | list <bead> | check <bead> | sprint-line [<item>] | told [<item> ...] [--merged <item>,...] [--ended <item>,...]';
+const VALUE = ['--criterion', '--result', '--surface', '--sha', '--run', '--pr', '--record', '--risk', '--reason', '--project', '--host', '--app', '--mode', '--install-artifact', '--version', '--ended', '--merged', '--requirement'];
 
 function parse(argv) {
   const out = { _: [] };
@@ -115,6 +118,33 @@ function citedRecord(who, bead, record, verifyRecord, store) {
   return { whose: C.whose(r) };
 }
 
+// Finished work tied to a requirement of a plan that its story does not name, or taken back. The row says who made it and
+// when; lib/trace.js alone reads it, and judges it here before it is written as it does at each reading after.
+function tie(cmd, a, { who, store, bead, inp, by, actor, at, verifyRecord }) {
+  const T = require('./lib/trace.js');
+  const id = bead.id;
+  const requirement = String(a.requirement || '').trim();
+  if (!/^[a-z0-9][a-z0-9-]*\/\S+$/.test(requirement)) return badFlag(`--requirement must name a requirement, or one point of it, with its initiative, as vault/FR-1 or vault/F1.2 (${got(a.requirement)})`);
+  // a row beside a file that is on another machine, or was changed, would leave its rows without their proof
+  if (inp.evidenceProblem) return refuse(`nothing is added to the evidence of ${id}: ${inp.evidenceProblem}. Do it on the machine that holds the file.`);
+  // a label with no evidence behind it would get a recorded head from this row, which other machines take for the check
+  if ((bead.labels || []).includes(G.STATE.verified) && !(bead.metadata || {}).evidence_head) return refuse(`${id} is labelled verified and has no evidence: settle that first (evidence.js check ${id}).`);
+  const add = (row) => record(store, who.root, id, { ...row, by, actor, at }, (bead.metadata || {}).evidence_head);
+  if (cmd === 'untie') {
+    if (!String(a.reason || '').trim()) return badFlag("untie needs --reason '<why the tie is wrong>'");
+    if (!T.tiesOf(who.root, bead).ties.some((r) => r.requirement === requirement)) return refuse(`${id} is not tied to ${requirement}.`);
+    const row = add({ type: 'untie', requirement, reason: a.reason });
+    return { code: 0, out: `${row.id}: ${id} is no longer tied to ${requirement}${headNote(row)}` };
+  }
+  if (!/^\d{1,3}(?:\s*[,+]\s*\d{1,3})*$/.test(String(a.criterion || '').trim())) return badFlag(`--criterion must name the criteria of ${id} that show the requirement is met, by number, as 1 or 1,3 (${got(a.criterion)})`);
+  const criteria = String(a.criterion).split(/[,+]/).map((n) => ({ n: Number(n) }));
+  const { tied } = T.trace(who.root, { beads: store.list({ all: true }), team: who.team, verifyRecord, tie: { item: id, row: { requirement, criteria, by, actor } } });
+  if (tied.why) return refuse(`${id} is not tied to ${requirement}: ${tied.why}.`);
+  const row = add({ type: 'tie', requirement, criteria: tied.row.criteria, words: tied.row.words, reason: a.reason || null });
+  return { code: 0, out: [`${row.id}: ${id} is tied to ${requirement} by criteria ${row.criteria.map((c) => c.n).join(', ')}, as said by ${actor}. The scope of its story is as it was. trace.js requirements shows it.`,
+    ...(tied.builder ? [`You built ${id}, so this is shown as the builder's and proves nothing until somebody else ties it.`] : []), ...(row.headProblem ? [row.headProblem] : [])].join('\n') };
+}
+
 // via: { by: 'reality-check', capture, observed_version, step_hash, run_steps, overrides } when reality-check.js run-record writes the row
 function main(argv, opts) {
   try { return run(argv, opts); } catch (err) { if (err.code === 'EVIDENCE_CHANGED') return refuse(err.message); throw err; }
@@ -137,7 +167,9 @@ function run(argv, { cwd = process.cwd(), env = process.env, bd, storeFor, now, 
   }
   // writes fail closed: the role comes from the session marker, and no marker means no write
   const reading = cmd === 'list' || cmd === 'check';
-  const wp = reading ? null : writerProblem(who, cmd === 'add' ? EVIDENCE_WRITERS : sprint ? ['delivery-lead', 'chief-of-staff'] : ['delivery-lead']);
+  const tying = cmd === 'tie' || cmd === 'untie';
+  if (tying && who.roleId && !require('./lib/trace.js').TIERS.includes(who.roleId)) return refuse(`a tie is made, or taken back, by the Product Manager or the Delivery Manager (this session is ${who.roleId}); message the Product Manager.`);
+  const wp = reading ? null : tying && who.roleId ? null : writerProblem(who, cmd === 'add' ? EVIDENCE_WRITERS : sprint ? ['delivery-lead', 'chief-of-staff'] : ['delivery-lead']);
   if (wp) return refuse(wp);
   const store = bd || (storeFor || require('./lib/bd.js').makeBd)({ cwd: who.root });
   const at = now || new Date().toISOString();
@@ -169,6 +201,7 @@ function run(argv, { cwd = process.cwd(), env = process.env, bd, storeFor, now, 
 
   const by = who.roleId;
   const actor = who.actor || who.instance;
+  if (tying) return tie(cmd, a, { who, store, bead, inp, by, actor, at, verifyRecord });
   // the page for the owner follows a deploy mark and a changed verified mark; it never changes how the command ends
   const mapped = () => { const M = require('./lib/owner-map.js'); return M.said(M.update(who.root, { bd, team: who.team, env, now: at, verifyRecord })); };
 
