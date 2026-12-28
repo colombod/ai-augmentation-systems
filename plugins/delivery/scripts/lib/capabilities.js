@@ -16,7 +16,8 @@
 //   "none":    [patterns]               version files, documents: they change no capability
 //   "draft":   "why"                    while the Product Manager has not confirmed the list
 //   "root":    "plugins/x/"             the folder the list accounts for; without it, the one that holds .delivery/
-// Everything else (what a pattern matches, what nobody claims, what rests on what) is worked out at a named commit and
+// Where the product's commit has no such list, one in the project repository beside the page is read
+// (lib/capability-project.js). Everything else (what a pattern matches, what nobody claims, what rests on what) is worked out at a named commit and
 // never stored. What cannot be read is said.
 const path = require('path');
 const C = require('./codemap.js');
@@ -524,11 +525,11 @@ function relations(map, cmp) {
 // ---- the commands (map.js) ----
 
 const NONE = (why) => `This product has no list of capabilities: ${why}.\nNothing can be said about what a change touches; this is not "nothing affected". `
-  + `Name what the product does under "capabilities" in ${F.REGISTER} (the skill /delivery:map says how).\n`;
+  + `Name what the product does under "capabilities" in ${F.REGISTER}, or in the project's .delivery/capabilities.json beside the page (the skill /delivery:map says how).\n`;
 const few = (l, n, all) => (all || l.length <= n ? l.join(', ') : `${l.slice(0, n).join(', ')} and ${l.length - n} more (--all)`);
 
 // o: the options of map.js; paths: canonical paths and planned ones, when no diff is asked
-function main(o, repo, write, { storyPaths, readText }) {
+function main(o, repo, write, { storyPaths, readText, cwd = process.cwd(), env = process.env }) {
   const load = (ref, more = {}) => {
     try { C.resolveCommit(repo, ref); } catch (err) {
       let shallow = false; try { shallow = String(C.git(repo, ['rev-parse', '--is-shallow-repository'])).trim() === 'true'; } catch (e) { throw new Error(`${repo} is no git repository that can be read`); }
@@ -537,18 +538,33 @@ function main(o, repo, write, { storyPaths, readText }) {
     return C.buildMap(repo, ref, { tsSources: true, ...more });
   };
   const say = (x) => (o.json ? `${JSON.stringify(x)}\n` : null);
-  let outside = null;
-  const registerAt = (map) => { const r = outside || readRegister(map); return r.missing ? { missing: r.missing, broken: r.broken } : { ...compile(r), where: r.where, others: r.others || [] }; };
+  let outside = null; let notRead = '';
+  const registerAt = (map) => {
+    const r = outside || readRegister(map);
+    if (r.missing) return { missing: r.missing, broken: r.broken };
+    const cmp = compile(r); cmp.problems.push(...(r.problems || []));
+    return { ...cmp, where: r.where, others: r.others || [] };
+  };
   try {
     if (o.register) outside = parseRegister(readText(o.register), o.register);
     const head = load(o.diff ? o.diff[1] || o.at : o.at);
     let changes = []; let base = null;
     if (o.diff) base = load(o.diff[0], { near: (sha) => { changes = changesOf(repo, sha, head.sha); return { map: head, changed: new Set(changes.map((x) => x.path)) }; } });
+    // the product's own list comes first, at either commit; the project's beside the page is for a product with none
+    if (!o.register) {
+      const P = require('./capability-project.js');
+      const project = P.find({ cwd, env, project: o.project });
+      const own = [head, base].filter(Boolean).map(readRegister);
+      if (project && own.some((r) => !r.missing)) notRead = `; the project's ${P.LIST} is not read: the product's own list comes first`;
+      else if (project && !own[0].broken) outside = P.read(project, repo);
+      else if (o.project && own.every((r) => r.missing && !r.broken)) outside = { missing: `${own[0].missing}, and the project named has no ${P.LIST}` };
+    }
     const h = registerAt(head); const b = base ? registerAt(base) : null;
     if (h.broken || (h.missing && (!b || b.missing))) { write(say({ sha: head.sha, error: 'no-capabilities', why: h.missing }) || `map.js: refused: ${NONE(h.missing)}`); return 1; }
 
+    if (o.cmd !== 'impact') h.where += notRead;
     if (o.cmd === 'capabilities') {
-      const s = { ...survey(head, h), unnamed: require('./capability-retire.js').unnamed(head, h), tooLarge: [...U.reader(head).large].sort() };
+      const s = { ...survey(head, h), ...(outside && outside.rowsWithoutEntry ? { rowsWithoutEntry: outside.rowsWithoutEntry } : {}), unnamed: require('./capability-retire.js').unnamed(head, h), tooLarge: [...U.reader(head).large].sort() };
       const bad = s.unclaimed.length + s.dead.length + s.problems.length > 0;
       write(say({ register: h.where, ...s, ok: !bad }) || surveyText(s, h, o.all));
       return o.check && bad ? 1 : 0;
@@ -576,7 +592,7 @@ function main(o, repo, write, { storyPaths, readText }) {
     const at = { head: h.missing ? null : h, base: b && !b.missing ? b : null };
     const r = impact({ repo, head, base, changes, at, ambiguous, every: o.all });
     const from = !base || outside ? (h.where || b.where) : at.base && at.head ? `${b.where}, and for what the change adds at ${head.sha}` : at.base ? `${b.where}; the head has none (${h.missing})` : `${h.where}; ${b.broken ? `the base's is malformed: ${b.missing}` : 'the base has none'}`;
-    const full = { sha: head.sha, base: base ? base.sha : null, register: from, draft: (at.head || at.base).draft, files: changes.length, ...r };
+    const full = { sha: head.sha, base: base ? base.sha : null, register: from + notRead, draft: (at.head || at.base).draft, files: changes.length, ...r };
     write(say(full) || impactText(full, o.all));
     return 0;
   } catch (err) { write(`map.js: refused: ${err.message}\n`); return 1; }
@@ -598,6 +614,8 @@ function surveyText(s, h, all) {
   part('Listed tests that use none of their capability\'s files', s.capabilities.flatMap((c) => c.idleTests.map((x) => `${c.id}: ${x}`)));
   part('Files of several capabilities', s.several, (x) => `${x.file}: ${x.capabilities.join(', ')}`);
   if (s.problems.length) part('Wrong in the list itself', s.problems);
+  // told, not failed: a row may be planned, or its code may be in another repository
+  if (s.rowsWithoutEntry) part('Rows of the page with no entry in the list', s.rowsWithoutEntry, (x) => `line ${x.line}: ${x.feature} (${x.items.length ? `items: ${x.items.join(', ')}` : 'no item: tie it with cap=<id> in the row\'s comment'})`);
   const cut = (l) => (all || l.length <= 12 ? l : [...l.slice(0, 12), `and ${l.length - 12} more (--all)`]);
   const L = require('./capability-retire.js');
   t += `For information, today nothing we can read names it or its folder (${L.limits(s.unnamed, few, all)})\n  ${L.STILL}\n  files (${s.unnamed.files.length})${s.unnamed.files.length ? ':' : ''}\n${cut(s.unnamed.files).map((x) => `    ${x}\n`).join('')}`;

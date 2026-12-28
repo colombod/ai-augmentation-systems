@@ -215,6 +215,14 @@ function pageRows(root, list) {
   return [...of(p, (r) => stateWord(get(r, p.col.state))), ...(planned && !planned.damaged ? of(planned, () => 'planned') : [])];
 }
 
+// The rows of what the owner has, in the page's words: what a list of capabilities in the project is tied to
+// (lib/capability-project.js). caps: the row's cap=<id>[+<id>] mark
+function rowsOf(text) {
+  const p = parse(text);
+  return p.rows.map((r) => ({ line: r.at + 1, feature: get(r, p.col.feature).replace(/\\\|/g, '|'), area: get(r, p.col.area), items: r.items,
+    caps: String(r.flags.cap || '').split('+').map((c) => c.trim()).filter(Boolean), cut: /^cut\b/.test(plain(get(r, p.col.state))) }));
+}
+
 // ---------- the records ----------
 
 // what the records hold of an item: a count written from these stands while they are the same
@@ -621,4 +629,4 @@ function look(root, o = {}) {
   } catch (err) { return { why: oneLine(err) }; }
 }
 
-module.exports = { update, look, said, failed, proofOf, pageRows, PAGE, NOTHING };
+module.exports = { update, look, said, failed, proofOf, pageRows, rowsOf, PAGE, NOTHING };

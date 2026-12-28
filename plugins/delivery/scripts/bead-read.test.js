@@ -70,3 +70,96 @@ test('a test store whose show() throws is reported as unreadable, not missing', 
   assert.match(out, /could not be read: Error: connection refused/);
   assert.doesNotMatch(out, /no bead/);
 });
+
+// 8l1.4.1.2.1.2: the other scripts that refuse on a failed read, and evidence add once its row is on disk
+const lockedStore = () => ({ show() { throw new Error(`bd show ${BEAD} --json: Error: database is locked`); } });
+const NAMED = /bead ex-vault-0n9-3 could not be read: Error: database is locked; try again in a moment/;
+
+test('ready.js, reality-check.js plan and run-record name a failed read, and a missing bead stays "no bead"', async () => {
+  const ready = require('./ready.js');
+  const rc = require('./reality-check.js');
+  const { root, who } = setup();
+  const calls = [
+    (bd) => ready.main([BEAD], { cwd: root, env: {}, bd, who: who('delivery-lead') }),
+    (bd) => rc.main(['plan', BEAD], { cwd: root, env: {}, bd, who: who('delivery-lead') }),
+    (bd) => rc.main(['run-record', BEAD, '--criterion', '1', '--result', 'pass', '--artifact', 'x.txt', '--observed-version', 'v1'], { cwd: root, env: {}, bd, who: who('reality-checker') }),
+  ];
+  for (const run of calls) {
+    const locked = await run(lockedStore());
+    assert.equal(locked.code, 1, locked.out);
+    assert.match(locked.out, NAMED);
+    assert.doesNotMatch(locked.out, /no bead/);
+    assert.match((await run(memBd([]))).out, /no bead ex-vault-0n9-3/);
+  }
+});
+
+test('a3.js close names a fix bead it could not read, and a missing one stays "no bead"', () => {
+  const a3 = require('./a3.js');
+  const A = require('./lib/andon.js');
+  const { root, who } = setup();
+  const dm = who('delivery-lead');
+  const opts = (bd) => ({ cwd: root, env: {}, bd, who: dm, now: '2026-11-14T10:00:00.000Z' });
+  const words = 'the check ran against an earlier build than the one deployed, so its pass said nothing about the change';
+  const opened = a3.main(['new', '--trigger', 'ci:main', '--title', 'a stale check', ...require('./lib/andon.js').SECTIONS.flatMap(([k]) => [`--${k}`, words])], opts(memBd([])));
+  assert.equal(opened.code, 0, opened.out);
+  const close = (bd) => a3.main(['close', opened.a3, '--fix', BEAD, '--proof', 'ci run 12'], opts(bd));
+  const locked = close(lockedStore());
+  assert.equal(locked.code, 1, locked.out);
+  assert.match(locked.out, NAMED);
+  assert.doesNotMatch(locked.out, /no bead/);
+  assert.match(close(memBd([])).out, /no bead ex-vault-0n9-3/);
+});
+
+test('evidence add keeps its row and warns when bd fails after the row is on disk', () => {
+  const evidence = require('./evidence.js');
+  const G = require('./lib/gates.js');
+  const { root, who } = setup();
+  const sha = 'd478aa11';
+  const good = memBd([storyBead({ metadata: { deployed_sha: sha, deployed_at: '2026-11-14T09:00:00.000Z' } })]);
+  const add = (bd) => evidence.main(['add', BEAD, '--criterion', '1', '--result', 'pass', '--surface', 'S1', '--sha', sha, '--record', 'dec-chief-of-staff-1'],
+    { cwd: root, env: {}, bd, now: '2026-11-14T10:00:00.000Z', who: who('delivery-lead'), verifyRecord: require('./testing/gate-fixture.js').ownerVerify('dec-chief-of-staff-1') });
+  assert.equal(add(good).code, 0);
+  // both criteria pass, so the next step would set the verified label, and that write fails
+  const second = (bd) => evidence.main(['add', BEAD, '--criterion', '2', '--result', 'pass', '--surface', 'S1', '--sha', sha, '--record', 'dec-chief-of-staff-1'],
+    { cwd: root, env: {}, bd, now: '2026-11-14T10:00:00.000Z', who: who('delivery-lead'), verifyRecord: require('./testing/gate-fixture.js').ownerVerify('dec-chief-of-staff-1') });
+  const failing = { ...good, update: (id, change) => { if ((change.addLabels || []).length) throw new Error(`bd update ${id}: Error: database is locked`); good.update(id, change); } };
+  const before = G.readEvidence(root, BEAD).length;
+  const r = second(failing);
+  assert.equal(r.code, 0, r.out);
+  assert.equal(G.readEvidence(root, BEAD).length, before + 1);
+  assert.match(r.out, /ev-ex-vault-0n9-3-2: criterion 2 pass/);
+  assert.match(r.out, /the verified label of ex-vault-0n9-3 was not updated \(Error: database is locked\)/);
+  assert.doesNotMatch(r.out, /all criteria verified/);
+  // and with bd answering, the same step reports the verification
+  assert.match(second(good).out, /all criteria verified: state-verified/);
+  // the write before that one, of the row's head on the bead, can fail the same way
+  const rows = G.readEvidence(root, BEAD).length;
+  const noHead = second({ ...good, update: (id, change) => { if ((change.metadata || {}).evidence_head) throw new Error(`bd update ${id}: Error: database is locked`); good.update(id, change); } });
+  assert.equal(noHead.code, 0, noHead.out);
+  assert.equal(G.readEvidence(root, BEAD).length, rows + 1);
+  assert.match(noHead.out, /is written, but bd did not take the write \(Error: database is locked\), so its evidence_head is not recorded/);
+  // adding again once bd answers records the head
+  const again = second(good);
+  assert.equal(again.code, 0, again.out);
+  assert.doesNotMatch(again.out, /not recorded/);
+  assert.equal(G.headProblem(G.readEvidenceChecked(root, BEAD), good.show(BEAD)), null);
+  // every write failing: the head's and then the label's, on a bead that is not yet labelled
+  good.update(BEAD, { removeLabels: [G.STATE.verified] });
+  const count = G.readEvidence(root, BEAD).length;
+  const none = second({ ...good, update: (id) => { throw new Error(`bd update ${id}: Error: database is locked`); } });
+  assert.equal(none.code, 0, none.out);
+  assert.equal(G.readEvidence(root, BEAD).length, count + 1);
+  assert.match(none.out, /its evidence_head is not recorded/);
+  assert.match(none.out, /the verified label of ex-vault-0n9-3 was not updated/);
+  // the read after the row fails: the bead answers until a row has been added, then no more
+  const held = G.readEvidence(root, BEAD).length;
+  const blind = second({ ...good, show: (id) => { if (G.readEvidence(root, BEAD).length > held) throw new Error(`bd show ${id} --json: Error: database is locked`); return good.show(id); } });
+  assert.equal(blind.code, 0, blind.out);
+  assert.equal(G.readEvidence(root, BEAD).length, held + 1);
+  assert.match(blind.out, /is written, but bead ex-vault-0n9-3 could not be read: .*so its evidence_head is not recorded/);
+  // a row kept as a side arm, on another sha than the deployed one, says so too
+  const side = evidence.main(['add', BEAD, '--criterion', '2', '--result', 'pass', '--surface', 'S1', '--sha', 'ffffffff', '--record', 'dec-chief-of-staff-1'],
+    { cwd: root, env: {}, bd: { ...good, update: (id) => { throw new Error(`bd update ${id}: Error: database is locked`); } }, now: '2026-11-14T10:00:00.000Z', who: who('delivery-lead'), verifyRecord: require('./testing/gate-fixture.js').ownerVerify('dec-chief-of-staff-1') });
+  assert.notEqual(side.code, 0, side.out);
+  assert.match(side.out, /Kept as side arm ev-ex-vault-0n9-3-\d+\.\nwarning: ev-ex-vault-0n9-3-\d+ is written, but bd did not take the write \(Error: database is locked\), so its evidence_head is not recorded/);
+});

@@ -958,7 +958,7 @@ function prReviewDirs({ projectRoot, roleDir }) {
 // a redirect of a read elsewhere, and git are left alone; the hash chain and the recorded head remain the
 // tamper check.
 const EVIDENCE_REL = path.join('.delivery', 'evidence');
-const EVIDENCE_REASON = `the evidence ledger in ${path.join('.delivery', 'evidence')}${path.sep} is written only by \`evidence.js add\` (the Delivery Manager) and \`reality-check.js run-record\` (the Reality Checker); read it with \`evidence.js list <bead>\``;
+const EVIDENCE_REASON = `the evidence ledger in ${path.join('.delivery', 'evidence')}${path.sep} is written only by \`evidence.js add\` (the Delivery Manager), \`evidence.js tie\` (the Product Manager too) and \`reality-check.js run-record\` (the Reality Checker); read it with \`evidence.js list <bead>\``;
 const EVIDENCE_TEXT = /(?:^|[\\/])\.delivery[\\/]+(?:\.[\\/]+)*evidence(?:[\\/]|$)/i;
 const ARTIFACTS_TEXT = /(?:^|[\\/])\.delivery[\\/]+(?:\.[\\/]+)*evidence[\\/]+(?:\.[\\/]+)*artifacts(?:[\\/]|$)/i;
 function evidenceDirs({ projectRoot, roleDir }) {

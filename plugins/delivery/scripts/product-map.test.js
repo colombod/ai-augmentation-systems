@@ -776,3 +776,13 @@ test('product map: a planned row moves with CRLF lines and when main moves, and 
   assert.deepEqual(next(v), [planned('Lend', 'ex-a'), '| shelf | broken |']);
   assert.match(M.look(v.root, { bd: v.bd, team: v.team, now: NOW }).named.damaged, /line \d+ has not the 4 cells/);
 });
+
+test('product map: a row\'s cap mark, with items or without, is left as written', () => {
+  const marked = [row('Import a collection', 'planned', '', '', 'ex-a; cap=import'), `${row('Lend a title', 'before the team', '', '', '')} <!-- items: ; cap=lend+share -->`, `${row('List the shelves', 'planned', '', '', '')} <!-- items: ; cap=list -->`];
+  const w = world({ rows: marked });
+  set(w, 'ex-a', mergedAt('2026-10-19T09:00:00Z'), 'merged');
+  assert.equal(run(w).ok, true);
+  assert.match(onMain(w), /<!-- items: ex-a; cap=import; m=\w+ -->/);
+  for (const line of marked.slice(1)) assert.ok(onMain(w).split('\n').includes(line), line);
+  assert.deepEqual(M.rowsOf(onMain(w)).map((r) => [r.feature, r.items, r.caps]), [['Import a collection', ['ex-a'], ['import']], ['Lend a title', [], ['lend', 'share']], ['List the shelves', [], ['list']]]);
+});
