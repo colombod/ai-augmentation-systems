@@ -1032,8 +1032,8 @@ is one knot, every change then reaches the same features. The map by capability 
     8. **Shares data with it**, with no call between them: a changed function writes what a function of the capability
        reads, told by the name both hold, with file and line on each side. The names are tables and series of a query, the
        `kind` or `type` of a record, fields written with an underscore, data files, and folders under a dot folder. A
-       field and a kind count where their own line changed; `+=`, `||=`, `++` and the like write a field as `=` does. A
-       statement outside any function counts where one of its own lines changed. A name that more than eight capabilities hold, or half of all,
+       field and a kind count where their own line changed; `+=`, `||=`, `++` and the like write a field as `=` does. For a
+       statement outside any function, only the file, folder or table it writes counts, where one of its own lines changed. A name that more than eight capabilities hold, or half of all,
        ties nobody: it is told apart, as widely shared data (below). JavaScript and TypeScript only.
     9. **In the same file**, not changed itself and the weakest sign: what a changed `main` or dispatcher runs, what a
        program it starts by a path holds, the tools that share a server's changed part, and what `main` runs after the

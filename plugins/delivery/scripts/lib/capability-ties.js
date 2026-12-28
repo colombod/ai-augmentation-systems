@@ -61,14 +61,15 @@ function ties({ head, look, where, isTest, capabilities }) {
   // the names too widely used to tell. sides: [[units of the file, whether a line of it changed], ...]; cu: its changed
   // functions. A field or a kind of record counts where its own line changed; a file, a folder or a table where the
   // function that writes it, or one of the same file that uses it, changed. A statement outside any function has no name
-  // to go by: it counts where one of its own lines changed.
+  // to go by: the file, folder or table it writes counts where one of its own lines changed, and its fields do not, as
+  // most of those are options handed to a call.
   const shares = (p, sides, cu, tie) => {
     const { byName, byUnit, known } = data(); const said = new Map(); const wide = [];
     const say = (u, x) => { if (!said.has(x.key)) said.set(x.key, { fn: u.names.length ? u.name : null, line: x.line }); };
     const named = (l) => new Set(l.map((u) => u.name)); const changed = named(cu.units);
     for (const [an, inside] of sides) for (const [u, l] of D.namesOf(an, known)) if (!u.names.length || changed.has(u.name)) {
       const loose = !u.names.length && Array.from({ length: u.end - u.start + 1 }, (_, k) => u.start + k).some(inside);
-      for (const x of l) if (x.dir === 'write' && (isStore(x.key) ? loose : D.stores(u) && inside(x.line))) say(u, x);
+      for (const x of l) if (x.dir === 'write' && (isStore(x.key) ? loose : u.names.length && D.stores(u) && inside(x.line))) say(u, x);
     }
     for (const u of cu.reached) if (u.names.length) for (const x of byUnit.get(idOf(p, u)) || []) if (isStore(x.key) && x.dir !== 'read') say(u, x);
     for (const [key, from] of said) {

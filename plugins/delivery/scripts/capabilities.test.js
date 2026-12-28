@@ -815,6 +815,7 @@ test('shares data: who reads what the changed functions write, by the name and b
   // a statement outside any function writes too, where its own lines changed
   const loose = { [NOTE]: `const fs = ${REQ}('fs');\nconst path = ${REQ}('path');\nconst BOOK = path.join('.shop', 'book');\nfs.appendFileSync(BOOK, 'a');\nconsole.log('b');\n` };
   assert.deepEqual([go((t) => t.replace("'a'", "'c'"), loose).s, go((t) => t.replace("'b'", "'c'"), loose).s], [[['look', [['folder .shop/book', null, 'look', 'open']]]], []]);
+  assert.deepEqual(go((t) => t.replace('sent_at: 1', 'sent_at: 2'), { [NOTE]: 'run({ sent_at: 1 });\n' }).s, [], 'an option handed to a call');
   // a new file writes all that it writes
   const fresh = touch(repo(DATA()), { 'shop/src/pay/more.js': "function more(db) {\n  db.run('INSERT INTO baskets (id) VALUES (9)');\n}\nmodule.exports = { more };\n" });
   assert.deepEqual(ids(fresh.sharesData), ['count']);
