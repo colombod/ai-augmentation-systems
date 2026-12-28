@@ -83,7 +83,7 @@ function holder(map, place, look, uses, files) {
   // each place that names a file is read once, whatever is asked of it
   const kept = new Map();
   const seenOf = (f) => {
-    if (!kept.has(f)) kept.set(f, { named: named(f).map((x) => ({ ...x, line: x.line(), means: means(f, x), stands: runs(x.file) ? E.standing(map, look, x.file, x.index) : null, told: E.isCommand(map, x.file, x.index), alone: runs(x.file) && E.quoted(W.textOf(map, x.file), x.index, path.posix.basename(f)) })).filter((x) => x.means !== false).map((x) => (x.means && !E.usedBySettings(map, x, x.means) ? { ...x, says: true } : x)), folder: [...named.folder(f).values()].map((x) => ({ file: x.file, line: x.line(), folder: x.folder })), reach: { exact: reach(f).exact.map((x) => ({ from: x.from, line: x.line() })), may: reach(f).may.map((x) => ({ from: x.from, line: x.line(), blind: !x.to.re, near: aims(f, x.to) })) } });
+    if (!kept.has(f)) kept.set(f, { named: named(f).map((x) => ({ ...x, line: x.line(), means: means(f, x), stands: runs(x.file) ? E.standing(map, look, x.file, x.index) : null, told: E.isCommand(map, x.file, x.index) || (!isTest(x.file) && E.isListed(map, x.file, x)), alone: runs(x.file) && E.quoted(W.textOf(map, x.file), x.index, path.posix.basename(f)) })).filter((x) => x.means !== false).map((x) => (x.means && !E.usedBySettings(map, x, x.means) ? { ...x, says: true } : x)), folder: [...named.folder(f).values()].map((x) => ({ file: x.file, line: x.line(), folder: x.folder })), reach: { exact: reach(f).exact.map((x) => ({ from: x.from, line: x.line() })), may: reach(f).may.map((x) => ({ from: x.from, line: x.line(), blind: !x.to.re, near: aims(f, x.to) })) } });
     return kept.get(f);
   };
   return (f, goes) => {

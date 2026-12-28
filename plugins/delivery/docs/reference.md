@@ -1006,7 +1006,9 @@ is one knot, every change then reaches the same features. The map by capability 
       lane rule under 1 only if something else of the rule changed, and names nothing that rests on the list. Where nothing
       else of the rule changed, the changed tests of the rule stand here and not under 2. Leave taken away or moved, a
       condition changed, every subcommand allowed, or leave for a command that already existed is a change of the rule,
-      and so is any doubt: a program that held the word before, one that does not hold it now, or a new program that is an old one renamed.
+      and so is any doubt: a program that held the word before, one that does not hold it now, a new program that is an old
+      one renamed, or a word that stands in the program beside a command it had (`case 'record': case 'rec':`), as it may be
+      another name for that command.
     2. **Only its tests changed.**
     3. **Named by a brief, or by a row of what a role may run**: the changed words of a shared document name its script
        or skill. A long line names only what changed in it. The capability whose script a changed row of
@@ -1080,7 +1082,8 @@ is one knot, every change then reaches the same features. The map by capability 
   is held only by **running code of something that stays**. Its own files and tests do not hold it, and neither does a
   text, a test or a list that only names it: each of those is a line to edit. In a file of settings (JSON, YAML, TOML) a
   path, a name with its ending, a command, or a key that calls by name (`"skills": ["x"]`) is a use. A keyword, a name, a
-  description or any other bare word is not. The head of a role, an agent or a skill is
+  description or any other bare word is not. A `.txt` that builds or installs (`CMakeLists.txt`, `requirements.txt`) counts as
+  code, and in any other a path or a name with its ending is a use unless it stands in a sentence. The head of a role, an agent or a skill is
   read by a program, so a file it names there (`composes: agents/x.md`) is held. It answers in five parts:
   - **A. Goes.** Its files and tests that no such code is seen to use, and functions on shared ground that only they use.
     Beside each file stands what to look at before deleting: that something loads it by its place, that somebody may start
