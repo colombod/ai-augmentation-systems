@@ -79,6 +79,7 @@ const PROCESS_FILES = {
   'scripts/lib/role-hook.js': 'inside the stub it writes: the installed role gate (hooks/scripts/role-gate.js), through node, with a time limit',
   'scripts/lib/migrate-apply.js': 'git, to read a role clone\'s and the project\'s origin address (a read); it starts no session',
   'scripts/lib/operator-store.js': 'git, for the operator records',
+  'scripts/lib/owner-map.js': 'git, to read and write the product map on origin',
   'scripts/lib/plan-sync.js': 'git, to sync the plan',
   'scripts/lib/product-view.js': 'git and gh, to read the product repository',
   'scripts/lib/publish-records.js': 'git, to publish records',

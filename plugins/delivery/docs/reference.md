@@ -910,7 +910,7 @@ product, so keeping them current is enforced, not remembered.
 - **What "up to date" means** (`node scripts/plan-sync.js check`, read only):
   - every story file's `status` matches its bead: a closed bead means `done`; a claimed, merged or deployed
     one means `in-progress`;
-  - the feature map (`.delivery/feature-map.json`, and `.delivery/feature-map.md` to read) is newer than
+  - the feature map (`.delivery/feature-map.json`, and `.delivery/feature-map.md`, titled Code map, to read) is newer than
     the last merge in the review records;
   - no plan document in the project root (`.delivery/initiatives`, `stories`, `sprints`, `decisions`,
     `personas`, `reviews` and the map) is uncommitted or unpushed.
@@ -928,6 +928,34 @@ product, so keeping them current is enforced, not remembered.
   clone, so a merge never waits on a download; the explicit `plan-sync.js apply` does.
 - **Only forward.** Statuses only advance. A story marked done whose bead was reopened is reported, never
   rewritten: reopening is a decision someone looks at.
+
+### The product map: what the product does, for its owner
+
+`.delivery/product-map.md` is one page per product, in the Product Manager's words. Its first table has Area, Feature,
+State, Since, Proof, Note and PRD; a row is one thing the customer can do, and a hidden comment at its end names its
+items: `<!-- items: a, b -->`. (`.delivery/feature-map.md` is the **Code map**, made from the code at each merge.)
+
+- **State** comes from the marks on the row's own items; cut items do not count. **checked**: at least one is deployed
+  and every deployed one is verified; **live**: one of the deployed is not verified; **merged**: none is deployed. Where
+  an item was merged after its own deploy, or not deployed beside a deployed one, Proof ends with "a change waits to be
+  installed". A row with an item that has no mark can come down, never go up; a row whose items are all cut says "cut".
+  A row "before the team" and a row that names no item are not changed. Where the rows that would give a count are on
+  another machine, Proof keeps the count the page has while the item's marks stand, else says "count not on this machine".
+- **Who writes what.** The tool: State, Since (the day of the record that made the state; other words found there go to
+  the Note), Proof and its own "True as of" line, known by the hidden mark at its end. The Product Manager: every other
+  cell and all other text. No row is added or moved.
+- **When.** At the merge, at a deploy mark and when the verified mark changes. It is written straight onto the newest
+  main of the project's repository, within 20 seconds; what cannot be read or written leaves the page as it was, and the
+  briefing says so. A change of the page not committed or not pushed in the project folder stops the write.
+- **The first run** (a page without the tool's "True as of" line) changes no state and no day already written: it adds
+  the Note column, moves there what Proof holds beyond item and count, names items in the comments, and lists the rows
+  whose state or day differs from the records. Such a row is kept until it is settled or page and records agree. A page
+  `feature-map.md` in an initiative's folder is moved to `.delivery/product-map.md`.
+- **Commands** (`node scripts/product-map.js`): `check` (reads main's page, writes nothing) names what the Product Manager
+  has to settle: a shipped item no row names, a row that differs or has an unmarked item, a row that says "cut", a Note
+  beside a changed state, the text around the tables after the first run. `apply` brings the page up to date by hand.
+  `none <item> --why '<reason>'` records that an item changes nothing a customer sees, and `settle <item>` or
+  `settle text` that a row or the text is settled; these two are the Product Manager's. With no page nothing is written.
 
 ### Review records and the merge gate
 

@@ -325,7 +325,7 @@ function facts(root, { bd, team, now, gh, ci, budget, budgetOpts, verifyRecord, 
   const unreadableStalls = watch && (watch.unreadable || (watch.unreadableParts || []).join('; '));
   // the free session places per host (team-runtime-27): a list, or read here; never throws
   const hostPlaces = Array.isArray(places) ? places : safe(() => require('./host-capacity.js').teamPlaces(team), []);
-  return { root, now, team, places: hostPlaces, stalls: (watch && watch.stalls) || [], stalls_paused: (watch && watch.paused) || null, stalls_unreadable: unreadableStalls || null, restarts, stories, fixes: fixBeads.filter((b) => !known.has(b.id)), titles, spikes: openSpikes, checks, andon, unknowns, queue, questions, budget: ctx.budget, areas: W.areas(stories), next, known, prs, held, storyOf: ctx.storyOf, checked, newWork, switched };
+  return { root, now, team, places: hostPlaces, stalls: (watch && watch.stalls) || [], stalls_paused: (watch && watch.paused) || null, stalls_unreadable: unreadableStalls || null, restarts, stories, fixes: fixBeads.filter((b) => !known.has(b.id)), titles, spikes: openSpikes, checks, andon, unknowns, queue, questions, map_failed: safe(() => require('./owner-map.js').failed(root), null), budget: ctx.budget, areas: W.areas(stories), next, known, prs, held, storyOf: ctx.storyOf, checked, newWork, switched };
 }
 
 // ---- the plan for the day ----
@@ -569,6 +569,7 @@ function brief(f, { prev, limit = 12 } = {}) {
   const restarted = restartLine(f, prev);
   if (restarted) problems.push(restarted);
   if (f.stalls_unreadable) problems.push('The plugin could not read part of the team\'s record, so a stall there is not known yet.');
+  if (f.map_failed) problems.push(`The page of what your product does could not be brought up to date${f.map_failed.asOf ? `; it is true as of ${f.map_failed.asOf}` : ''}.`);
   problems.push(...AN.plainLines(f.andon).slice(0, 2));
   // the plan's blocking unknowns in the owner's words: assumptions and open technical spikes (Copilot 509)
   for (const p of items(f).filter((x) => x.section === 3).map((x) => x.plain).slice(0, 2)) problems.push(`${p}.`);
