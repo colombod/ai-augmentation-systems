@@ -47,6 +47,7 @@ const NOTE = {
   unread: (x) => `"${x.words}": ${x.name} was not checked: ${x.why}`,
   issue: (x) => `"${x.words}": its source ${x.name} is as written: somebody read it on ${x.on}, and no record here says more`,
   about: (x) => `"${x.words}": it has no item, so whether its source ${x.name}, which is about ${x.about.join(', ') || 'no item'}, is about it was not checked`,
+  'by words': (x) => `"${x.words}": ${x.name} counts by its words, which ${x.id} holds; it was recorded for ${x.about.join(', ') || 'no item'}`,
   older: (x) => `"${x.words}": ${x.id} was made on ${x.made}, before the owner's words of ${x.on}: look for earlier words`,
   'no item': (x) => `"${x.words}": it has no item yet`,
   proof: (x) => `"${x.words}": what the passes of ${x.id} lack to count: ${x.missing.join('; ')}`,

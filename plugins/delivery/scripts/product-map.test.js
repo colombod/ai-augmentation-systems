@@ -1493,3 +1493,45 @@ test('product map: a pass that only read a file is to be settled only when nothi
   pass(w, 'ex-a', 1);
   assert.match(command(w, 'check').out, /move the row up/);
 });
+
+// the owner's records with these quotes, all recorded for ex-z, said on 1 September
+const quoted = (quotes) => (root, id) => (id in quotes ? { ok: true, notes: [], chain: [{ kind: 'record', id, quote: quotes[id], scope: { beads: ['ex-z'], labels: [], initiatives: [] } }, { kind: 'input', source: 'human', text: quotes[id], ts: '2026-09-01T08:00:00Z' }] } : { ok: false, error: 'not found' });
+const LEND = 'I want to lend a title to a friend';
+
+test('product map: a record for another item counts for an ask whose own item holds its quote word for word', () => {
+  const w = world1([bare('ex-a', { description: `Asked (verbatim): "${LEND.replace('title to', 'title\n  to')}, soon"` }), bare('ex-b')], [ask('One', 'ex-a; src=dec-owner-000001; later=dec-owner-000002')]);
+  w.words = quoted({ 'dec-owner-000001': LEND, 'dec-owner-000002': `${LEND}, soon` });
+  run(w);
+  assert.deepEqual([stands(w, 'One').where, stands(w, 'One').asked], ['not started; put off by you, on your word of 2026-09-01 (dec-owner-000002)', '2026-09-01']);
+  const c = command(w, 'check');
+  assert.equal(c.code, 0, c.out);
+  assert.match(c.out, /"One": dec-owner-000001 counts by its words, which ex-a holds; it was recorded for ex-z/);
+});
+
+test('product map: a quote that the ask\'s own item does not hold whole is refused, as an empty or a very short one is', () => {
+  const texts = { 'ex-other': 'Count the shelves', 'ex-part': LEND.replace('a title', 'one title'), 'ex-case': LEND.toUpperCase(), 'ex-inside': `${LEND}ship`, 'ex-short': 'yes, lend', 'ex-few': 'so we can do', 'ex-long': 'extraordinarily','ex-empty': LEND, 'ex-piece': 'Lending' };
+  const quotes = Object.fromEntries(Object.keys(texts).map((id, i) => [`dec-owner-${String(i + 1).padStart(6, '0')}`, { 'ex-short': 'yes', 'ex-few': 'we can do', 'ex-long': 'extraordinarily', 'ex-empty': ' ' }[id] || LEND]));
+  const w = world1([...Object.entries(texts).map(([id, description]) => bare(id, { description })), bare('ex-p', { description: LEND })], Object.keys(texts).map((id, i) => ask(id, `${id}${id === 'ex-piece' ? ', ex-p' : ''}; src=dec-owner-00000${i + 1}`)));
+  w.words = quoted(quotes);
+  run(w);
+  const c = command(w, 'check');
+  assert.equal(c.code, 1);
+  for (const id of Object.keys(texts)) assert.match(c.out, new RegExp(`"${id}": its source dec-owner-\\d+ does not name it`), id);
+  assert.doesNotMatch(c.out, /counts by its words/);
+});
+
+test('product map: a cut and a word that takes an ask back have to name the item, and a row with no item has no text to hold a quote', () => {
+  const w = world1([bare('ex-a', { description: LEND }), bare('ex-b', { description: LEND }), bare('ex-c', { description: LEND })], [ask('Back', 'ex-a; src=dec-owner-000001; dropped=dec-owner-000002'), ask('Cut', 'ex-b; src=dec-owner-000001'), ask(LEND, '; src=dec-owner-000001; later=dec-owner-000003', '2026-08-01')]);
+  // 3 was recorded for something the source is not about
+  const words = quoted({ 'dec-owner-000001': LEND, 'dec-owner-000002': LEND, 'dec-owner-000003': LEND });
+  w.words = (root, id) => { const v = words(root, id); if (id === 'dec-owner-000003') v.chain[0].scope.beads = ['ex-y']; return v; };
+  set(w, 'ex-b', { evidence_head: G.appendEvidence(w.root, 'ex-b', { type: 'cut', record: 'dec-owner-000002', reason: 'dropped', at: NOW, by: 'delivery-lead', actor: 'dev@pc/delivery-lead' }).head }, 'cut');
+  run(w);
+  assert.equal(stands(w, 'Back').where, 'not started');
+  assert.match(stands(w, 'Cut').where, /cut, and not on your word/);
+  assert.match(stands(w, LEND).where, /put off by the team/);
+  const c = command(w, 'check').out;
+  assert.match(c, /"Back": dec-owner-000002 does not take it back/);
+  assert.match(c, /"Cut": dec-owner-000002 is no word of the owner's that holds/);
+  assert.doesNotMatch(c, new RegExp(`"${LEND}": dec-owner-\\d+ counts by its words`));
+});

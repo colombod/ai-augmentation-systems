@@ -1116,7 +1116,7 @@ names the row's capability in the list beside the page (The map by capability). 
   - *The source.* A row belongs here only with the owner's own words behind it, named in its comment: `src=dec-...` (more than one
     with `+`), or `src=issue-<n>` for a public issue the owner opened. `check` names a row with none and says that it belongs
     under what is planned. A record is read as every gate reads one: in this project's store, else that of the project whose
-    Chief of Staff serves it. It counts only when it rests on the owner's own words and its scope names the ask's own item; `check` names one that does not. Where the ask has no item
+    Chief of Staff serves it. It counts only when it rests on the owner's own words and its scope names the ask's own item, or, as `src` and `later`, when that item's title or description holds the record's quote word for word (white space aside, and not a quote of fewer than three words or twelve characters): `check` then says for which item it was recorded, and names one that does neither. Where the ask has no item
     there is nothing to compare, and `check` says what the record is about. One in records that cannot be read here
     is said to be not checked. For an issue somebody has to look that it exists and was opened from the owner's account, and write the day
     they did: `; read=YYYY-MM-DD`. Until then the row stands and is counted, and `check` names it; after it the page still says "as written", since no record of the project tells of the issue.
@@ -1132,7 +1132,7 @@ names the row's capability in the list beside the page (The map by capability). 
     alone and nothing is proven on that, the items under it in the tracker are told too; an item with no mark of its own tells the marks of what stands under it, and is "started" when any of that is. Other words written there go to the Note.
   - *Put off* says by whom. `; later=<x>` in the comment names the owner's record, the plan (its folder under `.delivery/initiatives/`), or an issue: "put off by you" only on a record of
     the owner's that holds; "in the ask itself" when it is the row's own source; else, and for an item deferred with nothing named, "put off by the team". It is said beside whatever work there is. `check` looks whether that plan or record is there, not what it says.
-  - *Left out by you* is an ask the owner took back: its item was cut on their record (`evidence.js cut`), or the comment names the record as `; dropped=dec-...`. The record's scope has to name that item, and it is not the one the ask came with; an ask with no item cannot be taken back so. It
+  - *Left out by you* is an ask the owner took back: its item was cut on their record (`evidence.js cut`), or the comment names the record as `; dropped=dec-...`. The record's scope has to name that item, whatever the item's text holds, and it is not the one the ask came with; an ask with no item cannot be taken back so. It
     is no longer counted, and its row may go. A cut or a `dropped` on any other word leaves the ask where it was, and `check` names it.
   - *Asked* is the day of the owner's words, from the source, the earliest where there are several (`check` names an item older than that, since there may be earlier words); with none that gives a day, the day the item was made. An earlier day written there by hand (YYYY-MM-DD) stands;
     nothing checks it, so the page and the briefing say "as written". Anything else written there,

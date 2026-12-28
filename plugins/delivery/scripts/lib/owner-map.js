@@ -366,14 +366,33 @@ function wordRead(name, item, ctx) {
     const r = require('./gate-context.js').ownerRecord(ctx.root, name, verify, { about: { items: item ? [item] : [] } });
     if (!r.ok) return { kind: r.unread || /could not be read/.test(r.why || '') ? 'unread' : / is not about |counts only for an item it names/.test(r.why || '') ? 'elsewhere' : 'not owner', why: String(r.why || 'it does not verify').split('\n')[0].slice(0, 400) };
     const about = ((r.head && r.head.scope) || {}).beads || [];
-    if (item && !about.includes(item)) return { kind: 'elsewhere', about, why: `it is the owner's word about ${about.join(', ') || 'no item'}, and does not name ${item}: record the words again with --scope bead:${item}` };
-    return { kind: 'owner', about, day: day([...(r.inputs || []).map((x) => x.ts), r.head && r.head.ts].filter((t) => day(t)).sort()[0]) };
+    const said = day([...(r.inputs || []).map((x) => x.ts), r.head && r.head.ts].filter((t) => day(t)).sort()[0]);
+    if (item && !about.includes(item)) return { kind: 'elsewhere', about, day: said, quote: (r.head && r.head.quote) || '', why: `it is the owner's word about ${about.join(', ') || 'no item'}, and does not name ${item}: record the words again with --scope bead:${item}` };
+    return { kind: 'owner', about, day: said };
   } catch (err) { return { kind: 'unread', why: oneLine(err) }; }
 }
-// the record that puts an ask off or takes it back, for the row that names it. With no item, a put-off counts when it is
-// about what the ask's source is about, and nothing can be told to take the ask back.
-function wordFor(name, row, ctx) {
+// the record behind an ask, for the row that names it. One recorded for another item counts too where the title or the
+// description of the ask's own item holds its quote word for word, white space aside: byWords. A quote too short to say
+// anything by itself does not. Never asked for a cut or for taking an ask back (dropWord).
+function sourceFor(name, row, ctx) {
   const w = wordOf(name, row.items[0], ctx);
+  const bead = ctx.byId && ctx.byId.get(row.items[0]);
+  if (w.kind !== 'elsewhere' || !bead) return w;
+  const flat = (t) => String(t || '').replace(/\s+/g, ' ').trim();
+  const quote = flat(w.quote);
+  if (quote.length < 12 || quote.split(' ').length < 3) return w;
+  const holds = (text) => {
+    for (let i = text.indexOf(quote); i >= 0; i = text.indexOf(quote, i + 1)) {
+      const inWord = (a, b) => /[\p{L}\p{N}]/u.test(a || '') && /[\p{L}\p{N}]/u.test(b || '');
+      if (!inWord(text[i - 1], quote[0]) && !inWord(quote[quote.length - 1], text[i + quote.length])) return true;
+    }
+    return false;
+  };
+  return [bead.title, bead.description].some((t) => holds(flat(t))) ? { ...w, kind: 'owner', byWords: true } : w;
+}
+// the record that puts an ask off. With no item, it counts when it is about what the ask's source is about.
+function wordFor(name, row, ctx) {
+  const w = sourceFor(name, row, ctx);
   if (w.kind !== 'owner' || row.items.length) return w;
   const shared = sourcesOf(row).map((x) => wordOf(x, null, ctx)).some((x) => x.kind === 'owner' && x.about.some((i) => w.about.includes(i)));
   return shared ? w : { ...w, kind: 'elsewhere', why: `it is the owner's word about ${w.about.join(', ') || 'no item'}, which this ask's source is not about` };
@@ -626,7 +645,7 @@ function standingOf(row, byId, ctx) {
 // made. An earlier one written by hand stands (written); odd: what stands there and is no such day.
 function askedDay(row, ask, today, ctx) {
   const cell = get(row, row.col.asked);
-  const source = sourcesOf(row).map((x) => wordOf(x, row.items[0], ctx)).filter((w) => w.kind === 'owner' && w.day).map((w) => w.day).sort()[0];
+  const source = sourcesOf(row).map((x) => sourceFor(x, row, ctx)).filter((w) => w.kind === 'owner' && w.day).map((w) => w.day).sort()[0];
   const made = source || day(ask && ask.created_at);
   if (!cell || (row.flags.d && cell === row.flags.d)) return { day: made || row.flags.d || null };
   const said = (/^(\d{4}-\d{2}-\d{2})(?: \(as written\))?$/.exec(plain(cell)) || [])[1];
@@ -650,6 +669,7 @@ const NO_ITEM_KEY = /^ask-[0-9a-f]{8}$/;
 // from now on. ctx.settle: an ask the Product Manager says was a mistake,
 // ctx.into the item of the row that stands for it now; cleared: it was taken off; why: it may not be.
 function asksOf(lines, byId, ctx) {
+  ctx.byId = byId;
   const part = asksPart(lines);
   const { seen: before, sources: from, settled } = askedOn(lines);
   if (!part && !before.size && !settled.length) return null;
@@ -771,7 +791,8 @@ function asksNamed(asks, lines, byId, inMain, ctx) {
     const sources = sourcesOf(r.row);
     if (!sources.length) say('no source');
     for (const name of sources) {
-      const w = wordOf(name, items[0], ctx);
+      const w = sourceFor(name, r.row, ctx);
+      if (w.byWords) notes.push({ kind: 'by words', words, name, about: w.about, id });
       if (w.kind === 'unread') notes.push({ kind: 'unread', words, name, why: w.why });
       else if (w.kind === 'issue') { if (readOn(r.row, ctx)) notes.push({ kind: 'issue', words, name, on: readOn(r.row, ctx) }); else say('unread issue', { name }); }
       else if (w.kind === 'elsewhere') say('source elsewhere', { name, why: w.why });
@@ -788,7 +809,8 @@ function asksNamed(asks, lines, byId, inMain, ctx) {
     else if (rows.some((x) => x !== r && x.id === id)) say('shared');
     else if (r.works) say(inMain.has(id) ? 'in both' : 'works');
     if (r.later && !r.works) {
-      const w = wordFor(r.later, r.row, ctx);
+      const w = r.cut ? wordOf(r.later, id, ctx) : wordFor(r.later, r.row, ctx);
+      if (w.byWords && !sources.includes(r.later)) notes.push({ kind: 'by words', words, name: r.later, about: w.about, id });
       if (w.kind === 'no plan') say('no plan', { later: r.later });
       else if (w.kind === 'unread') notes.push({ kind: 'unread', words, name: r.later, why: w.why });
       else if (['not owner', 'elsewhere'].includes(w.kind)) say('not your word', { later: r.later, why: w.why });
