@@ -295,3 +295,123 @@ test('459t.48: a briefing names a step a served product holds, with its product,
   fs.writeFileSync(dir, 'not a folder');
   assert.match(await brief(), /^Nothing is waiting on you here; whether garden holds a step for you could not be read\.$/m);
 });
+
+// ---------- what is new on the page of what the product does ----------
+
+const PHEAD = ['| Area | Feature | State | Since | Proof | Note | PRD |', '|---|---|---|---|---|---|---|'];
+// rows: [feature, state, items, since?]; a row whose state is 'planned' stands in the second table
+function writePage(root, rows) {
+  const line = ([feature, state, items, since = '2026-10-18']) => `| shelf | ${feature} | ${state} | ${since} | x |  | F1 | <!-- items: ${items} -->`;
+  const next = rows.filter((r) => r[1] === 'planned').map(([feature, , items]) => `| shelf | ${feature} | next | F1 | <!-- items: ${items} -->`);
+  fs.writeFileSync(path.join(root, '.delivery', 'product-map.md'), ['# Shop', '', ...PHEAD, ...rows.filter((r) => r[1] !== 'planned').map(line), '', '## Planned', '', '| Area | Feature | Where it stands | PRD |', '|---|---|---|---|', ...next, ''].join('\n'));
+}
+const STATES = { merged: ['merged'], live: ['merged', 'deployed'], checked: ['merged', 'deployed', 'verified'] };
+function shop(n = 8) {
+  const root = makeProject();
+  const d = deps(root, Array.from({ length: n }, (_, i) => storyOf(`i${i}`, `Build i${i}: Work ${i}`)));
+  const mark = (id, state) => { const b = d.bd.beads.get(`ex-${id}`); b.labels = b.labels.filter((l) => !l.startsWith('state-')); if (state) shipped(b, ...STATES[state]); };
+  const day = async (date, cmd, ...argv) => { const r = await plan.main([cmd, ...argv], { ...d, now: `2026-10-${date}T08:00:00Z` }); assert.equal(r.code, 0, r.out); return r.out; };
+  const brief = async (date) => (await day(date, 'brief')).split('\n').filter((l) => /^(New in your product|Built, waits to be installed|To be checked again):/.test(l));
+  return { root, d, mark, day, brief };
+}
+
+test('briefing: what is new in the product, in the page\'s words and once', async () => {
+  const s = shop();
+  writePage(s.root, [['Lend a title', 'planned', 'ex-i0'], ['Find a title', 'planned', 'ex-i1, ex-i2']]);
+  await s.day('18', 'today');
+  // from nothing to merged: it waits; the item it names gets no line of its own
+  s.mark('i0', 'merged'); s.mark('i3', 'merged');
+  writePage(s.root, [['Lend a title.', 'merged', 'ex-i0', '2026-10-01'], ['Find a title', 'planned', 'ex-i1, ex-i2']]);
+  const first = await s.day('19', 'brief');
+  assert.match(first, /^Built, waits to be installed: Lend a title\.$/m);
+  assert.doesNotMatch(first, /^Work 0:/m);
+  assert.match(first, /^Work 3: merged\.$/m);
+  assert.match(first, /^Since yesterday: 2 changes merged/);
+  await s.day('19', 'today');
+  // merged to live: new, once
+  s.mark('i0', 'live');
+  writePage(s.root, [['Lend a title', 'live', 'ex-i0'], ['Find a title', 'planned', 'ex-i1, ex-i2']]);
+  assert.deepEqual(await s.brief('20'), ['New in your product: Lend a title.']);
+  await s.day('20', 'today');
+  // live to checked: no line of the page, the item's own stays
+  s.mark('i0', 'checked');
+  writePage(s.root, [['Lend a title', 'checked', 'ex-i0'], ['Find a title', 'planned', 'ex-i1, ex-i2']]);
+  const checked = await s.day('21', 'brief');
+  assert.deepEqual(await s.brief('21'), []);
+  assert.match(checked, /^Since yesterday: /);
+  await s.day('21', 'today');
+  // checked to live: to be checked again
+  s.mark('i0', 'live');
+  writePage(s.root, [['Lend a title', 'live', 'ex-i0'], ['Find a title', 'planned', 'ex-i1, ex-i2']]);
+  assert.deepEqual(await s.brief('22'), ['To be checked again: Lend a title.']);
+  await s.day('22', 'today');
+  // half installed is not new: one item checked, one merged only
+  s.mark('i1', 'checked'); s.mark('i2', 'merged');
+  writePage(s.root, [['Lend a title', 'live', 'ex-i0'], ['Find a title', 'checked', 'ex-i1, ex-i2']]);
+  assert.deepEqual(await s.brief('23'), ['Built, waits to be installed: Find a title.']);
+  await s.day('23', 'today');
+  assert.deepEqual(DP.latest(s.root, '2026-10-23').page[1], { state: 'merged', items: { 'ex-i1': 'checked', 'ex-i2': 'merged' } });
+  assert.deepEqual(await s.brief('24'), [], 'said already');
+  s.mark('i2', 'checked');
+  assert.deepEqual(await s.brief('24'), ['New in your product: Find a title.']);
+  await s.day('24', 'today');
+  // reworded, one more item on a running row, joined, split, one item in two rows: nothing, that day and the next
+  s.mark('i4', 'merged');
+  writePage(s.root, [['Lend any title', 'live', 'ex-i0, ex-i4'], ['Find', 'checked', 'ex-i1'], ['Seek', 'checked', 'ex-i2'], ['Also', 'merged', 'ex-i0']]);
+  assert.deepEqual(await s.brief('25'), []);
+  await s.day('25', 'today');
+  assert.deepEqual(await s.brief('26'), []);
+  // an old feature added by the Product Manager is not news; five new ones are two names and a count
+  for (const i of [3, 5, 6, 7]) s.mark(`i${i}`, 'live');
+  s.mark('i4', 'live');
+  writePage(s.root, [['Old', 'live', 'ex-i5', '2026-10-01']]);
+  assert.deepEqual(await s.brief('26'), []);
+  writePage(s.root, ['3', '4', '5', '6', '7'].map((i) => [`Feature ${i}`, 'live', `ex-i${i}`, '2026-10-25']));
+  const many = await s.day('26', 'brief');
+  assert.match(many, /^New in your product: Feature 3, Feature 5 and 2 more\.$/m, many);
+  assert.match(many, /^Work 6: live\.$/m, 'a feature only counted keeps its item\'s line');
+  assert.doesNotMatch(many, /^Work [35]:/m);
+});
+
+test('briefing: a page written a day late is still told, and nothing is said without a page to compare', async () => {
+  const s = shop();
+  await s.day('18', 'today');
+  s.mark('i0', 'live');
+  writePage(s.root, [['Lend', 'live', 'ex-i0', '2026-10-18']]);
+  assert.deepEqual(await s.brief('19'), [], 'the last plan holds nothing about the page');
+  writePage(s.root, [['Lend', 'planned', 'ex-i0']]);
+  await s.day('19', 'today');
+  await s.day('20', 'today');
+  writePage(s.root, [['Lend', 'live', 'ex-i0', '2026-10-18']]);
+  assert.deepEqual(await s.brief('21'), ['New in your product: Lend.'], 'planned there, so news whatever its Since');
+  fs.writeFileSync(path.join(s.root, '.delivery', 'product-map.md'), 'not a page\n');
+  assert.deepEqual(await s.brief('21'), []);
+  fs.rmSync(path.join(s.root, '.delivery', 'product-map.md'));
+  assert.deepEqual(await s.brief('21'), []);
+});
+
+test('briefing: the page\'s lines never push out what waits on you', async () => {
+  const s = shop();
+  writePage(s.root, [['Lend', 'planned', 'ex-i0'], ['Find', 'checked', 'ex-i1']]);
+  s.mark('i1', 'checked');
+  await s.day('18', 'today');
+  s.mark('i0', 'live'); s.mark('i1', 'live'); s.mark('i2', 'merged');
+  writePage(s.root, [['Lend', 'live', 'ex-i0'], ['Find', 'live', 'ex-i1']]);
+  require('./lib/owner-queue.js').add(s.root, { kind: 'signin', what: 'Sign in', where: 'the browser', steps: 'sign in' }, { instance: COS });
+  const without = async (limit) => {
+    const file = path.join(s.root, '.delivery', 'product-map.md');
+    const text = fs.readFileSync(file, 'utf8');
+    fs.rmSync(file);
+    const out = await s.day('19', 'brief', '--limit', String(limit));
+    fs.writeFileSync(file, text);
+    return out;
+  };
+  for (const limit of [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]) {
+    const out = await s.day('19', 'brief', '--limit', String(limit));
+    assert.equal(/Waiting on you/.test(out), /Waiting on you/.test(await without(limit)), `limit ${limit}: ${out}`);
+    assert.ok(out.split('\n').length <= limit, out);
+  }
+  const all = (await s.day('19', 'brief')).split('\n');
+  assert.deepEqual(all.slice(1, 3), ['New in your product: Lend.', 'To be checked again: Find.']);
+  assert.ok(all.some((l) => l.startsWith('Waiting on you')), all.join('\n'));
+});
