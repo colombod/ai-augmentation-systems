@@ -568,7 +568,7 @@ test('taking a capability out: what is left without a user, what is still used a
   assert.deepEqual(y.keptTests.map((x) => [x.file, x.tests]), [['shop/test/pay.test.js', ['shop/src/pay/pay.js']]]);
   assert.deepEqual([y.goes, y.shared.map((x) => [x.file, x.with]), ids(y.restsOn)], [[], [['shop/src/both.js', ['refund']]], ['report']]);
   const { out } = run(fx.dir, 'retire', '--by-capability', 'pay');
-  assert.match(out, /^Taking out pay at [0-9a-f]{40}: You pay[\s\S]*\nA\. Goes[^\n]*\(0\): none\n[\s\S]*\nB\. Only with these edits[\s\S]*its own entry\n[\s\S]*\nC\. Breaks if it goes, one step \(1\)\n {3}report: shop\/src\/report\.js:2 -> shop\/src\/pay\/pay\.js\n {3}So these stay until that code is changed \(2\)\n[\s\S]*to edit too, should it go: shop\/test\/refund\.test\.js:2, shop\/roles\/clerk\.md:2\nD\. Told once[^\n]*none\nE\. Not seen\n[\s\S]*never read: sessions[\s\S]*Nothing is deleted[\s\S]*the owner's decision/);
+  assert.match(out, /^Taking out pay at [0-9a-f]{40}: You pay[\s\S]*\nA\. Goes[^\n]*\(0\): none\n[\s\S]*\nB\. Only with these edits[\s\S]*its own entry\n[\s\S]*\nC\. Breaks if it goes, one step \(1\)\n {3}report: shop\/src\/report\.js:2 -> shop\/src\/pay\/pay\.js\n {3}So these stay until that code is changed \(2\)\n[\s\S]*to edit too, should it go: shop\/test\/refund\.test\.js:2, shop\/roles\/clerk\.md:2\nD\. Told once[^\n]*none\n {3}Documents that name its commands[^\n]*\(0\): none\nE\. Not seen\n[\s\S]*never read: sessions[\s\S]*Nothing is deleted[\s\S]*the owner's decision/);
   // a file that is loaded by a name in a string is still used
   const q = json(repo({ ...files, 'shop/src/refund.js': `const lib = (n) => ${REQ}('./' + n);\nmodule.exports = { r: () => lib('print.js') };\n` }).dir, 'retire', '--by-capability', 'print');
   assert.deepEqual(q.held.map((x) => [x.file, x.users.map((u) => [u.file, u.line, u.kind])]), [['shop/src/print.js', [['shop/src/refund.js', 2, 'name']]]]);
@@ -650,6 +650,55 @@ test('taking a capability out: what the head of a text names is opened by a prog
   const r = small({ 'roles/chief.md': 'Each day run `node scripts/oven.js bake`.\n\n| a | b |\n| `/shop:pay` | then |\n', 'docs/a.md': 'Run `node scripts/oven.js`.\n' });
   assert.deepEqual(r.edits.filter((e) => e.kind !== 'list').map((e) => [e.file, e.kind, e.places.map((p) => p.why[0])]), [['roles/chief.md', 'prompt', ['tells an agent to run oven.js: with this line gone, nobody is told to', 'tells an agent to run pay/SKILL.md: with this line gone, nobody is told to']], ['docs/a.md', 'text', ['names oven.js']]]);
   assert.deepEqual(r.goes.map((g) => [g.file, g.agents]), [['agents/baker.md', []], ['scripts/oven.js', ['roles/chief.md:1']], ['skills/pay/SKILL.md', ['roles/chief.md:4']]]);
+});
+
+// a shop with bread as a skill, a text it is packed with and a program of two parts; `more` are the other files
+const KEYS = (more = {}) => ({ '.claude-plugin/plugin.json': '{"name":"shop"}', 'skills/bread/SKILL.md': '# Bread\nFrom templates/bread.md.\n', 'templates/bread.md': '# B\n', 'scripts/oven.js': "const [cmd] = process.argv.slice(2);\nfunction bake() {\n  return 1;\n}\nfunction clean() {\n  return 2;\n}\nif (cmd === 'bake') bake(); else clean();\n",
+  'scripts/till.js': 'console.log(process.argv.length);\n', 'skills/milk/SKILL.md': '# Milk\n', ...more,
+  '.delivery/features.json': JSON.stringify({ capabilities: [{ id: 'bread', name: 'Bread', anchors: ['skills/bread/**', 'templates/bread.md', 'scripts/oven.js#bake', 'scripts/till.js', '.claude/commands/**'] }, { id: 'milk', name: 'Milk', anchors: ['skills/milk/**', 'scripts/oven.js', 'src/**'] }], shared: { anchors: ['docs/**', 'README.md'] }, none: ['.delivery/**', '.claude-plugin/**', '*.json', '*.toml', '*.yml', '*.yaml', '.claude/settings.json', 'site/**'] }) });
+const taken = (more) => json(repo(KEYS(more)).dir, 'retire', '--by-capability', 'bread');
+const heldOf = (more) => Object.fromEntries(taken(more).held.map((x) => [x.file, x.users.map((u) => `${u.file}:${u.line}`)]));
+
+test('a word in a manifest holds no file: a keyword, a description or any bare word; a path, a command or a call by name does', () => {
+  const T = 'templates/bread.md'; const S = 'skills/bread/SKILL.md';
+  const words = {
+    keywords: { '.claude-plugin/plugin.json': '{\n "name": "shop",\n "keywords": [\n  "milk",\n  "bread",\n  "eggs"\n ]\n}' },
+    'keywords of a market': { '.claude-plugin/marketplace.json': '{"plugins": [{"name": "shop", "tags": ["x"], "keywords": ["milk", "bread"]}]}' },
+    'a description, with the ending and a path': { '.claude-plugin/plugin.json': '{"name": "shop", "description": "packs templates/bread.md, as bread.md says"}' },
+    'a name': { 'package.json': '{"name": "bread"}' },
+    'a bare word in a list': { 'package.json': '{"config": {"sold": ["milk", "bread"]}}' },
+    'a manifest in TOML': { 'pyproject.toml': '[project]\nkeywords = [\n  "milk", "bread", "bread.md",\n]\ndescription = "bread.md"\n' },
+    'a manifest in YAML': { 'plugin.yaml': 'keywords:\n  - "bread.md"\n  - milk\ndescription: >\n  bread.md\n' },
+  };
+  for (const [what, more] of Object.entries(words)) { const r = taken(more); assert.deepEqual([r.held, [S, T].every((f) => r.goes.some((g) => g.file === f))], [[], true], what); }
+  const uses = {
+    'a command': [{ 'package.json': '{"scripts": {"till": "node scripts/till.js"}}' }, 'scripts/till.js', 'package.json:1'],
+    'a path': [{ '.claude-plugin/plugin.json': '{"name": "shop",\n "skills": ["./skills/bread"]}' }, S, '.claude-plugin/plugin.json:2'],
+    'a skill called by its name': [{ '.claude/settings.json': '{"hooks": {"Stop": [{"command": "claude -p /shop:bread"}]}}' }, S, '.claude/settings.json:1'],
+    'a key that calls': [{ '.claude/settings.json': '{"skills": ["milk", "bread", "eggs"]}' }, S, '.claude/settings.json:1'],
+    'a step of a flow': [{ 'ci.yml': 'jobs:\n  a:\n    name: the till\n    run: node scripts/till.js\n' }, 'scripts/till.js', 'ci.yml:4'],
+  };
+  for (const [what, [more, file, by]] of Object.entries(uses)) assert.deepEqual(heldOf(more)[file], [by], what);
+});
+
+test('a file that only a keyword, a text, a test or the capability itself names goes with it', () => {
+  // the folder of a path in pieces is that folder, and not a text of the same name
+  const more = { '.claude-plugin/plugin.json': '{"name": "shop", "keywords": ["milk", "bread"]}', 'README.md': 'See bread.md.\n', 'scripts/till.js': `const p = ${REQ}('path');\nconst F = p.join(__dirname, '..', 'skills', 'bread', 'SKILL.md');\n${REQ}('fs').readFileSync(F);\nconsole.log(process.argv.length);\n`, 'scripts/x.test.js': "read('templates/bread.md');\n" };
+  assert.deepEqual(heldOf(more), {});
+  // held by code that stays, the program keeps what it opens, and not the text
+  const r = heldOf({ ...more, 'src/a.js': `${REQ}('../scripts/till.js');\n` });
+  assert.deepEqual(r, { 'scripts/till.js': ['src/a.js:1'], 'skills/bread/SKILL.md': ['scripts/till.js:2'] });
+});
+
+test('every document that names one of its commands is told in D, also where the file it starts stays', () => {
+  const more = { 'README.md': '# Shop\n6. `/shop:milk`, then `/shop:bread`.\nRun `node scripts/till.js` or till.js.\n', 'docs/a.md': 'Use oven.js bake.\nUse oven.js clean.\n', 'docs/b.md': 'We like bread, /shop:breadth and /bread.\n', 'docs/c.html': '<p>/shop:bread</p>\n',
+    '.delivery/reviews/r.md': 'Ran /shop:bread.\n', 'skills/milk/SKILL.md': '# Milk\nThen /shop:bread.\n', '.claude/commands/slice.md': '# Slice\n', 'docs/d.md': 'Type /slice now, not /slice/x.\n', 'src/a.js': "const P = '../skills/bread/SKILL.md';\nread(P);\nrun('node', ['scripts/till.js']);\n" };
+  const fx = repo(KEYS(more)); const r = json(fx.dir, 'retire', '--by-capability', 'bread');
+  assert.ok(r.held.some((x) => x.file === 'skills/bread/SKILL.md'), 'the skill stays');
+  assert.deepEqual(r.documents.map((x) => `${x.file}:${x.line} ${x.command}`), ['.delivery/reviews/r.md:1 /shop:bread', 'README.md:2 /shop:bread', 'README.md:3 till.js', 'docs/a.md:1 oven.js bake', 'docs/c.html:1 /shop:bread', 'docs/d.md:1 /slice', 'skills/milk/SKILL.md:2 /shop:bread']);
+  const { out } = run(fx.dir, 'retire', '--by-capability', 'bread');
+  assert.match(out, /\nD\. [^\n]*\n {3}Documents that name its commands, read each \(6\):\n {6}README\.md:2, 3 \/shop:bread, till\.js\n[\s\S]*\n {6}\.delivery\/reviews\/r\.md:1 \/shop:bread\nE\./);
+  assert.match(run(repo(KEYS()).dir, 'retire', '--by-capability', 'bread').out, /\n {3}Documents that name its commands, read each \(0\): none\nE\./);
 });
 
 test('documents about the product use nothing: told once, and an open plan that changes what goes stands out', () => {

@@ -33,6 +33,38 @@ function pathAt(text, a, b) {
   return text.slice(i, k).replace(/[./]+$/, '');
 }
 
+// The key a value stands under in a file of settings (JSON, YAML, TOML), through the lists it is in: "keywords": ["bread"]
+function keyOf(file, text, index) {
+  const from = text.lastIndexOf('\n', index - 1) + 1;
+  if (/\.jsonc?$/.test(file)) {
+    const m = N.mask(text).code; let i = index; while (i > 0 && m[i - 1] === '\u0001') i--;
+    // from the string itself, and from each list it stands in: a colon before it, or the bracket that opens what holds it
+    for (i--; i > 0;) {
+      const colon = /:\s*$/.exec(m.slice(0, i)); if (colon) { const k = /"((?:[^"\\]|\\.)*)"\s*$/.exec(text.slice(0, colon.index)); return k ? k[1] : null; }
+      let d = 0; for (i--; i >= 0; i--) if (/[\]}]/.test(m[i])) d++; else if (/[[{]/.test(m[i]) && !d--) break;
+      if (m[i] !== '[') return null; // a key itself, or the top
+    }
+    return null;
+  }
+  if (!/\.(?:ya?ml|toml)$/.test(file)) return null;
+  const KEY = /^\s*(?:-\s+)?["']?([\w.-]+)["']?\s*[:=](?=\s|["'[{|>]|$)/; const here = KEY.exec(text.slice(from, index)); if (here) return here[1];
+  const deep = (l) => l.search(/\S/); const lines = text.slice(0, from).split('\n').slice(0, -1); const mine = deep(text.slice(from));
+  for (const l of lines.reverse()) if (l.trim() && (deep(l) < mine || (deep(l) === mine && /^\s*-\s/.test(text.slice(from)) && !/^\s*-/.test(l)))) { const k = KEY.exec(l); return k ? k[1] : null; }
+  return null;
+}
+// what such a file says to people, or to a search: no program opens a file by it
+const SAYS = /^(?:keywords?|categor(?:y|ies)|classifiers|topics|tags|labels?|name|display-?name|title|summary|(?:short|long)?-?_?description|author|license|homepage|repository)$/i;
+// what a program finds a file by though it is a bare word: "agent": "baker", as in the head of a text
+const CALLS = /^(?:agents?|skills?|commands?|run|cmd|exec|script|entrypoint|main|uses)$/i;
+const isSettings = (f) => /\.(?:jsonc?|ya?ml|toml)$/.test(f);
+// Whether a name in a file of settings can be a use of a file: never where it is told to people; a bare word only under a
+// key that calls by name; else a path, a name with its ending or a command (x: one place, means: what meaning says of it)
+function usedBySettings(map, x, means) {
+  if (!isSettings(x.file)) return true;
+  const text = W.textOf(map, x.file); const key = keyOf(x.file, text, x.index); if (key && SAYS.test(key)) return false;
+  return x.whole || means === 'path' || /[\w-]:$/.test(text.slice(0, x.index)) || Boolean(key && CALLS.test(key));
+}
+
 // Tells of one place where a file's name stands whether it means the file: 'path' or 'name' where it does, null where the word may
 // be another thing, false where it is another file
 function meaning(map) {
@@ -56,12 +88,17 @@ function meaning(map) {
     // a skill, an agent or a command of a plugin, by the plugin's name: /shop:report
     const before = /([\w-]+):$/.exec(text.slice(Math.max(0, x.index - 60), x.index));
     if (before) for (const [r, name] of plugins) if (name === before[1] && !/[\w-]/.test(text[x.index + word.length] || '') && (r === '' || f.startsWith(`${r}/`)) && /^(?:skills\/[^/]+\/SKILL\.md|(?:agents|commands)\/.*\.md)$/.test(f.slice(r ? r.length + 1 : 0))) return 'name';
+    // a piece of a path put together, 'bread', 'SKILL.md': it is a folder there, and the file is what the path says
+    const piece = whole ? null : /^['"`]\s*,\s*['"`]([\w@.-]+)['"`]/.exec(text.slice(x.index + word.length, x.index + word.length + 120));
+    if (piece) { const to = tails(`${word}/${piece[1]}`); if (to.length) return to.includes(f) ? 'path' : false; }
     if (whole) return (bases.get(path.posix.basename(f)) || new Set([f])).size === 1 ? 'name' : 'several';
     // a word on its own, marked as a name, beside two of its neighbours marked so too
     const marked = (w) => new RegExp(`(?:(['"\`])${esc(w)}\\1|(?<=[{,]\\s*)${esc(w)}(?=\\s*:))`);
     const from = text.lastIndexOf('\n', x.index) + 1; const to = text.indexOf('\n', x.index); const line = text.slice(from, to < 0 ? undefined : to).slice(0, 4000);
     if (!marked(word).test(line)) return null;
     if (/[a-z0-9][-_][a-z0-9]|[a-z][A-Z]/.test(word)) return 'name'; // no common word is written so
+    // a keyword, or a word of a description, is a word
+    if (isSettings(x.file) && SAYS.test(keyOf(x.file, text, x.index) || '')) return null;
     const near = [...(kids.get(path.posix.dirname(called)) || [])].filter((w) => w !== word && w.length > 2 && marked(w).test(line));
     return near.length > 1 || (/\.jsonc?$/.test(x.file) && !W.isRecord(x.file) && new RegExp(`["']${esc(word)}["']`).test(line)) ? 'name' : null;
   };
@@ -230,6 +267,35 @@ function inList(text, id, map, gone) {
   return { own, more };
 }
 
+// ---- the documents that name its commands ----
+
+// What a person or an agent types to use a capability, and every document that names it, whether or not its file goes:
+// [{ file, line, command }]. A skill or a command of a plugin is /shop:bread; one of a folder .claude is /bread; a program
+// is bread.js, and where only a part of the program is the capability's, that part's word after it: bread.js pack
+//   files: its files, those it shares among them; whole(f): the whole of f is its; parts: [{ file, name }] its functions in
+//   the others; skip(f): what is no document to tell of
+function naming(map, { files, whole, parts, isProgram, skip }) {
+  const CALLED = /(?:^|\/)(?:skills\/[^/]+\/SKILL|commands\/.*[^/])\.md$/; const means = meaning(map); const out = [];
+  const its = files.filter((f) => CALLED.test(f) || isProgram(f)); const name = W.namers(map, its, map.files.filter((f) => (C.langOf(f) === 'doc' || isDoc(f)) && !skip(f)));
+  const inPlugin = (f) => map.pluginRoots.find((r) => { const at = r ? `${r}/` : ''; return f.startsWith(at) && /^(?:skills|commands)\//.test(f.slice(at.length)); });
+  for (const f of its) {
+    const base = path.posix.basename(f); const word = base === 'SKILL.md' ? path.posix.basename(path.posix.dirname(f)) : base.replace(/\.md$/, '');
+    const root = CALLED.test(f) ? inPlugin(f) : null; let plugin = null; if (root !== undefined && root !== null) try { plugin = JSON.parse(map.texts[path.posix.join(root, '.claude-plugin/plugin.json')]).name; } catch (err) { /* a plugin with no name */ }
+    const command = CALLED.test(f) ? `/${plugin ? `${plugin}:` : ''}${word}` : base;
+    const subs = CALLED.test(f) || whole(f) ? null : uniq(parts.filter((p) => p.file === f).map((p) => p.name.split(/[:.]/).pop()));
+    const twin = !CALLED.test(f) && map.files.some((g) => g !== f && path.posix.basename(g) === base && isProgram(g));
+    for (const x of name(f)) {
+      const text = W.textOf(map, x.file); const m = means(f, x); const after = text.slice(x.index + word.length, x.index + word.length + 60);
+      if (CALLED.test(f)) { if (!m && !(!plugin && /(?:^|[\s`"'(*])\/$/.test(text.slice(Math.max(0, x.index - 2), x.index)) && !/^[\w/-]/.test(after))) continue; }
+      else if (!x.whole || !m || (m === 'several' && twin)) continue;
+      if (!subs) { out.push({ file: x.file, line: x.line(), command }); continue; }
+      const sub = subs.find((s) => new RegExp(`^["'\`]?\\s+${esc(s)}(?![\\w-])`).test(text.slice(x.index + base.length, x.index + base.length + 60)) || new RegExp(`^${esc(base.slice(word.length))}["'\`]?\\s+${esc(s)}(?![\\w-])`).test(after));
+      if (sub) out.push({ file: x.file, line: x.line(), command: `${command} ${sub}` });
+    }
+  }
+  return [...new Map(out.map((x) => [`${x.file}\0${x.line}\0${x.command}`, x])).values()].sort((a, b) => (a.file < b.file ? -1 : a.file > b.file ? 1 : a.line - b.line));
+}
+
 // ---- the plans that are still open ----
 
 const DONE = /^(?:done|verified|deployed|merged|shipped|released|live|closed|complete[d]?|cut|cancell?ed|superseded|rejected|abandoned|retired|dropped|removed)$/i;
@@ -254,4 +320,4 @@ function openPlans(map, records) {
   return [...out.values()];
 }
 
-module.exports = { runs, meaning, standing, quoted, isCommand, starts, headed, tells, edits, openPlans, isDoc, TEST_NAME };
+module.exports = { runs, usedBySettings, naming, meaning, standing, quoted, isCommand, starts, headed, tells, edits, openPlans, isDoc, TEST_NAME };

@@ -119,7 +119,8 @@ accounts for, when that is not the folder that holds `.delivery/`.
   running code of something that stays holds a file. A: what goes. B: the lines to edit, by file and line, in texts, tests
   and lists that only name it; one that tells an agent to run it is marked so, as with it gone nobody is told to. Its tests
   of code that stays are apart there: keep them, with the edits shown. C: which capabilities break, and the files that stay until that code is changed. D: plans,
-  stories and reviews that name it, counted once, with a plan still open that changes it standing out. E: what was not
+  stories and reviews that name it, counted once, with a plan still open that changes it standing out, and every document
+  that names one of its commands. E: what was not
   seen. It deletes nothing and advises no deletion: any file may still be loaded in ways it cannot read.
 - `--all` prints every file, `--json` the whole answer, `--project <root>` names the project whose list beside the page
   is read, `--register <file>` reads the list from that file instead.

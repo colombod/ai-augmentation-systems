@@ -1070,7 +1070,9 @@ is one knot, every change then reaches the same features. The map by capability 
 - **`map.js relations`** says which capability rests on which, one step, and how many use each shared file.
 - **`map.js retire --by-capability <id>`** says what taking a capability out comes to, at a named commit. One rule: a file
   is held only by **running code of something that stays**. Its own files and tests do not hold it, and neither does a
-  text, a test or a list that only names it: each of those is a line to edit. The head of a role, an agent or a skill is
+  text, a test or a list that only names it: each of those is a line to edit. In a file of settings (JSON, YAML, TOML) a
+  path, a name with its ending, a command, or a key that calls by name (`"skills": ["x"]`) is a use. A keyword, a name, a
+  description or any other bare word is not. The head of a role, an agent or a skill is
   read by a program, so a file it names there (`composes: agents/x.md`) is held. It answers in five parts:
   - **A. Goes.** Its files and tests that no such code is seen to use, and functions on shared ground that only they use.
     Beside each file stands what to look at before deleting: that something loads it by its place, that somebody may start
@@ -1084,7 +1086,10 @@ is one knot, every change then reaches the same features. The map by capability 
   - **C. Breaks if it goes.** The capabilities whose code uses it, with file and line, one step; then its files and
     functions that stay until that code is changed, with the lines to edit should they go too.
   - **D. Told once, not as users.** Plans, stories, reviews and the glossary that name it, counted. A plan that still has
-    unfinished stories and says in a table of files that it changes one of these stands out by name.
+    unfinished stories and says in a table of files that it changes one of these stands out by name. Then every document
+    that names one of its commands, by file and line, also where the file the command starts stays: `/<plugin>:<skill>`, or
+    a program of its own (`x.js`; `x.js <word>` where only that part of the program is its). The texts people and agents
+    work from come first (the README, the reference, roles, skills), then the plans, stories and reviews.
   - **E. Not seen.** What the search does not cover, and lines that tell of the capability with no name to find.
 
   A name counts as this file's where its path says so, where no other file has that name, or where it stands in a list of

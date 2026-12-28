@@ -83,7 +83,7 @@ function holder(map, place, look, uses, files) {
   // each place that names a file is read once, whatever is asked of it
   const kept = new Map();
   const seenOf = (f) => {
-    if (!kept.has(f)) kept.set(f, { named: named(f).map((x) => ({ ...x, line: x.line(), means: means(f, x), stands: runs(x.file) ? E.standing(map, look, x.file, x.index) : null, told: E.isCommand(map, x.file, x.index), alone: runs(x.file) && E.quoted(W.textOf(map, x.file), x.index, path.posix.basename(f)) })).filter((x) => x.means !== false), folder: [...named.folder(f).values()].map((x) => ({ file: x.file, line: x.line(), folder: x.folder })), reach: { exact: reach(f).exact.map((x) => ({ from: x.from, line: x.line() })), may: reach(f).may.map((x) => ({ from: x.from, line: x.line(), blind: !x.to.re, near: aims(f, x.to) })) } });
+    if (!kept.has(f)) kept.set(f, { named: named(f).map((x) => ({ ...x, line: x.line(), means: means(f, x), stands: runs(x.file) ? E.standing(map, look, x.file, x.index) : null, told: E.isCommand(map, x.file, x.index), alone: runs(x.file) && E.quoted(W.textOf(map, x.file), x.index, path.posix.basename(f)) })).filter((x) => x.means !== false).map((x) => (x.means && !E.usedBySettings(map, x, x.means) ? { ...x, says: true } : x)), folder: [...named.folder(f).values()].map((x) => ({ file: x.file, line: x.line(), folder: x.folder })), reach: { exact: reach(f).exact.map((x) => ({ from: x.from, line: x.line() })), may: reach(f).may.map((x) => ({ from: x.from, line: x.line(), blind: !x.to.re, near: aims(f, x.to) })) } });
     return kept.get(f);
   };
   return (f, goes) => {
@@ -99,7 +99,9 @@ function holder(map, place, look, uses, files) {
     for (const x of s.named) {
       if (record(x.file)) { if (x.means) records.push({ file: x.file, line: x.line }); continue; }
       const unit = unitOf(x.file, x.line); if (goes(x.file, null) || (unit && goes(x.file, unit))) continue;
-      if (!x.means) {
+      // a keyword or a description names it and opens nothing
+      if (x.says) only.push({ file: x.file, line: x.line, at: x.line });
+      else if (!x.means) {
         // the word in quotes in the very code that puts together a path to such a file: it asks for it by name
         if (x.alone && loads.has(x.file) && !loads.get(x.file).blind) use({ from: x.file, unit, to: f, target: null, line: x.line, kind: 'name' });
         else if (!perhaps.has(x.file)) perhaps.set(x.file, { file: x.file, line: x.line, how: 'holds its name as a word', runs: runs(x.file) });
@@ -108,7 +110,7 @@ function holder(map, place, look, uses, files) {
       else only.push({ file: x.file, line: x.line, at: x.line });
     }
     // a name no common word has, in quotes anywhere in running code, where some code loads such files by a name made at run time
-    if ([...loads.values()].some((x) => !x.blind)) for (const x of s.named) if (x.means === 'name' && !x.whole && x.alone && !goes(x.file, unitOf(x.file, x.line))) use({ from: x.file, unit: unitOf(x.file, x.line), to: f, target: null, line: x.line, kind: 'name' });
+    if ([...loads.values()].some((x) => !x.blind)) for (const x of s.named) if (x.means === 'name' && !x.whole && x.alone && !x.says && !goes(x.file, unitOf(x.file, x.line))) use({ from: x.file, unit: unitOf(x.file, x.line), to: f, target: null, line: x.line, kind: 'name' });
     for (const x of loads.values()) perhaps.set(x.from, { file: x.from, line: x.line, how: 'may load it by a name made at run time', runs: true, loads: true, near: x.near });
     for (const x of s.folder) if (x.file !== f && !record(x.file) && !goes(x.file, null) && !perhaps.has(x.file)) perhaps.set(x.file, { file: x.file, line: x.line, how: `names its folder ${x.folder}`, runs: runs(x.file) });
     const held = new Set(holds.map((x) => x.from)); const told = new Set([...held, ...only.map((x) => x.file)]);
@@ -203,7 +205,8 @@ function retire(map, cmp, id, { register = null } = {}) {
   });
   const apart = new Set(keptTests.map((x) => x.file)); const edits = allEdits.filter((x) => !apart.has(x.file));
   const records = all.filter((x) => gone.has(x.file)).flatMap((x) => x.records.map((y) => ({ ...y, of: x.file })));
-  const loadedBy = (f) => placed(f) || (!TEST_NAME.test(f) && isCode(f) && (C.langOf(f) === 'sh' || PROGRAM.test(map.texts[f] || '')) ? 'it is a program: somebody may start it by hand' : null);
+  const program = (f) => !TEST_NAME.test(f) && isCode(f) && (C.langOf(f) === 'sh' || PROGRAM.test(map.texts[f] || ''));
+  const loadedBy = (f) => placed(f) || (program(f) ? 'it is a program: somebody may start it by hand' : null);
   const why = new Map(all.map((x) => [x.file, x]));
   return {
     sha: map.sha, draft: cmp.draft, id, name: cmp.caps.find((c) => c.id === id).name,
@@ -217,6 +220,7 @@ function retire(map, cmp, id, { register = null } = {}) {
     shared: [...shared, ...part].map((f) => ({ file: f, with: place.get(f).owners.filter((o) => o !== id), functions: uniq(mineIn(f).map((u) => u.name)) })),
     sharedTests: map.files.filter((f) => place.get(f).testOf.length > 1 && place.get(f).testOf.includes(id)),
     records, open: E.openPlans(map, records),
+    documents: E.naming(map, { files: [...own, ...shared, ...part], whole: (f) => place.get(f).whole.includes(id), parts: [...shared, ...part].flatMap((f) => mineIn(f).map((u) => ({ file: f, name: u.name }))), isProgram: program, skip: (f) => own.has(f) || isTest(f) || W.isRegister(f) }),
     notSeen: { unread: files.filter((f) => isCode(f) && !look(f)), unclaimed: map.files.filter((f) => place.get(f).kind === 'unclaimed'), blind: map.blind.length, unsearched: map.unread().left },
   };
 }
@@ -288,6 +292,9 @@ function text(r, { list, all, few, always }) {
   t += `D. Told once, not as users: documents about the product that name it (${new Set(r.records.map((x) => x.file)).size})${r.records.length ? `: ${[...by].map(([k, l]) => `${k} ${l.size}`).join(', ')}${all ? '' : ' (--all names them)'}` : ': none'}\n`;
   if (all) for (const f of uniq(r.records.map((x) => x.file))) t += `   ${f}:${uniq(r.records.filter((x) => x.file === f).map((x) => x.line)).join(', ')}\n`;
   for (const o of r.open) t += `   STILL OPEN: the plan ${o.plan}${o.stories ? ` (${o.open} of its ${o.stories} stories not finished)` : ''} means to change ${o.of} (${o.file}:${o.line}). Taking this out closes that plan or changes it\n`;
+  // those people and agents work from first, then the plans, stories and reviews
+  const docs = [...r.documents.reduce((m, x) => m.set(x.file, [...(m.get(x.file) || []), x]), new Map())].sort(([a], [b]) => W.isRecord(a) - W.isRecord(b));
+  t += `   Documents that name its commands, read each (${docs.length})${docs.length ? ':' : ': none'}\n${docs.map(([f, l]) => `      ${f}:${few(uniq(l.map((x) => x.line)), 8, all)} ${uniq(l.map((x) => x.command)).join(', ')}\n`).join('')}`;
   t += `E. Not seen\n   files of its own not read by function, so their users are taken whole: ${r.notSeen.unread.length}${r.notSeen.unread.length ? ` (${few(r.notSeen.unread, 6, all)})` : ''}\n   files nobody claims, which may be its: ${r.notSeen.unclaimed.length}${r.notSeen.unclaimed.length ? ` (${few(r.notSeen.unclaimed, 6, all)})` : ''}\n   lines that tell of it with no name of a file or an option of its own: a setting, a group of a list, a sentence\n   plans kept in another repository\n   ${limits(r.notSeen, few, all)}\n   ${always}\n`;
   t += 'Nothing is deleted. This shows who uses the code, not whether people still use the feature: show that first from the product\'s own logs. Taking it out is the owner\'s decision, recorded (/delivery:decision).\n';
   return t;
