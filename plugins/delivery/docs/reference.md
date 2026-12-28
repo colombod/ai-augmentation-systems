@@ -1059,7 +1059,19 @@ is reserved for the row's capability. (`.delivery/feature-map.md` is the **Code 
   another machine, Proof keeps the count the page has while the item's marks stand, else says "count not on this machine".
 - **Who writes what.** The tool: State, Since (the day of the record that made the state; other words found there go to
   the Note), Proof and its own "True as of" line, known by the hidden mark at its end. The Product Manager: every other
-  cell and all other text. No row is added or moved.
+  cell and all other text. No row is added.
+- **Planned rows.** A row of the second table (Area, Feature, "Where it stands", and PRD where there is one) whose
+  comment names items moves up, once, when every item that is not cut is merged, live or checked: after the last row of
+  its Area in the first table, else at the end. State, Since and Proof are written as for any row, the other cells go by
+  the name of their column, and the Note keeps `was planned: <where it stood>`. It stays, and `check` says why, when all
+  its items are cut, the first table has no column for words it holds, or a row there has the same Feature. A damaged
+  second table stops these moves only.
+- **In the briefing.** At most two lines after the first, in the page's words, two features named in each part and the
+  rest counted: `New in your product:` and `Built, waits to be installed:` on one line, `To be checked again:` on the
+  other. They compare the rows with those the last plan kept, by their items, so a reworded feature, one more item on a
+  running row and rows joined or split are not news; a feature that is partly only merged counts as waiting until it was
+  once told as new. A change named there gets no line of its own. The first briefing, and a product with no page, say
+  nothing; the lines never push out what waits on you.
 - **When.** At the merge, at a deploy mark and when the verified mark changes. It is written straight onto the newest
   main of the project's repository, within 20 seconds; what cannot be read or written leaves the page as it was, and the
   briefing says so. A change of the page not committed or not pushed in the project folder stops the write.

@@ -686,3 +686,93 @@ test('product map: an item and its count that Proof names are not lost beside a 
   run(stray.w);
   assert.deepEqual([shows(stray.w, 'Lend').proof, shows(stray.w, 'Lend').note], ['ex-a', 'ex-zz, 1 of 1; ex-b, 3 of 3']);
 });
+
+// ---------- planned rows ----------
+
+const PHEAD = ['| Area | Feature | Where it stands | PRD |', '|---|---|---|---|'];
+const planned = (feature, items, { area = 'shelf', where = 'next', prd = 'F9' } = {}) => `| ${area} | ${feature} | ${where} | ${prd} |${items ? ` <!-- items: ${items} -->` : ''}`;
+const HAVE = row('Import a collection', 'live', '2026-10-05', 'ex-z', 'ex-z');
+const both = (have, next, head = [HEAD, RULE]) => ['# What the shop does', '', 'True as of 2026-10-01. <!-- product-map -->', '', ...head, ...have, '', '## What is planned', '', ...PHEAD, ...next, ''].join('\n');
+const done = (id, ...states) => {
+  const b = item(id, ...states);
+  b.metadata = { ...b.metadata, ...mergedAt('2026-10-10T08:00:00Z'), ...(states.includes('deployed') ? deployedAt('2026-10-11T08:00:00Z') : {}) };
+  return b;
+};
+const tableRows = (text, title) => {
+  const lines = text.split('\n');
+  const from = title ? lines.indexOf(title) : 0;
+  const at = lines.findIndex((l, i) => i >= from && /^\|---/.test(l));
+  const out = [];
+  for (let i = at + 1; i < lines.length && lines[i].trim(); i++) out.push(lines[i]);
+  return out;
+};
+const have = (w) => tableRows(onMain(w));
+const next = (w) => tableRows(onMain(w), '## What is planned');
+
+test('product map: a planned row moves once, with every word', () => {
+  const beads = [done('ex-z', 'merged', 'deployed'), done('ex-a', 'merged'), item('ex-b'), item('ex-c', 'cut')];
+  const lend = planned('Lend a title \\| or two', 'ex-a, ex-b', { where: 'begun; half is in' });
+  const other = row('Sort the shelf', 'live', '2026-10-05', 'ex-z', 'ex-z').replace('| shelf |', '| door |');
+  const w = world({ text: both([HAVE, other], [lend]), beads });
+  assert.equal(run(w).ok, true);
+  assert.deepEqual(next(w), [lend], 'one item of two is not built: it stays');
+  assert.deepEqual(M.look(w.root, { bd: w.bd, team: w.team, now: NOW }).named.unnamed, [], 'the built item of a planned row is on the page');
+
+  set(w, 'ex-b', {}, 'cut');
+  const before = commits(w);
+  assert.equal(run(w).ok, true);
+  assert.deepEqual(next(w), [], 'the header stays');
+  assert.match(onMain(w), /## What is planned\n\n\| Area \| Feature \| Where it stands \| PRD \|\n\|---\|---\|---\|---\|\n/);
+  assert.match(have(w)[1], /^\| shelf \| Lend a title \\\| or two \| merged \| 2026-10-10 \| ex-a \| was planned: begun; half is in \| F9 \| <!-- items: ex-a, ex-b; read=\w+; m=[\w+]+ -->$/);
+  assert.deepEqual([have(w)[0], have(w)[2]], [HAVE, other].map((l) => have(w).find((x) => x.startsWith(l.split(' | ').slice(0, 2).join(' | ')))), 'after the last row of its area');
+  assert.equal(commits(w), before + 1);
+  assert.match(M.look(w.root, { bd: w.bd, team: w.team, now: NOW }).named.notes.map((n) => n.note).join(), /was planned: begun; half is in/);
+  const written = onMain(w);
+  assert.equal(run(w).ok, true);
+  assert.equal(onMain(w), written, 'it moves once');
+});
+
+test('product map: what keeps a planned row where it is, and where one lands', () => {
+  const beads = [done('ex-z', 'merged', 'deployed'), done('ex-a', 'merged'), item('ex-c', 'cut')];
+  const none = planned('Nothing named', '');
+  const cut = planned('All of it cut', 'ex-c');
+  const same = planned('Import a collection', 'ex-a');
+  const w = world({ text: both([HAVE], [none, cut, same]), beads });
+  assert.equal(run(w).ok, true);
+  assert.deepEqual(next(w), [none, cut, same]);
+  const names = M.look(w.root, { bd: w.bd, team: w.team, now: NOW }).named.planned.map((x) => [x.feature, x.why]);
+  assert.deepEqual(names, [['All of it cut', 'cut'], ['Import a collection', 'same']]);
+  const out = cli.main(['check'], { cwd: w.root, env: process.env, bd: w.bd, who: { root: w.root, team: w.team, roleId: 'product-manager' }, now: NOW });
+  assert.match(out.out, /"Import a collection" \(planned\): it is built, but what the owner has holds a row with the same Feature \(ex-a\)/);
+  assert.match(out.out, /"All of it cut" \(planned\): every item of this row is cut \(ex-c\)/);
+
+  // a first table without PRD: an empty cell goes, a filled one stays; an area it does not have goes to the end
+  const head = ['| Area | Feature | State | Since | Proof | Note |', '|---|---|---|---|---|---|'];
+  const short = '| shelf | Import a collection | live | 2026-10-05 | ex-z | | <!-- items: ex-z -->';
+  const filled = planned('With a PRD', 'ex-a');
+  const empty = planned('Without one', 'ex-a', { area: 'roof', prd: '', where: '' });
+  const v = world({ text: both([short], [filled, empty], head), beads });
+  assert.equal(run(v).ok, true);
+  assert.deepEqual(next(v), [filled]);
+  assert.match(have(v)[1], /^\| roof \| Without one \| merged \| 2026-10-10 \| ex-a \| *\| <!-- items: ex-a; m=/);
+  assert.deepEqual(M.look(v.root, { bd: v.bd, team: v.team, now: NOW }).named.planned.map((x) => [x.why, x.lost]), [['column', ['prd']]]);
+});
+
+test('product map: a planned row moves with CRLF lines and when main moves, and a damaged second table stops only the moves', () => {
+  const beads = [done('ex-z', 'merged', 'deployed'), done('ex-a', 'merged', 'deployed')];
+  const w = world({ text: both([HAVE], [planned('Lend', 'ex-a')]).replace(/\n/g, '\r\n'), beads });
+  let beaten = false;
+  assert.equal(run(w, { beforeWrite: () => { if (!beaten) { beaten = true; elsewhere(w, (t) => `${t}\r\none more line\r\n`); } } }).ok, true);
+  const text = onMain(w);
+  assert.equal(text.split('| Lend |').length, 2, 'one row');
+  assert.match(text, /\| Lend \| live \| 2026-10-11 \|[^\r\n]*-->\r\n/);
+  assert.match(text, /one more line\r\n$/);
+  assert.equal(text.replace(/\r\n/g, '').includes('\n'), false);
+
+  const bad = both([row('Import a collection', 'planned', '', '', 'ex-z')], [planned('Lend', 'ex-a'), '| shelf | broken |']);
+  const v = world({ text: bad, beads });
+  assert.equal(run(v).ok, true);
+  assert.equal(shows(v).state, 'live', 'the states are still written');
+  assert.deepEqual(next(v), [planned('Lend', 'ex-a'), '| shelf | broken |']);
+  assert.match(M.look(v.root, { bd: v.bd, team: v.team, now: NOW }).named.damaged, /line \d+ has not the 4 cells/);
+});
