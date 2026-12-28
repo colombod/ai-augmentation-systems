@@ -646,6 +646,7 @@ test('trace: the forms requirements are written in', () => {
   // a table that says of each defect which requirement it is about defines none
   assert.deepEqual(ids('| # | Defect | Requirement |\n|--|--|--|\n| D-1 | x | FR-1, FR-2 |\n'), ['', 'FR-1:3 FR-2:3']);
   // another spelling of the id is read as the plan's own
+  assert.deepEqual(ids('- TR-1: a\n- tr 2: b\n'), ['TR-1 TR-2', '']);
   for (const id of ['fr-1', 'Fr-1', 'FR\u20111', 'FR–1', 'FR 1', 'FR_1', 'FR.1', 'FR1']) assert.deepEqual([ids(`- ${id}: a\n`)[0], ids(`### ${id}. a\n`)[0], ids(`| ID | Requirement |\n|--|--|\n| ${id} | a |\n`)[0]], ['FR-1', 'FR-1', 'FR-1'], id);
 });
 
@@ -774,6 +775,11 @@ test('trace: a mention is always on the requirement\'s lines, and one that is op
     assert.equal(answer, 'proven');
     assert.match(out, /written in passing, not named, in (?:item ex-b|vault-02\.md)/);
   }
+  // an item that is cut, or is only a check, is no work for what its own criteria begin with
+  for (const [over, ...states] of [[{ status: 'closed' }, 'cut'], [{ metadata: { ...init.metadata, reality_check_for: 'ex-vault-01' } }]]) {
+    const w = checked({ stories: base, items: [own, { ...loose('ex-b', 'Done when: FR-1 a player sees it.', { ...init, ...over }, ...states) }] });
+    assert.deepEqual([req(w, 'vault/FR-1').answer, req(w, 'vault/FR-1').pieces.length], ['in part', 1]);
+  }
   // an open item of no initiative, where two plans have the id
   const none = loose('ex-n', 'After FR-1.', {}); delete none.metadata.roadmap_ref;
   assert.equal(said({ stories: base, items: [own, none], files: { '.delivery/initiatives/other/prd.md': PLAN } })[0], 'in part');
@@ -782,11 +788,11 @@ test('trace: a mention is always on the requirement\'s lines, and one that is op
 
 test('trace: any line under a requirement that begins with something that counts, in whatever dress, is a doubt', () => {
   const again = (text, id = 'F1') => reqs(text).reqs.find((r) => r.id === id).again || null;
-  const dressed = ['7 is seen', '7: a', '7 – a', '- 7/ a', '7\\. a', '#7 a', '[7] a', '**(7)** a', '⑦ a', '7️⃣ a', '（7） a', 'c: a', '- c - a', '- [ ] c. a', '(iv) a', 'α) a', '- A-7: a', 'Step 7 a', 'Step c a', '- KR7: a', '- Case 7. a', '7.2 a', '- F1.7: a', 'F1.7 a', '- F1-c: a', 'F1c: a', '| 7.1 | a |\n|--|--|', '| Case | b |\n|--|--|\n| c | a |', '<ol><li>a</li></ol>', 'a<br>7: b', '#### 7 a', '```\n7. a\n```'];
+  const dressed = ['7 is seen', '7: a', '7 – a', '- 7/ a', '7\\. a', '#7 a', '[7] a', '**(7)** a', '⑦ a', '7️⃣ a', '（7） a', 'c: a', '- c - a', '- [ ] c. a', '(iv) a', 'α) a', '- A-7: a', 'Step 7 a', 'Step c a', '- KR7: a', '- Case 7. a', '7.2 a', '- F1.7: a', 'F1.7 a', '- F1-c: a', 'F1c: a', '| 7.1 | a |\n|--|--|', '| Case | b |\n|--|--|\n| c | a |', '<ol><li>a</li></ol>', 'some words<br>7 b', 'F1 — c) a', '#### 7 a', '```\n7. a\n```'];
   for (const x of dressed) assert.ok(again(`### F1. A\nWords.\n\n${x}\n`), x);
-  for (const x of ['a word', 'e.g. this', 'i.e. that', '- plain', 'T-shirts', 'Up to 7 of them', '- F2: b\n### F3. C\n7. c', '## Next\n7. a']) assert.equal(again(`### F1. A\nWords.\n\n${x}\n`), null, x);
+  for (const x of ['a word', 'e.g. this', 'i.e. that', '- plain', 'T-shirts', 'Up to 7 of them', 'F2: b', 'FR-2: b', '- F2: b\n### F3. C\n7. c', '## Next\n7. a']) assert.equal(again(`### F1. A\nWords.\n\n${x}\n`), null, x);
   // two marks in a row inside one text
-  for (const x of ['it has b/ one, c/ two', 'it has (1a) one and (1b) two', 'one, (ii) two, (iii) three', 'one [2] two [3]', '1) one 2) two']) assert.ok(again(`### F1. A\n${x}\n`), x);
+  for (const x of ['it has b/ one, c/ two', 'it has (1a) one and (1b) two', 'one, (ii) two, (iii) three', 'one [2] two [3]', '1) one 2) two', 'one 1️⃣ two 2️⃣ three']) assert.ok(again(`### F1. A\n${x}\n`), x);
   assert.equal(again('### F1. A\nSee (b) and page 3. Then 7) and (x).\n'), null);
   // beside it, after it, in the row below it
   assert.equal(again('### F1. A\n### Criteria\n1. one\n'), 3);
@@ -799,11 +805,15 @@ test('trace: any line under a requirement that begins with something that counts
   assert.equal(table('\n## Next\n1. one\n'), null);
   assert.equal(again('- F1: a\n\nText:\n\n1. one\n'), 5);
   assert.equal(again('# P\n- F1: a\n#### Points\n1. one\n'), 4);
+  assert.equal(again('# P\n- F1: a\n### Open questions\n1. one\n'), null);
   assert.equal(again('- F1: a\n- F2: b\n\n1. one\n'), null, 'they stand under the last one');
   assert.equal(again('| ID | Requirement |\n|--|--|\n| F1 | a;<br>- 1: b |\n'), 3);
   assert.equal(again('| ID | Requirement | Note |\n|--|--|--|\n| F1 | a | 1. b |\n'), 3);
+  assert.equal(again('| ID | Requirement | Note |\n|--|--|--|\n| F1 | a | it has (a) x and (b) y |\n'), 3);
   // points in a second text of it that is in no form that is read
   assert.equal(again('- F1: a\n\n## More\n### About F1\n1. one\n'), 5);
+  assert.equal(again('# P\n- F1: a\n\n# More\n(F1): it has (a) x and (b) y\n'), 5);
+  assert.equal(again('- F1: a\n\nPrint as F1.7 says.\n'), 3);
   const w = checked({ prd: '### F1. A\nStep 1: one\n', stories: { 'vault-01': story('vault-01', '[F1]') } });
   assert.deepEqual([answers(w).F1, req(w, 'vault/F1').missing], ['in part', 'points under it (line 2) are not read']);
 });
@@ -823,7 +833,7 @@ test('trace: an id of a prefix the plan uses, however and wherever it is written
   for (const [text, want] of [['See FR-7, FR‑8 and (fr_9).', 'FR-7:4 FR-8:4 fr_9:4'], ['**FR-7** Print', 'FR-7:4'], ['> ### FR 7. Print', 'FR 7:4'], ['- [FR-7](#x) print', 'FR-7:4'], ['### FR-2–FR-4. All', 'FR-2:4 FR-3:4 FR-4:4'], ['- FR-7/8: both', 'FR-7:4 FR-8:4'], ['| must | FR-7 | x |', 'FR-7:4'], ['ID | What\n--- | ---\nFR-7 | x', 'FR-7:6'],
     ['See FR-7.\n\nAnd FR-7, FR 07.', 'FR-7:4'], ['Print as F1.7 says', 'F1.7:4'], ['### Feature F7: print', 'F7:4'], ['<b>FR</b>-7 prints', 'FR-7:4'], ['FR&#8209;7 prints', 'FR-7:4'], ['ＦＲ-7 prints', 'FR-7:4'], ['### NFR-2 & NFR-3', 'NFR-2:4 NFR-3:4'], ['## Out of scope\n\nFR-7 for shops', 'FR-7:6'],
     // no id of this plan's, or one it lists
-    ['As FR-1, fr 1 and F-1 say', ''], ['if 7 or off 7', ''], ['XFR-7, MP4, UTF-8', ''], ['`x`\n```\nFR-7\n```\n<!-- FR-8 -->', ''], ['As S-7 and OQ-3', '']]) assert.equal(told(text), want, text);
+    ['As FR-1, fr 1 and F-1 say', ''], ['if 7 or off 7', ''], ['XFR-7, MP4, UTF-8', ''], ['page f 7 of it', ''], ['- REQ-IMP-001: x', 'REQ-IMP-001:4'], ['`x`\n```\nFR-7\n```\n<!-- FR-8 -->', ''], ['As S-7 and OQ-3', '']]) assert.equal(told(text), want, text);
   assert.equal(told('As other/FR-7 and FR-8', { names: ['other'] }), 'FR-8:4');
   const w = world({ prd: PLAN.replace('# PRD: vault', '# PRD: vault, as FR-8 and FR-10 to FR-12 say') });
   assert.equal(traced(w).totals.all, 2);
@@ -892,7 +902,7 @@ test('trace: covers counts only while the story is as it was made ready, on the 
   // a waived criterion is no pass, also one that carries the point and is not named for it
   const part = (covers, criteria) => { const v = world({ prd: POINTED, stories: { 'vault-01': covering(covers, { criteria }) }, items: [item('vault-01', 'merged')] }); waive(v, 'ex-vault-01', [2], [1, 3]); return req(v, 'vault/F1').points[0].answer; };
   const plain = ['One is seen.', 'Two is seen.', 'Three is seen.'];
-  assert.deepEqual([part('covers: [F1.1=1]', plain), part('covers: [F1.1=1+2]', plain), part('covers: [F1.1=1, F1.1=2]', plain), part('covers: [F1.1=1]', ['One is seen.', 'One is seen again. `F1-1`', 'Three is seen.'])], ['proven', 'live', 'live', 'live']);
+  assert.deepEqual([part('covers: [F1.1=1]', plain), part('covers: [F1.1=1+2]', plain), part('covers: [F1.1=2, F1.1=1]', plain), part('covers: [F1.1=1]', ['One is seen.', 'One is seen again. `F1-1`', 'Three is seen.'])], ['proven', 'live', 'live', 'live']);
   // in a field the agreed scope does not cover, nothing is named by it
   const list = checked({ prd: POINTED, stories: { 'vault-01': story('vault-01', '', { field: 'requirements:\n  - F1\ncovers: [F1.1=1]\n' }) } });
   assert.match(run(list, 'check').out, /does not name F1, so that is not counted/);

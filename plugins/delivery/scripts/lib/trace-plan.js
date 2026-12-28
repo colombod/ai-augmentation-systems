@@ -189,7 +189,7 @@ function counts(line, own, isReq) {
     const text = undress(plainOf(part));
     const [x] = IDS.all(text).filter((y) => y.at === 0);
     if (x && own.some((o) => canon(x.base) === canon(o) || (canon(x.base).length === canon(o).length + 1 && canon(x.base).startsWith(canon(o)) && !isReq(x.base, true)))) return Boolean(x.point) || /[a-z]$/.test(x.base) && !own.includes(x.base) || NUMBERED.test(undress(text.slice(x.raw.length)));
-    if (x && !x.point && /^[A-Z]+-/.test(x.raw) && isReq(x.base)) return false;
+    if (x && !x.point && isReq(x.base)) return false;
     return NUMBERED.test(text) || WORDED.test(text);
   });
 }
