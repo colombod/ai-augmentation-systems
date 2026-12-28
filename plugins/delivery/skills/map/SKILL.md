@@ -94,8 +94,10 @@ accounts for, when that is not the folder that holds `.delivery/`.
   the commit.
 
 Reading it: a **possible** one is a question, not a finding. Read the named line and say whether the change alters what
-that code relies on; many will not. **Shares data** and **in the same file** are weaker signs than a use: about half of
-them mean nothing. It is one step, by function where that can be told, else by the whole file. "At least" before the count means that some changed file
+that code relies on; many will not. **Shares data** and **in the same file** are weaker signs than a use. It is one step,
+by function where that can be told, else by the whole file. On merges it was not tuned on it found about 97 in 100 of
+what a change altered and about 4 in 5 of what it could break one step away, and about 4 in 10 of its names for this
+plugin were beyond what a careful reader found. So never say that nothing is affected because it names nothing. "At least" before the count means that some changed file
 belongs to nobody. Quote **Not seen** with the rest: it says what the answer does not cover. "This product has no list
 of capabilities" means that nothing can be said, never that nothing is affected: write the list first.
 

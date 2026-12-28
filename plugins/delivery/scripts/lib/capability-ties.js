@@ -2,8 +2,8 @@
 // the data the changed functions write, what else a changed dispatcher runs or a run goes on to, and who names a file in
 // a string. Each is printed apart from the calls, as it says less. Information only.
 //
-// What is in here and what is left out was measured on 20 merges of two products, against a reading done by hand
-// (docs/reference.md, The map by capability).
+// What is in here and what is left out was chosen on 20 merges of two products; how often the whole answer is right was
+// then measured on others (docs/reference.md, The map by capability).
 const path = require('path');
 const C = require('./codemap.js');
 const D = require('./data-names.js');

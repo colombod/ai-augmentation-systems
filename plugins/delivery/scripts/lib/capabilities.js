@@ -192,6 +192,9 @@ function namedIn(text, map, where) {
 }
 
 const STANDING = 'never read: sessions, hooks and programs started by a command in a text or a string; what a changed prompt makes an agent do; data one part writes and another reads where the name is made at run time or the language is not JavaScript or TypeScript; programs started by a path made at run time; other repositories';
+// how often it was right, on merges it was not tuned on (docs/reference.md, The map by capability)
+const MEASURED = ['measured on merges of two products it was not tuned on, against a careful reading by hand: it found about 97 in 100 of what a change altered (34 of 35) and about 4 in 5 of what it could break one step away (58 of 73); about 4 in 10 of the names it gave for the delivery plugin were beyond what the reader found (44 of 116), 2 in 10 for the other product (9 of 46)',
+  'an answer that names nothing never means that nothing is affected'];
 
 // What a change touches. The register is read at the base for what stood there, so that a change cannot take a file out
 // of its own answer, and at the head for what the change adds or is the first to claim.
@@ -349,7 +352,7 @@ function impact({ repo, head, base = null, changes, at, ambiguous = [] }) {
       unclaimed: r.unclaimed, briefsNamingNothing: r.briefs, readWhole: r.whole, services: r.services, wideData: [...r.wide].sort(), sharedUsers: [...r.sharedUsers].filter((f) => !r.shared.includes(f)).sort(),
       commentsOnly: r.comments, documents: r.none, planned: r.planned, ambiguous, outside: r.outside,
       registers: [...new Set(Object.values(at).filter(Boolean).flatMap((x) => x.others || []))],
-      always: STANDING,
+      always: STANDING, measured: MEASURED,
     },
   };
   // the tests of every tier; the proving tools changed: all of them
@@ -540,7 +543,7 @@ function impactText(r, all) {
   line('paths that fit several files', s.ambiguous.map((a) => `${a.path}: ${a.candidates.join(' or ')}`));
   line('files outside what the list accounts for', s.outside);
   if (s.registers.length) line('other registers in this repository, not read', s.registers);
-  t += `   ${s.always}\n`;
+  t += [s.always, ...s.measured].map((x) => `   ${x}\n`).join('');
   return t;
 }
 

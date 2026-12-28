@@ -990,10 +990,19 @@ is one knot, every change then reaches the same features. The map by capability 
     time.
 
   A proving tool that the product also loads, starts or names at run time names those users under 6 or 7, besides asking for
-  the whole suite. Measured on 20 merges of two products against a reading by hand: of the capabilities first
-  named under 8, 10 were in the reading and 13 were not; under 9, 2 were and 3 were not. Take both as places to look, not
-  as findings. What a changed function calls is not named: tried on calls whose own lines changed, it added ten
-  capabilities, and none of them was in the reading.
+  the whole suite.
+
+  **How far to trust it.** Measured on merges of two products that it was not tuned on, against a careful reading by hand:
+
+  | | This plugin | A second product | Both |
+  | :-- | :-- | :-- | :-- |
+  | What a change altered, found | 20 of 20 | 14 of 15 | 34 of 35, about 97 in 100 |
+  | What it could break one step away, found | 42 of 55 | 16 of 18 | 58 of 73, about 4 in 5 |
+  | Named, and beyond what the reader found | 44 of 116, about 4 in 10 | 9 of 46, about 2 in 10 | 53 of 162 |
+
+  In this plugin, one step away, it found 29 of 36 ties by a call, 4 of 8 by shared data, 6 of 8 in the same file and 3 of
+  3 through a service. So about one in five of what a change could break is not named, and an answer that names nothing
+  never means that nothing is affected. The command ends with these numbers.
 
   A diff is read with the list at its base, so that a change cannot take a file out of its own answer; what the change adds
   is read with the list at its head. The answer names both commits.

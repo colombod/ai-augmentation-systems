@@ -157,7 +157,11 @@ test('impact by capability: the certain, the possible and what was not seen, in 
   const heads = ['CERTAIN:', '1. Changed (1)', '2. Only its tests changed (1)', '3. Named by the changed words of a shared brief', '4. Shared ground changed (1)', '5. The proving tools changed (1)', 'POSSIBLE:', '6. Uses it, one step (1)', '7. Uses it through shared ground, not followed further (0): none', '8. Shares data with it, no call between them (0): none', '9. In the same file, not changed itself (0): none', '10. Not seen'];
   const at = heads.map((h) => out.indexOf(h));
   assert.ok(at.every((x, i) => x >= 0 && (!i || x > at[i - 1])), out);
-  assert.match(out.trimEnd().split('\n').pop(), /never read: sessions, hooks and programs/);
+  // it closes with what it never reads, how often it was right, and that an empty answer is no all-clear
+  const [never, measured, nothing] = out.trimEnd().split('\n').slice(-3);
+  assert.match(never, /never read: sessions, hooks and programs/);
+  assert.match(measured, /not tuned on.*34 of 35.*58 of 73.*44 of 116/);
+  assert.match(nothing, /names nothing never means that nothing is affected/);
   const r = json(fx.dir, ...args);
   assert.deepEqual(r.changed, [{ id: 'pay', name: 'You pay for a basket', files: ['shop/src/pay/pay.js'], functions: {}, unsure: [], tests: ['shop/test/pay.test.js'] }]);
   assert.deepEqual([ids(r.testsChanged), r.shared, r.proving, r.notSeen.unclaimed, r.notSeen.documents, r.notSeen.outside], [['print'], ['shop/src/lib/rates.js'], ['shop/test/run-all.js'], ['shop/src/lost.js'], ['shop/README.md'], ['elsewhere/notes.js']]);

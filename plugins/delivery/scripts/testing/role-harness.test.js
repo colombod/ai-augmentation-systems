@@ -52,7 +52,7 @@ test('the scripts each role runs without a prompt: the allow rules prepare-role.
   const WRITE = 'operator record delegate decide revoke ack ask withdraw answer ratify rehost quarantine repair publish';
   const JUDGE = 'judge ask questions stats';
   const GOAL = 'goal ask set pause stop';
-  const MAP = ['map features impact blind', 'plan-sync check apply', 'product-map check apply'];
+  const MAP = ['map features impact capabilities relations blind', 'plan-sync check apply', 'product-map check apply'];
   const GH = 'watch gh until';
   const HOST = ['team-revive check start', 'watchdog install uninstall', 'versions', 'upgrade-teams'];
   const GLASS = 'break-glass start stop restart go-back newest status close';
