@@ -12,7 +12,7 @@ const read = (p) => fs.readFileSync(path.join(ROOT, p), 'utf8');
 test('sprint review fills a usefulness card per area and names the retirement rule', () => {
   const review = read('skills/sprint-review/SKILL.md');
   assert.match(review, /\$\{CLAUDE_PLUGIN_ROOT\}\/references\/usefulness\.md/);
-  assert.match(review, /map\.js retire <feature>/);
+  assert.match(review, /map\.js retire --by-capability <capability>/);
   const ref = read('references/usefulness.md');
   for (const c of ['Job', 'First value', 'Fit', 'Outcome', 'Trust', 'Return']) assert.match(ref, new RegExp(`^\\| ${c} \\|`, 'm'), c);
   assert.match(ref, /Never add them into one score/);
