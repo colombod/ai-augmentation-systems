@@ -534,6 +534,78 @@ test('before check: a bug under the held story is held with it, a linked fix of 
   assert.deepEqual(holds(t, 'ex-repair').holds, []);
 });
 
+// Five items of one pull request: two stories under one phase, two under another, both phases under one initiative, and a
+// repair of shipped work; one phase waits for a check itself. bd answers as the CLI does, and each call is counted.
+function fiveItems({ list = true, unread = [] } = {}) {
+  const t = setup([A8(), row('A-9', 'The host keeps the file for an hour', 'external-host', 'vault-0n9-4#1')]);
+  const waits = (...ids) => ({ record: 'dec-chief-of-staff-40', waits: ids, check_on: 'x' });
+  const item = (id, parent, metadata = {}, more = {}) => ({ id, title: id, issue_type: 'task', status: 'open', labels: [], metadata, parent, ...more });
+  const beads = new Map([item('ex-top', null), item('ex-p1', 'ex-top', { roadmap_ref: 'vault/1', before_check: waits('A-9', 'A-77') }), item('ex-p2', 'ex-top'),
+    item('ex-a', 'ex-p1', { roadmap_ref: 'vault/1', story: 'vault-0n9-3' }), item('ex-b', 'ex-p1', { roadmap_ref: 'vault/1', story: 'vault-0n9-4' }),
+    item('ex-c', 'ex-p2'), item('ex-d', 'ex-p2', { roadmap_ref: 'vault/1', before_check: waits('A-8') }),
+    item('ex-shipped', null, { story: 'vault-0n9-9', merged_pr: '1', merged_sha: 'd478aa11' }, { status: 'closed', labels: ['story', 'state-merged'] }),
+    item('ex-e', 'ex-p1', { fixes: 'ex-shipped' }, { labels: ['bug'] }), item('ex-f', 'ex-p1', { fixes: 'vault-0n9-9' }, { labels: ['bug'] })].map((b) => [b.id, b]));
+  const calls = [];
+  const bd = require('./lib/bd.js').makeBd({ cwd: t.root, run: (args) => {
+    calls.push(args.slice(0, 2).join(' '));
+    if (args[0] === 'list') { if (!list) throw new Error('Error: database is locked'); return JSON.stringify([...beads.values()].filter((b) => !args.includes('--label') || b.labels.includes(args[args.indexOf('--label') + 1]))); }
+    if (unread.includes(args[1])) throw new Error('Error: database is locked');
+    if (!beads.has(args[1])) throw new Error(`no issues found matching "${args[1]}"`);
+    return JSON.stringify([beads.get(args[1])]);
+  } });
+  return { t, calls, bd, hold: (ids = ['ex-a', 'ex-b', 'ex-c', 'ex-d', 'ex-e']) => BC.mergeHold(t.root, ids, { bd, team: t.team }) };
+}
+const FIVE_HOLDS = [['ex-a', 'A-8'], ['ex-p1', 'A-9'], ['ex-p1', 'A-77'], ['ex-b', 'A-9'], ['ex-d', 'A-8']];
+
+test('before check: the merge check reads the tracker once for five items with shared parents', () => {
+  const f = fiveItems();
+  const h = f.hold();
+  assert.deepEqual(h.holds.map((x) => [x.item, x.id]), FIVE_HOLDS);
+  assert.deepEqual(f.calls, ['list --json']);
+  // an item that is not there holds nothing, and is asked for once
+  f.calls.length = 0;
+  assert.deepEqual(f.hold(['ex-gone', 'ex-c']), { holds: [], cannot: null });
+  assert.deepEqual(f.calls, ['list --json', 'show ex-gone']);
+});
+
+test('before check: where the list fails each item is read by itself, a shared parent once, and one that cannot be read refuses', () => {
+  const f = fiveItems({ list: false });
+  const ids = ['ex-a', 'ex-b', 'ex-c', 'ex-d', 'ex-e'];
+  assert.deepEqual(f.hold(ids).holds.map((x) => [x.item, x.id]), FIVE_HOLDS);
+  assert.deepEqual(f.calls, ['list --json', ...['ex-a', 'ex-p1', 'ex-top', 'ex-b', 'ex-c', 'ex-p2', 'ex-d', 'ex-e', 'ex-shipped'].map((id) => `show ${id}`)]);
+  for (const id of ['ex-c', 'ex-p2']) assert.deepEqual(fiveItems({ list: false, unread: [id] }).hold(ids), { holds: [], cannot: `${id} could not be read` });
+  // the list worked and does not hold it: the same
+  assert.deepEqual(fiveItems({ unread: ['ex-other'] }).hold(['ex-a', 'ex-other']), { holds: [], cannot: 'ex-other could not be read' });
+  // with no register there is nothing it could wait for
+  const none = fiveItems({ list: false, unread: ['ex-c'] });
+  fs.rmSync(A.fileOf(none.t.root, 'vault'));
+  assert.deepEqual(none.hold(['ex-c']), { holds: [], cannot: null });
+});
+
+test('before check: the holds, their order and their words are those of reading each item by itself', () => {
+  assert.equal(BC.holdText(fiveItems().hold()), [
+    `ex-a waits for A-8, which has not been observed ("${FILE_HANDOFF}"): spike ex-vault-spike-a-8, run by the Reality Checker (assumptions.js probe, in the real host)`,
+    'ex-p1 waits for A-9, which has not been observed ("The host keeps the file for an hour"): spike ex-vault-spike-a-9, run by the Reality Checker (assumptions.js probe, in the real host)',
+    'ex-p1 waits for A-77, which is not in the register: spike ex-vault-spike-a-77, run by the Reality Checker (assumptions.js probe, in the real host)',
+    'ex-b waits for A-9, which has not been observed ("The host keeps the file for an hour"): spike ex-vault-spike-a-9, run by the Reality Checker (assumptions.js probe, in the real host)',
+    `ex-d waits for A-8, which has not been observed ("${FILE_HANDOFF}"): spike ex-vault-spike-a-8, run by the Reality Checker (assumptions.js probe, in the real host)`].join('; '));
+  // the repair of shipped work is held by nothing above it, whether it names the story's item or the story
+  for (const id of ['ex-e', 'ex-f']) assert.deepEqual(fiveItems().hold([id]), { holds: [], cannot: null });
+});
+
+test('merge gate: the whole check reads the tracker once, however many of its steps ask', () => {
+  const h = mergeSetup({ link: 'vault-0n9-4#1', beads: { 'ex-vault-ph1': { id: 'ex-vault-ph1' } } });
+  h.passed();
+  // the command as a session runs it, with a bd in front of the fake one that notes each call
+  const bin = path.join(h.root, 'counting');
+  const log = path.join(bin, 'calls');
+  fs.mkdirSync(bin);
+  fs.writeFileSync(path.join(bin, 'bd'), `#!/bin/sh\necho "$*" >> '${log}'\nexec '${path.join(__dirname, 'testing', 'bd')}' "$@"\n`, { mode: 0o755 });
+  const r = h.bash('delivery-lead', `PATH='${bin}':"$PATH" ${h.script('merge-gate.js')} check 478`);
+  assert.equal(r.code, 0, r.deny || r.out);
+  assert.deepEqual(fs.readFileSync(log, 'utf8').trim().split('\n'), ['list --json --limit 0 --all']);
+});
+
 test('before check: an accepted answer releases, a refuted one stops', async () => {
   const t = withRecords(setup([A8()]));
   assert.equal((await early(t, 'dec-chief-of-staff-40')).code, 0);
