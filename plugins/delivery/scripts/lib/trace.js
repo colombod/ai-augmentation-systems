@@ -38,6 +38,40 @@ const SHIPPED = /^\W*(?:already\s+(?:shipped|delivered|released|built)|shipped|d
 const ASKS = new RegExp(`\\b(?:criteri(?:on|a)|requirements?)\\b:?\\s+${SPAN}(?:\\s*(?:,|/|&|and)\\s*${SPAN})*`, 'gi');
 // what may not follow the ids a criterion begins with: their owner's mark, or words that say it is not about building them
 const NOT_ABOUT = /^(?!['’]|\s*(?:(?:is|are|was|were|stays?|remains?|does|do|will)\s+)?(?:not\b|unchanged|untouched|out of scope))/i;
+// Words that say of an id that it is not built here. A denial stands after the id in its sentence, before it in its clause,
+// or begins what is said after a colon or a dash.
+// BEFORE: such words in the clause before it. AFTER: those that deny it wherever they stand after it; "never", "no" and
+// "without" there may say what it does ("F1 never loses a note"), so they count only where the sentence starts (DENIED).
+const LEFT = 'unchanged|untouched|unaffected|excluded|omitted|skipped|deferred|postponed|dropped|later|elsewhere|(?:stays?|left|leaves?|keeps?|remains?|is|are) (?:out|as (?:it|they))|out of (?:scope|this)|no (?:part|point|piece) of|(?:an)?other (?:story|item|sprint|release)|next (?:story|item|sprint|release)';
+const AFTER = new RegExp(`\\b(?:not|cannot|${LEFT})\\b|n['’]t\\b`, 'i');
+const BEFORE = new RegExp(`\\b(?:not|cannot|never|nothing|neither|nor|none|without|except|instead of|${LEFT})\\b|n['’]t\\b`, 'i');
+const DENIED = new RegExp(`^(?:(?:is|are|was|were|will|has|have|been|stays?|remains?|be|still|for|now)\\s+)*(?:not\\b|never\\s+(?:built|done|covered|touched|part|in|for)\\b|nothing\\b|none\\b|no\\s*(?:$|[.;,)]|(?:part|point|piece|work|proof)\\b)|${LEFT})`, 'i');
+// and after a colon or a dash, wherever they stand: "F1: the page, not built here"
+const PLAINLY = /\b(?:not|never)\s+(?:yet\s+)?(?:built|covered|included|implemented|touched|in scope|part of)\b|\bout of scope\b/i;
+const NAMED = `(?:[a-z0-9][a-z0-9-]*/)?${SPAN}`;
+const RUN = new RegExp(`${NAMED}(?:\\s*(?:,|/|&|and|or|nor)\\s*${NAMED})*`, 'g');
+// the parts of a criterion that name an id and deny it, each as the ids it names; text: with its ids as the plan writes them
+function denials(text) {
+  const out = [];
+  // ids in code marks after the last sentence say which one the criterion is for
+  const whole = plainOf(String(text).replace(/([.!?)"”])\s*(?:`[^`]+`[,\s]*)+\.?\s*$/, '$1'));
+  for (const part of whole.split(/(?<=[.;!?])\s+|\n/)) {
+    const runs = [...part.matchAll(RUN)];
+    runs.forEach((m, i) => {
+      const next = runs[i + 1];
+      let after = part.slice(m.index + m[0].length, next ? next.index : undefined);
+      if (next) after = after.replace(/(?:,|\b(?:and|but)\b)[^,]*$/, ''); // the clause of the next one
+      const before = part.slice(runs[i - 1] ? runs[i - 1].index + runs[i - 1][0].length : 0, m.index);
+      const [, mark] = /^\s*[)\]]?\s*(?:\([^)]*\)\s*)?(:|\p{Pd}(?=\s)|\()?/u.exec(after);
+      const said = after.replace(/^[^\p{L}]+/u, '');
+      const denied = mark ? DENIED.test(said) || DENIED.test(after.replace(/^\s*\([^)]*\)[^\p{L}]*/u, '')) || PLAINLY.test(said) : DENIED.test(said) || AFTER.test(after.split(/[:(]|\s\p{Pd}\s/u)[0]);
+      const clause = before.split(/[,(—–]|\s-\s/).pop();
+      const cited = /\(\s*$/.test(before);
+      if (denied || (!cited && (BEFORE.test(clause) || /\bno\s+$/i.test(clause)))) out.push(m[0]);
+    });
+  }
+  return out;
+}
 const low = (v) => String(v === undefined || v === null ? '' : v).trim().toLowerCase();
 
 function namesIn(dir) { try { return fs.readdirSync(dir).sort(byText); } catch (err) { if (err.code === 'ENOENT' || err.code === 'ENOTDIR') return []; throw err; } }
@@ -179,7 +213,7 @@ function forRequirement(base, carried, who, why = []) {
   const all = [...why, base.since].filter(Boolean);
   const each = carried.map((c) => {
     const waived = c.criteria.filter((n) => base.proof.waivers.includes(n));
-    const no = !c.criteria.length ? `no criterion of ${who} carries ${c.id}, while others carry an id` : waived.length ? `criterion ${waived.join(', ')} of ${who} was waived, which is no pass` : null;
+    const no = c.denied ? `criterion ${c.denied} of ${who} says that ${c.id} is not built there` : !c.criteria.length ? `no criterion of ${who} carries ${c.id}, while others carry an id` : waived.length ? `criterion ${waived.join(', ')} of ${who} was waived, which is no pass` : null;
     p.at[c.point] = no || all.length ? 'live' : 'proven';
     return no;
   });
@@ -246,11 +280,11 @@ function trace(root, { beads, team = null, verifyRecord, initiative = null } = {
     plans.set(name, p);
   }
 
-  // "initiative/id" -> { stories, items, gone, cut, unclear, passing, maybe }. passing: [{ who, state }], state the word for
+  // "initiative/id" -> { stories, items, gone, cut, unclear, passing, maybe, denied }. denied: [why]; passing: [{ who, state }], state the word for
   // a story or item that is not finished; unclear: named in a form that is not read;
   // maybe: named by something that does not say whose requirement it is
   const claims = new Map();
-  const empty = () => ({ stories: [], items: [], gone: [], cut: [], unclear: [], passing: [], maybe: [] });
+  const empty = () => ({ stories: [], items: [], gone: [], cut: [], unclear: [], passing: [], maybe: [], denied: [] });
   const slot = (key) => claims.get(key) || claims.set(key, empty()).get(key);
   // a name as written -> { key, point }, or null where that plan has no such requirement or point. point: null for a
   // name that says no point; a part that has points of its own says none of them.
@@ -360,6 +394,9 @@ function trace(root, { beads, team = null, verifyRecord, initiative = null } = {
     // where the story names that point itself.
     const names = (key) => field.some((f) => f.key === key);
     const own = plans.get(s.initiative);
+    // the ids each criterion says are not built here: it carries none of them
+    const denies = new Map(s.criteria.map((c) => [c.n, denials(own ? own.spell.text(c.text) : c.text).flatMap((x) => mentions(s.initiative, x))]));
+    const denied = (n, key, id) => denies.get(n).some((x) => x.keys.includes(key) && x.id === id);
     const tags = s.criteria.flatMap((c) => {
       const plainly = c.tags.map((t) => `${t.init || ''}/${t.id}`);
       return (own ? tagsOf(own.spell.text(c.text)) : c.tags).map((t) => {
@@ -369,11 +406,11 @@ function trace(root, { beads, team = null, verifyRecord, initiative = null } = {
         const odd = Boolean(like) && (like.id !== t.id || !plainly.includes(`${t.init || ''}/${t.id}`));
         if (!name && !t.init && !(p ? p.prefixes : new Set(['FR', 'NFR'])).has(prefixOf(t.id))) return null;
         return { n: c.n, key: name ? name.key : null, at: name ? name.point : null, point: name && (!odd || field.some((f) => f.point === name.point)) ? name.point : null, id: t.id };
-      }).filter(Boolean);
+      }).filter((t) => t && !(t.key && denied(t.n, t.key, t.at || t.key.split('/')[1])));
     });
     const tagged = tags.length > 0;
     // a criterion that carries none and names one somewhere in its words: it is about that one, and proves no other alone
-    const about = new Map(s.criteria.filter((c) => !tags.some((t) => t.n === c.n) && !(leading(c.text, /^/).length && !leading(c.text, NOT_ABOUT).length)).map((c) => [c.n, mentions(s.initiative, c.text)]).filter(([, on]) => on.length));
+    const about = new Map(s.criteria.filter((c) => !tags.some((t) => t.n === c.n)).map((c) => [c.n, mentions(s.initiative, c.text).filter((x) => !x.keys.some((k) => denied(c.n, k, x.id)))]).filter(([, on]) => on.length));
     const every = (key, point) => (s.criteria.some((c) => !about.has(c.n) || about.get(c.n).some((x) => x.keys.includes(key) && (!point || [point, key.split('/')[1]].includes(x.id)))) ? s.criteria.map((c) => c.n) : []);
     for (const t of tags) {
       if (!t.key || names(t.key)) continue;
@@ -387,11 +424,13 @@ function trace(root, { beads, team = null, verifyRecord, initiative = null } = {
       const refuse = (why) => problems.push({ kind: 'covers', initiative: s.initiative, story: s.file, text: `${s.file} says covers: ${c.said}, and ${why}, so that is not counted` });
       const name = c.point && nameOf(c.init || s.initiative, c.point);
       const none = c.criteria.filter((n) => !s.criteria.some((x) => x.n === n));
-      const against = c.criteria.filter((n) => { const on = tags.filter((t) => t.n === n); const same = (about.get(n) || []).filter((x) => name && x.keys.includes(name.key) && x.id !== name.key.split('/')[1]); return on.length ? !on.some((t) => name && t.key === name.key && (!t.at || t.at === name.point)) : same.length > 0 && !same.some((x) => x.id === name.point); });
+const no = c.criteria.filter((n) => denies.get(n) && denies.get(n).length);
+      const against = c.criteria.filter((n) => { const on = [...tags.filter((t) => t.n === n).map((t) => ({ keys: [t.key], id: t.at || (t.key || '').split('/')[1] })), ...(about.get(n) || [])]; return on.length > 0 && !on.some((x) => name && x.keys.includes(name.key) && [name.point, name.key.split('/')[1]].includes(x.id)); });
       if (!c.point) refuse('it is not read: write a point and its criteria, F1.2=3 or F1.2=3+4');
       else if (!name || !name.point) refuse(`the plan has no such point`);
       else if (none.length) refuse(`the story has no criterion ${none.join(', ')}`);
       else if (!s.hashed || !field.some((f) => f.key === name.key && (!f.point || f.point === name.point))) refuse(`its line "requirements: [...]" does not name ${name.key.split('/')[1]}`);
+      else if (no.length) refuse(`criterion ${no.join(', ')} says that ${uniq(no.flatMap((n) => denies.get(n).map((x) => x.id))).join(', ')} is not built there`);
       else if (against.length) refuse(`criterion ${against.join(', ')} carries another id`);
       else if (!agreed) notRead.push({ initiative: s.initiative, file: s.file, ids: [c.point], why: `its covers names ${c.point}, and ${carrying.length ? unagreed(s, carrying.find((x) => unagreed(s, x.bead)).bead) : 'no item carries the story'}, so that is not counted` });
       else covered.set(`${name.key} ${name.point}`, uniq([...(covered.get(`${name.key} ${name.point}`) || []), ...c.criteria]));
@@ -406,6 +445,11 @@ function trace(root, { beads, team = null, verifyRecord, initiative = null } = {
       s.carries.set(key, [...points.map((id) => ({ point: id, id, ...(said(id).length ? { covers: true } : {}), criteria: said(id).length ? uniq([...said(id), ...of.filter((t) => t.at === id).map((t) => t.n)]) : tagged ? uniq(of.filter((t) => t.point === id).map((t) => t.n)) : every(key, id) })),
         ...(bareName ? [{ point: null, id: bareName.id, criteria: tagged ? uniq(of.map((t) => t.n)) : every(key) }] : [])]);
       const c = slot(key);
+      // what it names, and one of its criteria denies
+      if (!over && !cut) for (const x of s.criteria) for (const y of denies.get(x.n)) if (y.keys.includes(key) && s.carries.get(key).some((z) => z.id === y.id || y.id === key.split('/')[1])) {
+        c.denied.push(`criterion ${x.n} of story ${s.id} says that ${y.id} is not built there`);
+        s.carries.get(key).forEach((z) => { if (z.id === y.id || y.id === key.split('/')[1]) z.denied = x.n; });
+      }
       if (over) c.gone.push(s); else if (cut) c.cut.push(`story ${s.id} is ${s.status}`); else if (how) doubt(key, how); else c.stories.push(s);
     }
     if (!s.initiative) continue;
@@ -432,9 +476,12 @@ function trace(root, { beads, team = null, verifyRecord, initiative = null } = {
     const state = G.stateOf(b) === 'cut' ? 'cut' : low(b.status) === 'closed' ? null : 'open';
     const s = linked.get(b.id);
     const standing = s && s.status !== 'superseded' ? s : null;
-    const words = [b.title, b.description, b.design, b.acceptance_criteria, b.notes].filter(Boolean).join('\n');
+    // the notes of an open epic are a diary of its work: what they mention is in passing, and no doubt
+    const diary = state === 'open' && low(b.issue_type) === 'epic' ? b.notes || '' : '';
+    const bead = diary ? { ...b, notes: '' } : b;
+    const words = [b.title, b.description, b.design, b.acceptance_criteria, bead.notes].filter(Boolean).join('\n');
     const init = (standing && standing.initiative) || initiativeOf(b);
-    const own = off || (b.metadata || {}).story_file ? null : G.storyFromBead(b);
+    const own = off || (b.metadata || {}).story_file ? null : G.storyFromBead(bead);
     const mine = new Map();
     for (const c of own && init && !standing ? own.criteria : []) for (const id of c.text.split(/;\s+|\.\s+(?=[A-Z])/).flatMap((x) => leading(x.replace(/^and\s+/, ''), NOT_ABOUT))) {
       const name = nameOf(init, id);
@@ -443,10 +490,13 @@ function trace(root, { beads, team = null, verifyRecord, initiative = null } = {
       const e = list.find((x) => x.id === id) || list[list.push({ point: name.point, id, criteria: [] }) - 1];
       if (!e.criteria.includes(c.n)) e.criteria.push(c.n);
     }
+    for (const c of mine.size ? own.criteria : []) for (const { id, keys } of denials(c.text).flatMap((x) => mentions(init, x))) for (const key of keys) {
+      for (const e of (mine.get(key) || []).filter((x) => x.id === id || id === key.split('/')[1])) { e.denied = c.n; slot(key).denied.push(`criterion ${c.n} of item ${b.id} says that ${id} is not built there`); }
+    }
     direct.set(b.id, mine);
     for (const key of mine.keys()) slot(key).items.push(b);
     // its title, its criteria, and "criteria FR-1..FR-4", ask for a requirement in a form that is not read; the rest is in passing
-    const asked = new Set(off ? [] : mentions(init, [b.title, ...(G.storyFromBead(b) || { criteria: [] }).criteria.map((c) => c.text), ...(words.match(ASKS) || [])].join('\n')).map((x) => x.keys.join()));
+    const asked = new Set(off ? [] : mentions(init, [b.title, ...(G.storyFromBead(bead) || { criteria: [] }).criteria.map((c) => c.text), ...(words.match(ASKS) || [])].join('\n')).map((x) => x.keys.join()));
     for (const { id, keys } of mentions(init, words)) {
       const asks = asked.has(keys.join());
       if (keys.length > 1) {
@@ -459,6 +509,7 @@ function trace(root, { beads, team = null, verifyRecord, initiative = null } = {
       if (mine.has(key) || (standing && standing.carries.has(key))) continue;
       if (asks) slot(key).unclear.push({ file: `item ${b.id}` }); else slot(key).passing.push({ who: `item ${b.id}`, state });
     }
+    for (const { keys: [key, more] } of mentions(init, diary)) if (!more && !mine.has(key) && !(standing && standing.carries.has(key))) slot(key).passing.push({ who: `item ${b.id}`, state: null });
   }
 
   // ---- how far each is
@@ -511,6 +562,7 @@ function trace(root, { beads, team = null, verifyRecord, initiative = null } = {
         ...(unclear.length ? [`named by ${unclear.join(', ')}, not in a form that is read`] : []),
         ...(c.maybe.length ? [`named by ${uniq(c.maybe).sort(byText).join(', ')}, which does not say whose requirement it is`] : []),
         ...uniq(c.passing.filter((x) => x.state).map((x) => `its id stands in the text of ${x.who}, which is ${x.state}`)).sort(byText),
+        ...uniq(c.denied).sort(byText),
         ...(r.again ? [`points under it (line ${r.again}) are not read`] : []),
         ...(r.also ? [`it is defined ${r.also.length + 1} times, and which one the work is for is not known`] : []),
       ];

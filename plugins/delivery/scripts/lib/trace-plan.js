@@ -169,11 +169,11 @@ const POINT = /^(\s*)(?:[-*]\s+)?\(?(\d{1,2}|[a-z])[.)]\s+(\S.*)$/;
 const rankOf = (m) => (/\d/.test(m) ? +m : m.charCodeAt(0) - 96);
 const marksIn = (text) => uniq([...String(text).matchAll(/(?:^|[\s(>|*])(\d{1,2}|[A-Za-z]|[ivxIVX]{2,4})\)|(?:^|[\s>|*;])(\d{1,2})\.\s+(?=\S)/g)].map((m) => m[1] || m[2]));
 const ROMAN = ['i', 'ii', 'iii', 'iv', 'v', 'vi', 'vii', 'viii', 'ix', 'x', 'xi', 'xii'];
-// two marks that follow one another, in one text: "(b) ... (c)", "1/ ... 2/", "(1a) ... (1b)", "ii: ... iii:"
+// two marks that follow one another, in one text and in their order: "(b) ... (c)", "1/ ... 2/", "(1a) ... (1b)", "ii: ... iii:"
 function listed(text) {
-  const seen = new Set([...plainOf(text).matchAll(/(?<![^\s([{>|;,/])(\d{1,3}[a-z]?|[A-Za-z]|[ivx]{2,5}|[IVX]{2,5})(?:[)\]}]|[.:/](?=\s|$)|\s\p{Pd}(?=\s))/gu)].map((m) => m[1]));
+  const seen = [...plainOf(text).matchAll(/(?<![^\s([{>|;,/])(\d{1,3}[a-z]?|[A-Za-z]|[ivx]{2,5}|[IVX]{2,5})(?:[)\]}]|[.:/](?=\s|$)|\s\p{Pd}(?=\s))/gu)].map((m) => m[1]);
   const next = (m) => { if (/^\d+$/.test(m)) return [String(+m + 1)]; const at = ROMAN.indexOf(m.toLowerCase()); const up = m === m.toUpperCase(); return [m.slice(0, -1) + String.fromCharCode(m.charCodeAt(m.length - 1) + 1), ...(at >= 0 ? [up ? String(ROMAN[at + 1]).toUpperCase() : ROMAN[at + 1]] : [])]; };
-  return [...seen].some((m) => next(m).some((x) => seen.has(x)));
+  return seen.some((m, i) => next(m).some((x) => seen.indexOf(x, i) >= 0));
 }
 const MARK = '(?:[)\\]}>:|]|[.\\p{Pd}/=](?=\\s|$))';
 const NUMBERED = new RegExp(`^(?:\\d|(?:\\p{L}|[ivx]{2,6}|[IVX]{2,6})\\s*${MARK})`, 'u');
@@ -194,9 +194,30 @@ function counts(line, own, isReq) {
   });
 }
 
+// Lines under one requirement that begin with the same words and then another number or letter: "Goal 1" and "Goal 2",
+// "AC-1" and "AC-2", "**A**" and "**B**". -> the line's number of the first, or null. A line about a listed requirement,
+// or one told below as an id, is no such line.
+function siblings(lines, isReq) {
+  const groups = new Map();
+  for (const l of lines) {
+    const text = undress(plainOf(l.line));
+    if (IDS.all(text).some((x) => x.at === 0 && isReq(x.base, true))) continue;
+    const m = /^((?:\p{L}+[\s\p{Pd}_.#(]{1,3}){0,3}?|\p{L}{1,12})(\d+\p{L}?|\p{L}|[ivx]{2,5}|[IVX]{2,5})(?![\p{L}\p{N}'’])/u.exec(text);
+    if (!m) continue;
+    const words = m[1].toLowerCase().replace(/[^\p{L}]+/gu, ' ').trim();
+    const kind = /\d/.test(m[2]) ? '1' : m[2] === m[2].toLowerCase() ? 'a' : 'A';
+    const key = `${words} ${kind}`;
+    const g = groups.get(key) || groups.set(key, []).get(key);
+    g.push({ n: l.n, mark: m[2] });
+  }
+  // "A room" and "I want" begin with words: without a word before them, another letter has to be there too
+  const found = [...groups].filter(([key, g]) => { const marks = uniq(g.map((x) => x.mark)); return marks.length > 1 && !(key.startsWith(' ') && marks.every((m) => /^[AI]$/i.test(m))); }).map(([, g]) => g[0].n);
+  return found.length ? Math.min(...found) : null;
+}
+
 // lines: what stands under the requirement; title: its own words -> { points, again }
 function pointsUnder(id, title, line, lines, { own = [id], isReq = () => false } = {}) {
-  const points = []; let again = null; let words = title;
+  const points = []; let again = null; let words = title; const rest = [];
   for (const l of lines) {
     const m = !l.code && !l.apart && l.heading === null && POINT.exec(l.line);
     const last = points[points.length - 1];
@@ -204,10 +225,14 @@ function pointsUnder(id, title, line, lines, { own = [id], isReq = () => false }
       points.push({ id: `${id}.${m[2]}`, text: bare(m[3]), line: l.n, number: /\d/.test(m[2]), rank: rankOf(m[2]), indent: m[1].length });
       if (listed(l.line)) again = again || l.n;
     } else if (l.more || counts(l.line, own, isReq) || (l.apart && listed(l.line))) again = again || l.n;
-    else if (!l.code && !l.apart) words += `\n${l.line}`;
+    else {
+      if (!l.code && !l.apart) words += `\n${l.line}`;
+      rest.push(l);
+    }
   }
-  const [, ...rest] = String(title).split(/<br\s*\/?>/i);
-  if (!listed(words) && !rest.some((x) => counts(x, own, isReq))) return { points, again };
+  again = again || siblings(rest, isReq);
+  const [, ...more] = String(title).split(/<br\s*\/?>/i);
+  if (!listed(words) && !more.some((x) => counts(x, own, isReq))) return { points, again };
   const marks = marksIn(words);
   const ranks = marks.map(rankOf);
   const plain = marks.length > 1 && marks.every((m) => /^(?:\d+|[a-z])$/.test(m) && /\d/.test(m) === /\d/.test(marks[0])) && ranks.every((x, i) => x === i + 1);
@@ -235,7 +260,12 @@ const HEADING = new RegExp(`^(?:\\d+[.)]\\s+)?[\`*_]*(${BASE})(?=[\\s\`*_.:)\\-�
 // a line that begins with an id: a heading, a list line, a table row, or a paragraph that says "FR-1: ..."
 const BEGINS = [new RegExp(`^#{1,6}\\s+(?:\\d+[.)]\\s+)?[\`*_~]*(${LIKE})`), new RegExp(`${LIST}[\`*_~]*(${LIKE})`), new RegExp(`^\\s*\\|[\\s\`*_~]*(${LIKE})`), new RegExp(`^[\\s>]*[*_\`~]*(${LIKE})[*_\`~]*(?:[:.]|\\s*[—–])[*_\`~]*\\s`), new RegExp(`^[\\s>]*\\*\\*(${LIKE})`)];
 // the plan's own closing mark of a heading: "— delivered", with nothing after it but a remark in brackets
-const DELIVERED = /\s[—–-]\s*(?:already\s+)?(?:delivered|shipped)\s*(?:\([^()]*\))?[.\s]*$/i;
+// or after a comma
+const DELIVERED = /\s[—–-]\s*(?:already\s+)?(?:delivered|shipped)\s*(?:\([^()]*\)|,.*)?[.\s]*$/i;
+// A word like an id: letters and a number ("Req-7", "F7"), or capitals with a hyphen ("FR-IMPORT"). ID_LINE: a heading or
+// a list line that begins with one and has a colon or a dash after it.
+const ID_LIKE = '(?:[A-Za-z]{1,12}(?:-[A-Za-z]{1,12})*-?\\d+[A-Za-z]?(?:\\.\\w+)*|[A-Z]{2,12}(?:-[A-Z0-9]+)+)(?![\\p{L}\\p{N}])';
+const ID_LINE = new RegExp(`^\\s*(?:#{1,6}|[-*+]|\\d+[.)])\\s+(?:\\[[ xX]\\])?[^\\p{L}\\p{N}]*(${ID_LIKE})[\\])"]*\\s*(?:\\([^)]*\\)\\s*)?(?::|\\p{Pd}\\s)`, 'u');
 // whether what a line begins with is one id, and not a list or a span of them
 const single = (text) => { const m = LEAD.exec(String(text).replace(/^[\s`*_]+/, '')); const ids = m ? idsIn(m[0]) : []; return ids.length < 2 || ids.odd; };
 
@@ -263,7 +293,7 @@ function readPlan(all, prefixes, names) {
     return { ...l, was: l.line, line: m ? m[1] + spelled(m[2]) : l.line, heading: l.heading === null ? null : l.heading.replace(/^((?:\d+[.)]\s+)?[`*_~]*)(.*)$/, (x, a, b) => a + spelled(b)) };
   }), { unclosed: all.unclosed });
   const seen = lines.filter((l) => !l.code);
-  const forms = { table: [], heading: [], list: [], loose: [] };
+  const forms = { table: [], heading: [], list: [], loose: [] }; // each with the lines that stand under it
   const parts = new Map(); const unread = []; const used = new Set(); const rowOf = new Map();
   for (const t of tablesOf(seen)) {
     const idAt = t.head.findIndex((h) => /^(?:id|#|no\.?|fr|nfr|ref|req(?:uirement)?\.? (?:id|#|no\.?))$/.test(h));
@@ -350,6 +380,7 @@ function readPlan(all, prefixes, names) {
         if (points.length && (form === 'loose' || (kept.points.length && kept.points.map((x) => x.id).join() !== points.map((x) => x.id).join()))) kept.again = kept.again || q.line;
         if (points.length > kept.points.length && form !== 'loose') kept.points = points;
         if (again) kept.again = kept.again || again;
+        if (!points.length && NUMBERED.test(undress(plainOf(q.words)))) kept.again = kept.again || q.line; // "- F1: 2. two" after F1
         if (q.delivered) kept.delivered = true;
       }
       inForm.add((kept || q).id);
@@ -359,7 +390,11 @@ function readPlan(all, prefixes, names) {
   // id: what is no requirement of the list and no point that is followed is told, once.
   const list = [...reqs.values()];
   const known = new Set([...list.map((q) => q.id), ...parts.keys(), ...list.flatMap((q) => q.points.map((x) => x.id))].map(canon));
-  const leadOf = (l) => { const m = BEGINS.map((r) => r.exec(l.line)).find(Boolean); return m ? m[1] : null; };
+  const leadOf = (l) => { const m = BEGINS.map((r) => r.exec(l.line)).find(Boolean) || ID_LINE.exec(plainOf(l.was.replace(/^(\s*)\*(?=\s)/, '$1-'))); return m ? m[1] : null; };
+  // the ids a heading holds before a colon: "Feature F7: ..."
+  const inHeading = (l) => (l.heading === null || !/:/.test(l.heading) ? [] : [...plainOf(l.heading).split(':')[0].matchAll(new RegExp(`(?<![\\p{L}\\p{N}/-])${ID_LIKE}`, 'gu'))].map((m) => m[0]));
+  const over = new Map(); // a line's number -> the requirements it stands under
+  for (const q of Object.values(forms).flat()) for (const l of [...q.lines, ...(q.parts || []).flatMap((x) => x.lines)]) if (reqs.has(canon(q.id))) over.set(l.n, [...(over.get(l.n) || []), reqs.get(canon(q.id))]);
   for (const l of seen) { const id = used.has(l.n) ? null : leadOf(l); if (id && !OTHER.test(id) && /^[A-Z]+-?\d/.test(id)) uses.add(prefixOf(id)); }
   const net = speller(uses);
   const foreign = names.length ? new RegExp(`(?<![\\w-])(?:${names.map((n) => n.replace(/[^\w-]/g, '\\$&')).join('|')})/(?:${SPAN})`, 'g') : null;
@@ -372,7 +407,19 @@ function readPlan(all, prefixes, names) {
     const lead = start && !here.some((x) => canon(x.id) === canon(start)) ? start : null;
     if (lead && OTHER.test(lead) && !used.has(l.n) && !/^(?:(?:non-)?functional )?requirements?$/i.test(bare(l.section))) { const p = /^[A-Z]+/.exec(lead)[0]; others[p] = (others[p] || 0) + 1; }
     const begins = (id) => start !== null && canon(start) === canon(id);
-    for (const [id, raw, base, dotted] of [...(lead && !OTHER.test(lead) && !used.has(l.n) ? [[lead, lead, lead.replace(/\.\w+$/, ''), true]] : []), ...here.map((x) => [x.id, x.raw, x.base, x.dotted]), ...spans.map((id) => [id, id, id, false])]) {
+    const held = used.has(l.n) ? [] : inHeading(l).filter((id) => id !== lead && !here.some((x) => canon(x.id) === canon(id)));
+    for (const id of held) if (OTHER.test(id)) { const p = /^[A-Z]+/.exec(id)[0]; others[p] = (others[p] || 0) + 1; }
+    // a line that begins with an id the plan does not list may be a point of what it stands under
+    if (start && !used.has(l.n) && !known.has(canon(start))) for (const q of over.get(l.n) || []) q.again = q.again || l.n;
+    // a line that begins with a listed id and goes on with a number, a letter with a mark, or two marks in a row
+    const [about] = used.has(l.n) || l.not ? [] : net.all(undress(words)).filter((x) => x.at === 0 && !x.point && reqs.has(canon(x.base)));
+    if (about) {
+      const after = undress(words).slice(about.raw.length);
+      const q = reqs.get(canon(about.base));
+      const run = net.all(after).some((x) => /^\s*(?:[,/&\p{Pd}]|and|or|to|through)\s*$/u.test(after.slice(0, x.at))); // "FR-1/FR-2", "FR-1 to FR-4"
+      if (!run && (listed(after) || NUMBERED.test(undress(after)) || (!/^\s*\|/.test(l.line) && WORDED.test(undress(after))))) q.again = q.again || l.n;
+    }
+    for (const [id, raw, base, dotted] of [...(lead && !OTHER.test(lead) && !used.has(l.n) ? [[lead, lead, lead.replace(/\.\w+$/, ''), true]] : []), ...held.filter((id) => !OTHER.test(id)).map((id) => [id, id, id, false]), ...here.map((x) => [x.id, x.raw, x.base, x.dotted]), ...spans.map((id) => [id, id, id, false])]) {
       const key = canon(id);
       if (known.has(key)) continue;
       const of = reqs.get(canon(base));

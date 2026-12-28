@@ -979,12 +979,16 @@ nothing and does not bring the project folder up to date first.
     criterion that carries ids proves those alone, `other/FR-1` for the other initiative alone. Where any criterion of the
     story carries an id, a requirement that none of them carries is not proven; where none does, all of them stand for all
     the story names, unless each of them names another requirement in its words and not this one;
+  - no criterion denies it: one that says of an id "is not built here", "is not touched", "stays out of scope" or "comes in
+    another story" keeps that id from proven, where the story or item names it. What a thing never does ("`FR-1` never
+    loses a card") is no denial;
   - the item names the story's own file (`story_file`), is closed, and has no later change merged and not deployed. An item
     opened again after its check is not proven, and a merge or deploy time without its zone counts as not recorded;
   - where the plan writes the requirement in points, each is named and proven, and none is in a form that is not followed;
   - nothing else names it that is unfinished, cut, in a form that is not read, without an id or without an initiative. That
     holds for a mere mention too: an item that is open or cut, or a story that is not finished or cut, with the id anywhere
-    in its text. A mention in finished work is shown ("written in passing") and is no doubt. A
+    in its text. A mention in finished work, or only in the notes of an open epic, is shown ("written in passing") and is
+    no doubt. A
     superseded story counts for nothing where the story that replaced it names the requirement, and is a doubt otherwise;
   - the plan defines it once, and any `F1b` beside an `F1` is proven too.
 - **The other answers.** **in part**: some of its points are proven, or all the work that names it is while one of the
@@ -992,7 +996,7 @@ nothing and does not bring the project folder up to date first.
   item names it and nothing is merged. **no record**: built by what is written, with no merge to show for it: a story
   marked done, a story superseded with a reason that begins "Shipped", "Delivered", "Released" or "Already built", an item
   with a pull request number and no merge, or a heading of the plan that ends in "— delivered" or "— shipped" (a remark in
-  brackets may follow) and no story. **nothing**: no
+  brackets or after a comma may follow) and no story. **nothing**: no
   story names it, or only superseded and cut ones; it does not say that the thing is not built. **dropped**: a section of
   the plan whose whole title is out of scope, non-goals, not doing, won't do or dropped has a line that begins with the id,
   or a row for it, with the owner's record where the table asks for one, and nothing of it is merged. **not read**: the
@@ -1002,22 +1006,28 @@ nothing and does not bring the project folder up to date first.
   another spelling there (`fr-1`, `FR 1`). A second text of the same id is shown as "also written as".
 - **No id of a plan vanishes.** Any other id of a prefix the plan uses, and any other line that begins with an id, wherever
   it stands and however it is spelled, is told once under "Not read", with its file and line, where it is neither a
-  requirement of the list nor a point that is followed. Those are not in the totals. Lines that begin with the id of a
+  requirement of the list nor a point that is followed. So is a list line or heading that begins with a word like an id and
+  a colon or dash, in any case (`Req-7:`, `FR-IMPORT:`), and one that a heading holds before a colon (`Feature F7:`).
+  Those are not in the totals. Lines that begin with the id of a
   scenario, question, decision or the like are counted there by kind. Text in code blocks and comments is not read.
 - **Points.** A requirement whose text is a numbered or lettered list from 1 or a, or has "(a) ... (b) ..." in its words, has
   one point for each: `F13.1`, `F13.2`, `FR-4.a`. A part written `**F24a. ...**` under `F24` has the points `F24a.1`,
   `F24a.2`, or is the point `F24a` where it has none of its own. A story names them, `requirements: [F13.1, F13.2]` or
   `[F13.1-3]`; the id alone, `[F13]`, covers no point in particular. Any other line under it that begins with a number, a
   letter with a mark, a word with a number and a mark ("Step 1:", "AC1:") or its id with a point, whatever stands before it
-  or around it, is not followed: it is listed, and the requirement is never proven. So are two marks in a row inside one
+  or around it, is not followed: it is listed, and the requirement is never proven. So is a line that begins with an id the
+  plan does not list; two lines that begin with the same words and then another number or letter, with no mark ("Goal 1",
+  "Goal 2"; "**A**", "**B**"); and a later line or row, anywhere in the plan, that begins with the requirement's id and goes
+  on with a number or a lettered mark. So are two marks in a row inside one
   text, a row of the table with no id, and what counts after the list line or the table, or under a heading beside or below
   it. A line of prose that happens to begin with a number is told the same way: move the line break.
 - **Points named after the fact: `covers:`.** `covers: [F13.1=1, F13.2=2+3]` in a story's frontmatter names the numbers of
   the criteria that stand for each point. Only the trace reads it: the gates, the agreed scope and the pass rows are as they
   were, so it can be added to a story that is already checked. An entry counts where the story's line `requirements: [...]`
   names the requirement, the story is as it was when it was made ready, each criterion exists, and none of them carries
-  another id; each has to have its own pass, with no waiver, as has every other criterion that carries the point. The line
-  says "points named in covers". `trace.js check` refuses an entry that does not hold.
+  another id, is only about other requirements or points, or denies an id; each has to have its own pass, with no waiver, as has every other criterion that carries the point. The line
+  says "points named in covers". `trace.js check` refuses an entry that does not hold. In a superseded or cut story it
+  names nothing.
 - **How a story names it: the `requirements:` field** of its frontmatter, `[FR-1, FR-4]`; `other/FR-1` is a requirement of
   another initiative, and of that one alone; spans (`FR-1–FR-4`) are written out. Also read, and never proven: the field as
   a list with one id to a line, or over several lines, or as `Requirements:`, and, where the frontmatter has no such field
