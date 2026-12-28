@@ -48,7 +48,8 @@ function whoAmI({ cwd = process.cwd(), env = process.env, project, procs, identi
   const SI = require('./session-identity.js');
   const id = identity || SI.identify(procs ? { procs } : {});
   const j = SI.judge(id, cwd, env);
-  if (j.refused) throw identityError(j.refused);
+  // dropped: refused for that alone, a check step with its role dropped, and not for what is above it
+  if (j.refused) throw Object.assign(identityError(j.refused), j.dropped ? { dropped: true } : {});
   if (j.role) {
     freshRoot(id.projectRoot, { env });
     return { root: id.projectRoot, team: id.team, roleId: id.roleId, instance: id.instance, actor: SI.sessionActor(id), roleDir: id.roleDir };

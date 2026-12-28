@@ -71,6 +71,29 @@ expect it. Paths are patterns from the repository's root:
   "none": ["README.md", "package-lock.json", ".delivery/**"] }
 ```
 
+**Or beside the page.** Where the product's repository may not carry the plan's words, the list goes in the PROJECT
+repository instead, `.delivery/capabilities.json` next to `.delivery/product-map.md`, and these commands read it by
+default. The names are the page's rows, read at each run, so an entry has no `name` and no `area`: only an `id`, what
+ties it to its rows, and its files and tests. A row is tied by `cap=<id>` in its comment
+(`<!-- items: a, b; cap=checkout -->`; a row with no item: `<!-- items: ; cap=checkout -->`) or by one of the entry's
+`items`. The other keys are the same, with paths from the product repository's root.
+
+```json
+{ "draft": "not confirmed yet",
+  "capabilities": [{ "id": "checkout", "items": ["shop-12"], "anchors": ["src/checkout/**"], "tests": ["test/checkout*"] }],
+  "shared": { "anchors": ["src/config.js"], "tests": [] },
+  "none": ["README.md"] }
+```
+
+Which list is read: `--register <file>`; else the product's own `capabilities` in `.delivery/features.json`; else the
+project's file. The project is `--project <root>`; else, for the role that writes the list (the Product Manager), its
+own `project/` folder (run `map.js capabilities --check --repo product` from the role folder); else, and for every other role, the project's
+own folder, or the one the folder is in. The
+product is `--repo`, else the folder. Every answer names the list it read, what folder it came from, whether it is committed, and says
+"not checked against this repository" where the two could not be matched. `capabilities` also names the rows with no entry
+(`--check` does not fail on them); an entry whose row is not on the page (a `cut` row does not count) and a `cap=` that
+names no entry are wrong in the list, and `--check` fails.
+
 `shared` is ground no single capability owns, `proving` is how the product itself is tested, `none` changes no
 capability (documents, version files). Two capabilities may claim one file: both are then named. Where one file carries
 several, claim functions: `"src/shop.js#offer, main:refund"` (a function, `Class.method`, a tool by its registered name,
@@ -94,8 +117,8 @@ accounts for, when that is not the folder that holds `.delivery/`.
   perhaps loaded and must be checked before deleting, shared code with no user we can read but it, what is still used and
   by whom (file and line), what it shares, and which capabilities would break. It deletes nothing and advises no
   deletion: any file may still be loaded in ways it cannot read.
-- `--all` prints every file, `--json` the whole answer, `--register <file>` reads the list from that file and not from
-  the commit.
+- `--all` prints every file, `--json` the whole answer, `--project <root>` names the project whose list beside the page
+  is read, `--register <file>` reads the list from that file instead.
 
 Reading it: a **possible** one is a question, not a finding. Read the named line and say whether the change alters what
 that code relies on; many will not. **Shares data** and **in the same file** are weaker signs than a use. It is one step,

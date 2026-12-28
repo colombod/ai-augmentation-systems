@@ -1023,6 +1023,11 @@ test('1a acceptance group: every role reads warnings, surfaces, ready checks and
     assert.equal(allow(DL, command), true, command);
     for (const role of [COS, PM, PO]) assert.equal(allow(role, command), false, `${role}: ${command}`);
   }
+  // which requirement finished work met is said by the Product Manager too
+  for (const command of [`node ${s('evidence.js')} tie ex-1 --requirement vault/FR-1 --criterion 1`, `node ${s('evidence.js')} untie ex-1 --requirement vault/FR-1 --reason r`]) {
+    for (const role of [DL, PM]) assert.equal(allow(role, command), true, `${role}: ${command}`);
+    for (const role of [COS, PO]) assert.equal(allow(role, command), false, `${role}: ${command}`);
+  }
   // `Bash(node ready.js:*)` would also allow --record, so the read rule gets no native allow
   const { laneAllowRules } = require('./lane.js');
   assert.ok(!laneAllowRules(POLICIES[COS], GROUPS, PLUGIN_ROOT).some((r) => r.includes('ready.js')));
