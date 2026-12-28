@@ -325,7 +325,7 @@ function facts(root, { bd, team, now, gh, ci, budget, budgetOpts, verifyRecord, 
   const unreadableStalls = watch && (watch.unreadable || (watch.unreadableParts || []).join('; '));
   // the free session places per host (team-runtime-27): a list, or read here; never throws
   const hostPlaces = Array.isArray(places) ? places : safe(() => require('./host-capacity.js').teamPlaces(team), []);
-  return { root, now, team, places: hostPlaces, stalls: (watch && watch.stalls) || [], stalls_paused: (watch && watch.paused) || null, stalls_unreadable: unreadableStalls || null, restarts, stories, fixes: fixBeads.filter((b) => !known.has(b.id)), titles, spikes: openSpikes, checks, andon, unknowns, queue, questions, map_failed: safe(() => require('./owner-map.js').failed(root), null), budget: ctx.budget, areas: W.areas(stories), next, known, prs, held, storyOf: ctx.storyOf, checked, newWork, switched };
+  return { root, now, team, places: hostPlaces, stalls: (watch && watch.stalls) || [], stalls_paused: (watch && watch.paused) || null, stalls_unreadable: unreadableStalls || null, restarts, stories, fixes: fixBeads.filter((b) => !known.has(b.id)), titles, spikes: openSpikes, checks, andon, unknowns, queue, questions, map_failed: safe(() => require('./owner-map.js').failed(root), null), page: safe(() => require('./owner-map.js').pageRows(root, () => bd.list({ all: true }) || []), null), budget: ctx.budget, areas: W.areas(stories), next, known, prs, held, storyOf: ctx.storyOf, checked, newWork, switched };
 }
 
 // ---- the plan for the day ----
@@ -443,7 +443,8 @@ function previous(root, date) {
 
 function record(root, f, { by, now } = {}) {
   const at = now || new Date().toISOString();
-  return append(root, today(at), { type: 'plan', at, by: by || null, items: items(f), states: snapshot(f.stories, f.fixes), tracks: ['story', 'fix'] });
+  const page = f.page && pageNow(f.page, previous(root, today(at))).map((r) => ({ state: r.state, items: r.items }));
+  return append(root, today(at), { type: 'plan', at, by: by || null, items: items(f), states: snapshot(f.stories, f.fixes), tracks: ['story', 'fix'], ...(page ? { page } : {}) });
 }
 
 // ---- routing: which plan items a message carries, and to whom ----
@@ -535,15 +536,53 @@ function shipped(f, prev) {
     const was = RANK[before[b.id] || 'open'] || 0;
     // checked only by the done gate's own verdict on the evidence (B1); otherwise it is at most live
     const reached = now === 3 && !f.checked(b) ? Math.min(now, 2) : now;
-    if (now >= 1 && was < reached) out.push({ title: named(b) || f.titles.get(String((b.metadata || {}).story || '')) || plainTitle(b.title), now, was, reached });
+    if (now >= 1 && was < reached) out.push({ id: b.id, title: named(b) || f.titles.get(String((b.metadata || {}).story || '')) || plainTitle(b.title), now, was, reached });
   }
   for (const b of f.fixes || []) {
     if (!fixesTracked && !(b.id in before)) continue;
     const now = RANK[G.stateOf(b) || 'open'];
     const was = RANK[before[b.id] || 'open'] || 0;
-    if (now >= 1 && was < now) out.push({ title: named(b) || plainTitle(b.title), now, was, reached: now });
+    if (now >= 1 && was < now) out.push({ id: b.id, title: named(b) || plainTitle(b.title), now, was, reached: now });
   }
   return out.sort((a, b) => b.reached - a.reached);
+}
+
+// ---- what is new on the page of what the product does (lib/owner-map.js), in the page's words ----
+const RUNS = ['live', 'checked'];
+const BUILT = ['merged', ...RUNS];
+const NAMED = 2;
+// a row of `page` in one of these states holding one of these items
+const stood = (page, states, ids) => page.some((r) => states.includes(r.state) && ids.some((id) => id in r.items));
+
+// The page's rows as a plan row keeps them. Half installed is not new: a row that was never told as running, and
+// still has an item that is only merged, counts as merged whatever its State says. Without a last plan that holds
+// the page there is nothing to tell it against, so the states are kept as the page has them.
+function pageNow(rows, prev) {
+  const before = prev && prev.page;
+  return rows.map((r) => {
+    const half = before && RUNS.includes(r.state) && Object.values(r.items).includes('merged') && !stood(before, RUNS, Object.keys(r.items));
+    return half ? { ...r, state: 'merged' } : r;
+  });
+}
+
+// -> [{ text, items }], at most two: what runs or waits to be installed, then what has to be checked again.
+// items: those of the rows the line names, which get no line of their own.
+function pageLines(f, prev) {
+  if (!f.page || !prev || !prev.page) return [];
+  const before = prev.page;
+  const rows = pageNow(f.page, prev).filter((r) => r.state !== 'planned');
+  // a row the last plan knew nothing of is news only when its day is not older than that plan
+  const recent = (r) => before.some((b) => Object.keys(r.items).some((id) => id in b.items)) || Boolean(r.since && r.since >= today(prev.at));
+  const news = (states, notIn) => rows.filter((r) => states.includes(r.state) && !stood(before, notIn, Object.keys(r.items)) && recent(r));
+  const wasChecked = (id) => before.some((b) => b.items[id] === 'checked');
+  const again = rows.filter((r) => Object.entries(r.items).some(([id, st]) => st !== 'checked' && st !== 'cut' && wasChecked(id)));
+  const say = (parts) => {
+    const used = parts.filter(([, list]) => list.length);
+    if (!used.length) return [];
+    const names = (list) => `${list.slice(0, NAMED).map((r) => r.feature.replace(/\.$/, '')).join(', ')}${list.length > NAMED ? ` and ${list.length - NAMED} more` : ''}`;
+    return [{ text: used.map(([label, list]) => `${label}: ${names(list)}.`).join(' '), items: used.flatMap(([, list]) => list.slice(0, NAMED).flatMap((r) => Object.keys(r.items))) }];
+  };
+  return [...say([['New in your product', news(RUNS, RUNS)], ['Built, waits to be installed', news(['merged'], BUILT)]]), ...say([['To be checked again', again]])];
 }
 
 function brief(f, { prev, limit = 12 } = {}) {
@@ -599,10 +638,16 @@ function brief(f, { prev, limit = 12 } = {}) {
   // one line per change, up to four, but never so many that the line on what waits on the owner falls
   // past the limit: on a busy day the rest of what shipped is a count ("And N more changes"), and with
   // room for one line only the count line above stands for them all
-  const budget = limit - 2 - waitsAt;
-  const shown = changes.length <= Math.min(SHIPPED_LINES, budget) ? changes.length : Math.max(0, Math.min(SHIPPED_LINES, budget - 1));
-  for (const c of changes.slice(0, shown)) lines.push(`${c.title}: ${WORD[c.reached]}.`);
-  if (shown && changes.length > shown) lines.push(`And ${plural(changes.length - shown, 'more change')}.`);
+  // The page's lines come first of these, and what they name gets no line of its own.
+  const room = Math.max(0, limit - 2 - waitsAt);
+  const onPage = pageLines(f, prev).slice(0, room);
+  lines.push(...onPage.map((l) => l.text));
+  const saidThere = new Set(onPage.flatMap((l) => l.items));
+  const unsaid = changes.filter((c) => !saidThere.has(c.id));
+  const budget = room - onPage.length;
+  const shown = unsaid.length <= Math.min(SHIPPED_LINES, budget) ? unsaid.length : Math.max(0, Math.min(SHIPPED_LINES, budget - 1));
+  for (const c of unsaid.slice(0, shown)) lines.push(`${c.title}: ${WORD[c.reached]}.`);
+  if (shown && unsaid.length > shown) lines.push(`And ${plural(unsaid.length - shown, 'more change')}.`);
   lines.push(...problems);
   const end = 'Ask for details on any item';
   // one line: the most important one, ending with the offer

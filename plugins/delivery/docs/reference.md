@@ -987,7 +987,7 @@ is one knot, every change then reaches the same features. The map by capability 
 - **`map.js capabilities`** lists them with their files and tests, then the files nobody claims, the patterns that match
   nothing, the listed tests that use none of their capability's files, the files of several capabilities, and,
   for information, code files where nothing we can read names the file or its folder, and exported functions that nothing
-  we can read uses or names, by the search described under `retire` below, with its limits printed beside them. A file on
+  we can read uses or names, by the search described below, with its limits printed beside them. A file on
   that list may still be loaded in ways the tool cannot read: it is no advice to delete. `--check`
   exits 1 on a file or a rest of a file nobody claims, a file or function pattern that matches nothing, or a mistake in
   the list; never on a file or function that nothing names.
@@ -999,8 +999,12 @@ is one knot, every change then reaches the same features. The map by capability 
        listed. Where git shows no line of a change, the file's mode or its first line (`#!`) changed, the whole file
        counts. The answer is read from the two commits: no attribute of the working tree and no git setting alters it.
     2. **Only its tests changed.**
-    3. **Named by a brief**: the changed words of a shared document name its script or skill. A long line names only what
-       changed in it.
+    3. **Named by a brief, or by a row of what a role may run**: the changed words of a shared document name its script
+       or skill. A long line names only what changed in it. Every change of `hooks/lane-groups.json` changes what a role may
+       run, so its owner is always under 1, with each change in words: "what a role may run changed: `<group>`:
+       `<script>` `<subcommands>` added", "removed" or "moved here from" another group. The capability whose script the row
+       names is named here, as its wiring changed. So a grant for somebody's command reads apart from a change of the
+       code that holds the roles to it, where a file and its functions are named.
     4. **Shared ground changed.**
     5. **The proving tools changed**: the whole suite is asked.
   - **Possible**, it was not edited but uses what was, so it may behave differently; each has the file, the line and the
@@ -1033,6 +1037,13 @@ is one knot, every change then reaches the same features. The map by capability 
     (more than 3,000 parts), mistakes in the list, and what is never read: programs started by a string, what a changed prompt makes an agent do, and data under a name made at run
     time.
 
+  **A story or a list of files names files, not lines**, so nothing in the answer is certain, and it says so: each
+  capability with a part in one of the files is listed as "may be changed", and who uses any part of them as "at most",
+  counted by whole files. Those the story names itself come first: by an id in a line `capabilities: a, b` at its head or
+  as `cap=<id>`, or by a function of theirs in the row of the file (not where the row says that it stays or is only used).
+  A path written `scripts/x.js#fn, other` counts only those functions, and who uses them. Beside a `--diff`, what the diff
+  edits stays certain. How often such an answer is right was not measured.
+
   A proving tool that the product also loads, starts or names at run time names those users under 6 or 7, besides asking for
   the whole suite.
 
@@ -1041,37 +1052,61 @@ is one knot, every change then reaches the same features. The map by capability 
   | | This plugin | A second product | Both |
   | :-- | :-- | :-- | :-- |
   | What a change altered, found | 20 of 20 | 14 of 15 | 34 of 35, about 97 in 100 |
-  | What it could break one step away, found | 42 of 55 | 16 of 18 | 58 of 73, about 4 in 5 |
-  | Named, and beyond what the reader found | 44 of 116, about 4 in 10 | 9 of 46, about 2 in 10 | 53 of 162 |
+  | What it could break one step away, found | 43 of 55 | 16 of 18 | 59 of 73, about 4 in 5 |
+  | Named, and beyond what the reader found | 44 of 117, about 4 in 10 | 9 of 46, about 2 in 10 | 53 of 163 |
 
-  In this plugin, one step away, it found 29 of 36 ties by a call, 4 of 8 by shared data, 6 of 8 in the same file and 3 of
+  In this plugin, one step away, it found 29 of 36 ties by a call, 5 of 8 by shared data, 6 of 8 in the same file and 3 of
   3 through a service. So about one in five of what a change could break is not named, and an answer that names nothing
   never means that nothing is affected. The command ends with these numbers.
 
   A diff is read with the list at its base, so that a change cannot take a file out of its own answer; what the change adds
   is read with the list at its head. The answer names both commits.
 - **`map.js relations`** says which capability rests on which, one step, and how many use each shared file.
-- **`map.js retire --by-capability <id>`** says what would have no user left without a capability, at a named commit: its
-  own files and tests where nothing we can read names the file or its folder; its own files with no user found that are
-  named, whose folder is named, or that may be loaded, each to be checked before deleting; its own files that are still used, with
-  each user's file and line; functions on shared ground with no user we can read but its code; the files it shares, which
-  stay; the capabilities that would break; and what was not seen. It deletes nothing and does not say whether people
-  still use the feature.
-  - **The search**, one and the same for `retire` and `capabilities`, reads every file at the commit, also those no rule
-    reads. One rule: a file is to be checked first whenever any file names it, with or without its ending, or names a folder
-    it stands in, in a text or a pattern (`src/rep/*.js`, `src/rep/z-${k}.js`, `cd rep`). Only a path that goes on to
-    something that stands in that folder at the commit names that and not the folder. A common word that is also such a name counts. So does
-    a file that lies where files are loaded by their place: a short list (a workflow, a skill, a page of a web framework,
-    `*.d.ts`, a TypeScript file under a `tsconfig.json`, `__mocks__`, migrations, a framework's commands), and no more
-    than that. So does a program somebody may start by hand, a file whose language uses it with no name we can read, one
-    that a path put together at run time is seen to reach, and a test of something that stays. What uses a file that must
-    stay keeps that file too.
+- **`map.js retire --by-capability <id>`** says what taking a capability out comes to, at a named commit. One rule: a file
+  is held only by **running code of something that stays**. Its own files and tests do not hold it, and neither does a
+  text, a test or a list that only names it: each of those is a line to edit. The head of a role, an agent or a skill is
+  read by a program, so a file it names there (`composes: agents/x.md`) is held. It answers in five parts:
+  - **A. Goes.** Its files and tests that no such code is seen to use, and functions on shared ground that only they use.
+    Beside each file stands what to look at before deleting: that something loads it by its place, that somebody may start
+    it by hand, the code that may load any file of its folder by a name made at run time, and how often its name
+    stands as a word that may be another thing. `--all` names those.
+  - **B. Only with these edits.** Each file and line that names what goes: its section in a file it shares, the option of a
+    command that only it tells about, a text, a test, a comment, a list, and its own entry in the list of capabilities.
+    A line of a role, an agent or a skill that sends an agent to it says so: with that line gone, nobody is told to use it.
+    Its tests that also load or name a file that stays, or of which it is not told what they test, are listed apart here:
+    they are kept, with the lines about what goes. A test stands under A only when everything it tests goes.
+  - **C. Breaks if it goes.** The capabilities whose code uses it, with file and line, one step; then its files and
+    functions that stay until that code is changed, with the lines to edit should they go too.
+  - **D. Told once, not as users.** Plans, stories, reviews and the glossary that name it, counted. A plan that still has
+    unfinished stories and says in a table of files that it changes one of these stands out by name.
+  - **E. Not seen.** What the search does not cover, and lines that tell of the capability with no name to find.
+
+  A name counts as this file's where its path says so, where no other file has that name, or where it stands in a list of
+  its neighbours. It deletes nothing and does not say whether people still use the feature. A file under A may still be
+  loaded in ways this cannot read, and taking it out is the owner's decision.
+- **Documents about the product use nothing**, in all four commands: a plan, a story, a review, a decision, the
+  glossary, the change log, by the folder or the name they have (`.delivery/`, `docs/plans/`, `HISTORY.md` and the like).
+  Only prose is one (Markdown or plain text), and a log of a run under `.delivery/`. A web page, a component, a script or a
+  spike is not, whatever its name or folder: `history.html` holds the script it loads. A document that the list gives to a
+  capability is part of the product and counts.
+- **The search by name** behind `retire`, and behind the code that `capabilities` says nothing names, reads every file at the
+  commit, also those no rule reads.
+  - `capabilities` leaves a file off that list whenever anything but such a document names it, with or without its
+    ending, or names a folder it stands in, in a text or a pattern (`src/rep/*.js`, `src/rep/z-${k}.js`, `cd rep`). Only a
+    path that goes on to something that stands in that folder at the commit names that and not the folder. A common word
+    that is also such a name counts. So does a file that lies where files are loaded by their place: a short list (a
+    workflow, a skill, a page of a web framework, `*.d.ts`, a TypeScript file under a `tsconfig.json`, `__mocks__`,
+    migrations, a framework's commands), and no more than that. So does a program somebody may start by hand, a file whose
+    language uses it with no name we can read, and one that a path put together at run time is seen to reach.
   - A function on shared ground is listed only where no other text holds its name, but for files that load it by that name,
     and where its own file does not read its exports by a computed name.
-  - So the first list is nearly always empty. That is the intent: somebody may delete on it, and a file on it may still be
-    loaded in ways this cannot read. The second list gives the reason, with file and line, to look at.
 - **A product without the list** is told so, and the command exits 1. It never answers that nothing is affected.
-- `--register <file>` reads the list from that file and not from the commit or the project, for an old commit or a
+- **Where the product folder stands.** Where the commit read is not the tip of the product's main branch, one line says how
+  many commits it is behind or ahead, or that it is not on main (`offMain` in `--json`): a checkout left on an old branch
+  makes a right list look wrong. Main is `origin`'s as last fetched, else the local one; nothing is fetched. It is
+  not said at the tip, where no main is known, or for a diff whose head is named, and it changes no exit code.
+- `--register <file>` refuses the form a project keeps beside its page, which has no names, and says to use `--project`.
+  Else it reads the list from that file and not from the commit or the project, for an old commit or a
   draft. It is read as the product's form, with its own names.
   `--all` prints every file and `--json` the whole answer. TypeScript's `./x.js` is found as `x.ts` in these four
   commands only.
@@ -1091,7 +1126,19 @@ names the row's capability in the list beside the page (The map by capability). 
   another machine, Proof keeps the count the page has while the item's marks stand, else says "count not on this machine".
 - **Who writes what.** The tool: State, Since (the day of the record that made the state; other words found there go to
   the Note), Proof and its own "True as of" line, known by the hidden mark at its end. The Product Manager: every other
-  cell and all other text. No row is added or moved.
+  cell and all other text. No row is added.
+- **Planned rows.** A row of the second table (Area, Feature, "Where it stands", and PRD where there is one) whose
+  comment names items moves up, once, when every item that is not cut is merged, live or checked: after the last row of
+  its Area in the first table, else at the end. State, Since and Proof are written as for any row, the other cells go by
+  the name of their column, and the Note keeps `was planned: <where it stood>`. It stays, and `check` says why, when all
+  its items are cut, the first table has no column for words it holds, or a row there has the same Feature. A damaged
+  second table stops these moves only.
+- **In the briefing.** At most two lines after the first, in the page's words, two features named in each part and the
+  rest counted: `New in your product:` and `Built, waits to be installed:` on one line, `To be checked again:` on the
+  other. They compare the rows with those the last plan kept, by their items, so a reworded feature, one more item on a
+  running row and rows joined or split are not news; a feature that is partly only merged counts as waiting until it was
+  once told as new. A change named there gets no line of its own. The first briefing, and a product with no page, say
+  nothing; the lines never push out what waits on you.
 - **When.** At the merge, at a deploy mark and when the verified mark changes. It is written straight onto the newest
   main of the project's repository, within 20 seconds; what cannot be read or written leaves the page as it was, and the
   briefing says so. A change of the page not committed or not pushed in the project folder stops the write.
