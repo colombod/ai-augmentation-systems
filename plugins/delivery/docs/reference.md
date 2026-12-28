@@ -1087,6 +1087,7 @@ nothing and does not bring the project folder up to date first.
   same version of the plugin with the same first line gives the same output.
 - **What is followed.** Requirement -> story -> item -> merge -> deploy -> pass rows that count. Ids repeat across
   initiatives, so a requirement is `<initiative>/<id>`. Each line names the links it was read from, or the one missing.
+  The chain does not pass through the list of capabilities: the files and tests a capability is tied to are not read here.
 - **Proven** means that every piece of work that names the requirement is checked now. All of this has to hold, and in any
   doubt it is not proven and the line says why ("not proven while: ..."):
   - the story names it in one line, `requirements: [...]`, the form that the agreed scope covers (the hash taken when the

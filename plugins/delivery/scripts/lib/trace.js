@@ -31,6 +31,7 @@ const LIMITS = [
   'requirements written only as prose with no id, and points of a requirement that carry no number or letter, or whose numbers stand unmarked inside a sentence',
   'every wording of a denial: that something is not built here is read from a list of phrases, and an unusual wording can pass',
   'work done before the tracker kept merges, deploys and checks: at most "no record", and "nothing" where no story or item tells of it',
+  'the list of capabilities: the chain goes from a requirement to its stories, items, merges and pass rows, and does not pass through the files and tests a capability is tied to',
 ];
 
 // how the reason of a superseded story begins where the work was already there
