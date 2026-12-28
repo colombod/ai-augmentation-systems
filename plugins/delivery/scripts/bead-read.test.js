@@ -132,4 +132,15 @@ test('evidence add keeps its row and warns when bd fails after the row is on dis
   assert.doesNotMatch(r.out, /all criteria verified/);
   // and with bd answering, the same step reports the verification
   assert.match(second(good).out, /all criteria verified: state-verified/);
+  // the write before that one, of the row's head on the bead, can fail the same way
+  const rows = G.readEvidence(root, BEAD).length;
+  const noHead = second({ ...good, update: (id, change) => { if ((change.metadata || {}).evidence_head) throw new Error(`bd update ${id}: Error: database is locked`); good.update(id, change); } });
+  assert.equal(noHead.code, 0, noHead.out);
+  assert.equal(G.readEvidence(root, BEAD).length, rows + 1);
+  assert.match(noHead.out, /is written, but bd did not take the write \(Error: database is locked\), so its evidence_head is not recorded/);
+  // adding again once bd answers records the head
+  const again = second(good);
+  assert.equal(again.code, 0, again.out);
+  assert.doesNotMatch(again.out, /not recorded/);
+  assert.equal(G.headProblem(G.readEvidenceChecked(root, BEAD), good.show(BEAD)), null);
 });

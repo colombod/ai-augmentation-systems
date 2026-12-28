@@ -65,11 +65,9 @@ function done(bead, inp) {
 function record(store, root, id, row, recorded) {
   const full = G.appendEvidence(root, id, row, { recorded });
   const fresh = require('./lib/bd.js').lookupBead(store, id);
-  if (!fresh.bead) {
-    full.headProblem = `warning: ${full.id} is written, but ${require('./lib/bd.js').lookupProblem(id, fresh)}, so its evidence_head is not recorded: record it with evidence.js add again once bd answers, or message the Delivery Manager`;
-    return full;
-  }
-  store.update(id, { metadata: { ...(fresh.bead.metadata || {}), evidence_head: full.head } });
+  const unrecorded = (why) => Object.assign(full, { headProblem: `warning: ${full.id} is written, but ${why}, so its evidence_head is not recorded: record it with evidence.js add again once bd answers, or message the Delivery Manager` });
+  if (!fresh.bead) return unrecorded(require('./lib/bd.js').lookupProblem(id, fresh));
+  try { store.update(id, { metadata: { ...(fresh.bead.metadata || {}), evidence_head: full.head } }); } catch (err) { return unrecorded(`bd did not take the write (${require('./lib/bd.js').readError(err)})`); }
   return full;
 }
 const headNote = (row) => (row.headProblem ? `\n${row.headProblem}` : '');
