@@ -44,8 +44,15 @@ const mergeCmd = (pr, repo, head) => `\`gh pr merge ${pr} -R ${repo} --match-hea
 const restMergeCmd = (pr, repo, head) => `\`gh api -X PUT repos/${repo}/pulls/${pr}/merge -f merge_method=squash -f sha=${head || '<full head sha>'}\``;
 const mergeCmdFor = (view) => (view && view.via === 'rest' ? restMergeCmd : mergeCmd);
 
+// The tracker as one check of the gate reads it: once, however many of its steps ask (lib/bd.js oneReading)
+function readingOf(root, bd) {
+  const B = require('./lib/bd.js');
+  return B.oneReading(bd || B.makeBd({ cwd: root, timeoutMs: 10000 }));
+}
+
 // { ok, why, fix, head, review, warnings, view }
-function gate(root, pr, { head: named, gh, team, repo, planDrift, readFile, roleDir, bd, verifyRecord } = {}) {
+function gate(root, pr, { head: named, gh, team, repo, planDrift, readFile, roleDir, bd: given, verifyRecord } = {}) {
+  const bd = readingOf(root, given);
   const view = ghFor(root, gh, repo)(pr) || { unavailable: 'no answer' };
   const { rows, problem } = R.read(root, pr);
   const seen = view.headRefOid || null;
@@ -91,7 +98,7 @@ function gate(root, pr, { head: named, gh, team, repo, planDrift, readFile, role
     const fc = featureStep(pr, view, head, v.review, rows, { root, team, roleDir, repo, bd, verifyRecord });
     if (fc.refuse) return { ...v, ok: false, ...fc.refuse, head, warnings, view, rows };
     if (fc.warning) warnings.push({ kind: 'feature-unchecked', detail: fc.warning });
-    const d = (planDrift || defaultPlanDrift)(root);
+    const d = (planDrift || defaultPlanDrift)(root, bd);
     if (d.length) return { ...v, ok: false, why: `the plan is behind what shipped: ${d[0].detail}${d.length > 1 ? ` (and ${d.length - 1} more)` : ''}`, fix: `Bring it up to date: ${R.cmd('plan-sync.js', 'apply')}, then check again`, head, warnings, view, rows };
   }
   return { ...v, head, warnings, view, rows };
@@ -328,9 +335,9 @@ function storiesOn(rows, root, bd, req = R.lastRequest(rows) || {}) {
   return { texts, notes, citing: (rid) => of.filter((b, i) => texts[i].includes(rid)) };
 }
 
-function defaultPlanDrift(root) {
+function defaultPlanDrift(root, bd) {
   let beads = null;
-  try { beads = require('./lib/bd.js').makeBd({ cwd: root, timeoutMs: 10000 }).list({ all: true }); } catch (err) { beads = null; }
+  try { beads = bd.list({ all: true }); } catch (err) { beads = null; }
   return require('./lib/plan-sync.js').drift(root, { beads });
 }
 
@@ -346,7 +353,8 @@ function pausedCheck(who, pr, paused, { head, gh, repo, planDrift, bd }) {
     `Leave PR ${pr} open and tell the builder that the merge waits for the owner; read the pause with ${R.cmd('goal.js', 'show', who.root)}`,
     ...(also ? [`Not only the pause, for after the owner lifts it: ${also}.`] : [])].join('\n') };
 }
-function check(root, pr, opts) {
+function check(root, pr, given) {
+  const opts = { ...given, bd: readingOf(root, given.bd) };
   const g = gate(root, pr, opts);
   // computed here, not in gate(): the role gate runs gate() inside a hook, and this maps the product
   const impact = g.ok ? impactStep(pr, g.view, g.head, g.rows, { root, ...opts }) : null;
