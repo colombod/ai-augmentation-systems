@@ -10,6 +10,10 @@
 // "True as of" line, "read-around=<hash>" (the text around the tables, asked once). "m=<hash>" is the items' marks the
 // count was written from. A line that starts "True as of" without the tool's mark is the Product Manager's.
 //
+// A part headed "You asked, not working yet" holds what the owner asked for and does not have, a row for each with the
+// ask's own item first in its comment. The tool writes where each stands and the day it was asked, takes no row out, and
+// keeps the asks it has seen on its own line ("asked: a, b"), so that a row taken out without proof is named.
+//
 // The page is read at the newest main of the project's repository and written there in one step, without the project
 // folder: a push that loses the race is worked out again from the new page. No commit is ever left in the folder.
 // All of it ends within LIMIT_MS, and nothing here holds or changes a merge, a deploy or a check.
@@ -47,6 +51,11 @@ const DATED = /True as of \d{4}-\d{2}-\d{2}\./;
 // the state a State cell begins with; what stands behind it was written by hand
 const STATE_WORD = /^[*_`\s]*(checked|live|merged|planned|cut)\b[*_`]*/i;
 const WORDS = /[A-Za-z0-9](?:[A-Za-z0-9_-]|\.(?=[A-Za-z0-9]))*/g;
+// the part for what was asked and does not work yet, its columns, and the tool's list of the asks that stood in it
+const ASKS = 'You asked, not working yet';
+const ASKS_HEAD = new RegExp(`^#{2,6}\\s+${ASKS}\\s*$`);
+const ASKS_COLS = ['what you asked for', 'where it stands', 'asked', 'note'];
+const ASKED = /[ \t]*<!--\s*asked:\s*([^>]*?)\s*-->/;
 const split = (line) => line.split(/(?<!\\)\|/);
 const isRule = (l) => /^\s*\|[\s:|-]+\|\s*$/.test(l || '');
 const headOf = (line) => split(line.trim()).slice(1, -1).map((c) => c.trim().toLowerCase());
@@ -60,6 +69,11 @@ function parse(text) {
   const lines = text.split('\n');
   const head = headAt(lines);
   if (head < 0) throw new Error('the page is damaged: it has no table with Feature, State, Since and Proof');
+  return { lines, head, ...tableAt(lines, head) };
+}
+
+// { col, rows } of the table whose header is at `head`
+function tableAt(lines, head) {
   const names = headOf(lines[head]);
   const col = Object.fromEntries(names.map((n, i) => [n, i + 1]));
   const rows = [];
@@ -72,8 +86,21 @@ function parse(text) {
     const [ids = '', ...flags] = m ? m[1].split(';').map((x) => x.trim()) : [];
     rows.push({ at, parts, items: ids.split(',').map((x) => x.trim()).filter(Boolean), flags: Object.fromEntries(flags.filter(Boolean).map((f) => f.split('='))) });
   }
-  return { lines, head, col, rows };
+  return { col, rows };
 }
+
+// The part for what was asked: { col, rows }, or null where the page has none
+function asksPart(lines) {
+  const at = lines.findIndex((l) => ASKS_HEAD.test(l));
+  if (at < 0) return null;
+  const next = lines.findIndex((l, i) => i > at && l.startsWith('#'));
+  const head = lines.findIndex((l, i) => i > at && (next < 0 || i < next) && /^\s*\|/.test(l) && isRule(lines[i + 1]));
+  if (head < 0) return { col: {}, rows: [] };
+  const lacks = ASKS_COLS.filter((c) => !headOf(lines[head]).includes(c));
+  if (lacks.length) throw new Error(`the page is damaged: the table under "${ASKS}" has no column ${lacks.map((c) => `"${c}"`).join(', ')}`);
+  return tableAt(lines, head);
+}
+const askedOn = (lines) => [...new Set(lines.filter((l) => AS_OF.test(l)).flatMap((l) => (ASKED.exec(l) || ['', ''])[1].split(',')).map((x) => x.trim()).filter(Boolean))];
 
 const get = (row, i) => (i ? row.parts[i].replace(/<!--[\s\S]*?-->/g, '').trim() : '');
 function put(row, i, value) {
@@ -212,6 +239,118 @@ function writeSince(row, col, since) {
   put(row, col.since, since);
 }
 
+// ---------- what was asked and does not work yet ----------
+
+const RECORD = /^(?:dec|ans)-/;
+// the plan or the decision a row's "later" names, in words
+const byWhat = (later) => (RECORD.test(later) ? `on ${later}` : `in the plan ${later}`);
+// whether that is here: a plan's folder, or a record of this project or of the one that serves it
+function onRecord(root, later) {
+  if (!RECORD.test(later)) return fs.existsSync(path.join(root, INITIATIVES, later.split('/')[0]));
+  const has = (store) => { try { return require('./operator-records.js').listRecords(store).some((r) => r.id === later); } catch (err) { return false; } };
+  if (has(root)) return true;
+  try { const home = require('./manifest.js').servingProject(require('./owner-stop.js').committedTeam(root)); return Boolean(home) && has(home); } catch (err) { return false; }
+}
+// the owner's record an item was cut under -> { later } or, where its rows are not on this machine, { unread }
+function cutUnder(root, bead, team) {
+  try {
+    const inp = require('./gate-context.js').gateInputs(root, bead, { team });
+    const later = (inp.rows.filter((r) => r.type === 'cut').pop() || {}).record;
+    return later ? { later } : { unread: Boolean(inp.evidenceProblem) };
+  } catch (err) { return { unread: true }; }
+}
+
+// How one ask stands -> { state, where, works, later }. It works only as a row of what the owner has is "checked", with
+// no item left out of that, and with the ask's own item, the first, among those checked. state: where, without the
+// plan or decision it names.
+function standingOf(row, byId, ctx) {
+  const ask = byId.get(row.items[0]);
+  const none = (why) => ({ state: 'not known', where: `not known: ${why}`, works: false });
+  if (!row.items.length) return none('no item');
+  if (!ask) return none('its item is not in the tracker');
+  const own = G.stateOf(ask);
+  const r = stateOfRow(row.items, byId, '', () => false, ctx);
+  if (own === 'cut') {
+    const { later, unread } = row.flags.later ? row.flags : cutUnder(ctx.root, ask, ctx.team);
+    return { state: 'left out', where: later ? `left out ${byWhat(later)}` : `left out, ${unread ? 'on a record that is not on this machine' : 'and no record says why'}`, works: false, later };
+  }
+  if (own === 'verified' && r.state === 'checked' && !r.unread.length) return { state: 'works', where: `works${r.since ? `, seen on ${r.since}` : ''}`, works: true };
+  const closed = ask.status === 'closed';
+  const begun = !closed && row.items.map((id) => byId.get(id)).some((b) => b && (b.started_at || b.status === 'in_progress'));
+  const far = r.state && r.state !== 'cut' ? `${r.unread.length ? 'in part ' : ''}${r.state === 'merged' ? 'merged' : 'live but not seen working'}` : begun ? 'started' : '';
+  const said = (end, more = '') => { const state = [far, end].filter(Boolean).join('; '); return { state, where: `${state}${more}`, works: false }; };
+  if (closed) return said('closed without proof');
+  const { later } = row.flags;
+  // a plan can put off what the tracker still has open, as long as nobody has begun it
+  if (ask.status === 'deferred' || (later && !far)) return { ...said('put off', later ? ` ${byWhat(later)}` : ', and no record says why'), later };
+  return said(far ? '' : 'not started');
+}
+
+// the day it was asked: the one written in the row where it is earlier than the item, else the day the item was made
+function askedDay(cell, ask) {
+  const made = day(ask && ask.created_at);
+  const written = /^\d{4}-\d{2}-\d{2}$/.test(plain(cell)) ? day(plain(cell)) : null;
+  return written && (!made || written < made) ? written : made;
+}
+
+// Every ask of the page: { part, rows: [{ row, words, id, day, ...standingOf }], removed, seen }, or null where the page
+// neither has the part nor had it. removed: asks whose row is gone without proof; seen: the tool's list from now on.
+function asksOf(lines, byId, ctx) {
+  const part = asksPart(lines);
+  const before = askedOn(lines);
+  if (!part && !before.length) return null;
+  const rows = (part ? part.rows : []).map((row) => ({ row, id: row.items[0] || null, words: get(row, part.col['what you asked for']).replace(/\\\|/g, '|'), day: askedDay(get(row, part.col.asked), byId.get(row.items[0])), ...standingOf(row, byId, ctx) }));
+  const here = rows.filter((r) => byId.has(r.id)).map((r) => r.id);
+  const removed = before.filter((id) => !rows.some((r) => r.id === id) && !standingOf({ items: [id], flags: {} }, byId, ctx).works);
+  return { part, rows, removed, seen: [...new Set([...before.filter((id) => here.includes(id) || removed.includes(id)), ...here])] };
+}
+
+// Writes where each ask stands and its day. Words written there by hand go to the Note.
+function writeAsks(asks, lines) {
+  for (const { row, where, day: on, later } of asks.rows) {
+    const { col } = asks.part;
+    const cell = get(row, col['where it stands']);
+    if (cell && cell !== where && row.flags.w !== hash(cell) && !cell.startsWith('not known: ')) addToNote(row, col.note, cell);
+    put(row, col['where it stands'], where);
+    row.flags.w = hash(where);
+    // kept, so that a machine without the item's rows says the same
+    if (later) row.flags.later = later;
+    const said = get(row, col.asked);
+    if (on && said !== on) {
+      if (said && !day(plain(said))) addToNote(row, col.note, said);
+      put(row, col.asked, on);
+    }
+    lines[row.at] = lineOf(row);
+  }
+}
+
+// What the Product Manager has to settle of them
+function asksNamed(asks, root, byId, inMain) {
+  const out = [];
+  for (const r of asks.rows) {
+    const later = r.state.endsWith('put off') || r.state === 'left out' ? r.later : null;
+    const kind = !r.id ? 'no item' : !byId.has(r.id) ? 'not in the tracker'
+      : asks.rows.some((x) => x !== r && x.id === r.id) ? 'shared'
+        : r.works ? (inMain.has(r.id) ? 'in both' : 'works')
+          : /no record says why$/.test(r.where) ? 'no record' : later && !onRecord(root, later) ? 'not found' : null;
+    if (kind) out.push({ kind, words: r.words, id: r.id, how: r.state === 'left out' ? r.state : 'put off', later });
+  }
+  return [...out, ...asks.removed.map((id) => ({ kind: 'removed', id, words: (byId.get(id) || {}).title || '' }))];
+}
+
+// What the briefing says of them, from the page as it stands here: null, or { rows: [{ id, words, day, state, works }],
+// removed, worksNow(id) }: whether an ask no row names works. beads: called only where the page has asks. Throws where
+// they cannot be read.
+function asksNow(root, beads, { team, verifyRecord } = {}) {
+  const [page] = localPages(root);
+  const lines = page ? read(root, page).split('\n') : [];
+  if (!lines.some((l) => ASKS_HEAD.test(l)) && !askedOn(lines).length) return null;
+  const byId = new Map(beads().map((b) => [b.id, b]));
+  const ctx = { root, team, verifyRecord };
+  const asks = asksOf(lines, byId, ctx);
+  return { rows: asks.rows.map(({ id, words, day: on, state, works }) => ({ id, words, day: on, state, works })), removed: asks.removed, worksNow: (id) => standingOf({ items: [id], flags: {} }, byId, ctx).works };
+}
+
 // The page worked out from the records -> { text, named, settled, why }. Writes nothing.
 function compute(root, text, beads, { team, verifyRecord, now = new Date().toISOString(), settle = null } = {}) {
   const p = parse(text);
@@ -221,7 +360,8 @@ function compute(root, text, beads, { team, verifyRecord, now = new Date().toISO
   const first = asOfAt < 0;
   const askedAround = first ? null : AS_OF.exec(p.lines[asOfAt])[1];
   addNote(p);
-  const named = { unnamed: [], differs: [], since: [], notes: [], unread: [], cut: [], around: false };
+  const asks = asksOf(p.lines, byId, { root, team, verifyRecord });
+  const named = { unnamed: [], differs: [], since: [], notes: [], unread: [], cut: [], asks: [], around: false };
   let settled = false;
   let why = null;
   for (const row of p.rows) {
@@ -292,23 +432,26 @@ function compute(root, text, beads, { team, verifyRecord, now = new Date().toISO
     if (stateWord(get(row, p.col.state)) === 'cut') named.cut.push({ feature: get(row, p.col.feature), items: row.items });
   }
   const inRows = new Set(p.rows.flatMap((r) => r.items));
-  named.unnamed = beads.filter((b) => ['merged', 'deployed', 'verified'].includes(G.stateOf(b)) && !inRows.has(b.id) && !(b.metadata || {})[NOTHING]).map((b) => ({ id: b.id, title: b.title || '' }));
+  if (asks) { writeAsks(asks, p.lines); named.asks = asksNamed(asks, root, byId, inRows); }
+  // what stands among the asks is no row of what the owner has yet
+  const asked = new Set(asks ? [...asks.rows.flatMap((r) => (r.works ? [r.id] : r.row.items)), ...asks.removed] : []);
+  named.unnamed = beads.filter((b) => ['merged', 'deployed', 'verified'].includes(G.stateOf(b)) && !inRows.has(b.id) && !asked.has(b.id) && !(b.metadata || {})[NOTHING]).map((b) => ({ id: b.id, title: b.title || '' }));
   const around = aroundOf(p.lines);
   if (settle === 'text') settled = first || askedAround === around;
   named.around = settle !== 'text' && (first || askedAround === around);
   const dated = `True as of ${day(now)}.`;
-  const mark = `<!-- product-map${named.around ? `; read-around=${around}` : ''} -->`;
+  const mark = `<!-- product-map${named.around ? `; read-around=${around}` : ''} -->${asks && asks.seen.length ? ` <!-- asked: ${asks.seen.join(', ')} -->` : ''}`;
   if (!first) {
     // one such line: the tool's part of any further one goes, and what else it holds stays
     for (let i = p.lines.length - 1; i > asOfAt; i--) {
       if (!AS_OF.test(p.lines[i])) continue;
-      const rest = p.lines[i].replace(AS_OF, '').replace(DATED, '');
+      const rest = p.lines[i].replace(ASKED, '').replace(AS_OF, '').replace(DATED, '');
       if (rest.trim()) p.lines[i] = rest.replace(/^[ \t]+/, '');
       // a line of its own goes, with the empty line above it
       else if (p.lines[i - 1].trim()) p.lines.splice(i, 1);
       else { p.lines.splice(i - 1, 2); i--; }
     }
-    const line = p.lines[asOfAt];
+    const line = p.lines[asOfAt].replace(ASKED, '');
     p.lines[asOfAt] = DATED.test(line) ? line.replace(DATED, dated).replace(AS_OF, mark) : line.replace(AS_OF, `${dated} ${mark}`);
   } else {
     const title = p.lines.findIndex((l) => l.startsWith('# '));
@@ -543,4 +686,4 @@ function look(root, o = {}) {
   } catch (err) { return { why: oneLine(err) }; }
 }
 
-module.exports = { update, look, said, failed, proofOf, rowsOf, PAGE, NOTHING };
+module.exports = { update, look, said, failed, proofOf, rowsOf, asksNow, ASKS, PAGE, NOTHING };

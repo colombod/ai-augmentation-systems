@@ -325,7 +325,12 @@ function facts(root, { bd, team, now, gh, ci, budget, budgetOpts, verifyRecord, 
   const unreadableStalls = watch && (watch.unreadable || (watch.unreadableParts || []).join('; '));
   // the free session places per host (team-runtime-27): a list, or read here; never throws
   const hostPlaces = Array.isArray(places) ? places : safe(() => require('./host-capacity.js').teamPlaces(team), []);
-  return { root, now, team, places: hostPlaces, stalls: (watch && watch.stalls) || [], stalls_paused: (watch && watch.paused) || null, stalls_unreadable: unreadableStalls || null, restarts, stories, fixes: fixBeads.filter((b) => !known.has(b.id)), titles, spikes: openSpikes, checks, andon, unknowns, queue, questions, map_failed: safe(() => require('./owner-map.js').failed(root), null), budget: ctx.budget, areas: W.areas(stories), next, known, prs, held, storyOf: ctx.storyOf, checked, newWork, switched };
+  return { root, now, team, places: hostPlaces, stalls: (watch && watch.stalls) || [], stalls_paused: (watch && watch.paused) || null, stalls_unreadable: unreadableStalls || null, restarts, stories, fixes: fixBeads.filter((b) => !known.has(b.id)), titles, spikes: openSpikes, checks, andon, unknowns, queue, questions, map_failed: safe(() => require('./owner-map.js').failed(root), null), asks: asksRead(root, { bd, team, verifyRecord }), budget: ctx.budget, areas: W.areas(stories), next, known, prs, held, storyOf: ctx.storyOf, checked, newWork, switched };
+}
+
+// what the owner asked for and does not have (lib/owner-map.js); null where the page has no such part
+function asksRead(root, { bd, team, verifyRecord }) {
+  try { return require('./owner-map.js').asksNow(root, () => bd.list({ all: true }) || [], { team, verifyRecord }); } catch (err) { return { unread: true }; }
 }
 
 // ---- the plan for the day ----
@@ -443,7 +448,7 @@ function previous(root, date) {
 
 function record(root, f, { by, now } = {}) {
   const at = now || new Date().toISOString();
-  return append(root, today(at), { type: 'plan', at, by: by || null, items: items(f), states: snapshot(f.stories, f.fixes), tracks: ['story', 'fix'] });
+  return append(root, today(at), { type: 'plan', at, by: by || null, items: items(f), states: snapshot(f.stories, f.fixes), tracks: ['story', 'fix'], ...(f.asks && f.asks.rows ? { asks: Object.fromEntries(f.asks.rows.filter((r) => r.id).map((r) => [r.id, { state: r.state, words: r.words }])) } : {}) });
 }
 
 // ---- routing: which plan items a message carries, and to whom ----
@@ -546,6 +551,32 @@ function shipped(f, prev) {
   return out.sort((a, b) => b.reached - a.reached);
 }
 
+// What was asked and does not work yet, on one line: how many, the oldest three with their age, and what changed since
+// the last plan. Said for as long as the page has the part, also when nothing changed.
+const OLDEST = 3;
+function asksLine(f, prev) {
+  const { ASKS } = require('./owner-map.js');
+  const a = f.asks;
+  if (!a) return null;
+  if (a.unread) return `${ASKS}: the list could not be read.`;
+  const before = prev && prev.asks;
+  const open = a.rows.filter((r) => !r.works);
+  const words = (r) => r.words.replace(/[*_`]/g, '').replace(/[.\s]+$/, '');
+  const how = (r) => r.state.replace(/; /g, ', ');
+  const age = (r) => { const n = Math.round((Date.parse(today(f.now)) - Date.parse(r.day)) / DAY); return n > 0 ? `asked ${plural(n, 'day')} ago` : 'asked today'; };
+  const oldest = [...open].sort((x, y) => String(x.day || '9').localeCompare(String(y.day || '9'))).slice(0, OLDEST);
+  const changed = a.rows.filter((r) => before && r.id in before && before[r.id].state !== r.state).map((r) => `${words(r)} (${r.works ? 'works now' : `now ${how(r)}`})`);
+  // a row moved up since then, with its proof, is said once here
+  const up = Object.entries(before || {}).filter(([id, x]) => x.state !== 'works' && !a.rows.some((r) => r.id === id) && a.worksNow(id)).map(([, x]) => `${words(x)} (works now)`);
+  const moves = [...up, ...changed];
+  if (!a.rows.length && !a.removed.length && !moves.length) return null;
+  const parts = [`${ASKS}: ${open.length || 'nothing'}${a.removed.length ? `, and ${a.removed.length} more taken off the page with no proof` : ''}.`];
+  if (oldest.length) parts.push(`${open.length > oldest.length ? 'The oldest: ' : ''}${oldest.map((r) => `${words(r)} (${[r.day ? age(r) : '', r.state === 'not known' ? 'where it stands is not known' : how(r)].filter(Boolean).join(', ')})`).join('; ')}.`);
+  if (moves.length) parts.push(`Changed: ${moves.slice(0, OLDEST).join('; ')}${moves.length > OLDEST ? `; and ${moves.length - OLDEST} more` : ''}.`);
+  else if (before && open.length) parts.push('None of them changed since the last briefing.');
+  return parts.join(' ');
+}
+
 function brief(f, { prev, limit = 12 } = {}) {
   const lines = [];
   const AN = require('./andon.js');
@@ -560,8 +591,11 @@ function brief(f, { prev, limit = 12 } = {}) {
   lines.push(merged || live || done
     ? `${since}: ${plural(merged, 'change')} merged, ${live} live, ${done} checked on the customer's app.`
     : `${since}: nothing new merged, live or checked on the customer's app.`);
+  // then what was asked and does not work yet; with room for one or two lines its count goes on the first
+  const asked = asksLine(f, prev);
+  if (asked && limit <= 2) lines[0] += ` ${asked.split('. ')[0].replace(/\.$/, '')}.`;
   // then the open problems: the resume time and stalls lead them (R-43)
-  const problems = [];
+  const problems = asked && limit > 2 ? [asked] : [];
   const r = resumesAt(f);
   if (r) problems.push(`The team resumes at ${require('./watchdog.js').clock(Date.parse(r))}, when the usage limit resets (restart scheduled).`);
   problems.push(...[...new Set(stallItems(f).map((x) => x.plain))].slice(0, r ? 1 : 2));
@@ -590,6 +624,8 @@ function brief(f, { prev, limit = 12 } = {}) {
   // a served product's queue that cannot be read is said on the same line, so no limit on lines drops it
   const unread = served.unread.length ? `; whether ${served.unread.join(', ')} holds a step for you could not be read` : '';
   problems.push(waits.length ? `Waiting on you: ${waits.join('; ')}${unread}.` : `Nothing is waiting on you${unread ? ` here${unread}` : ''}.`);
+  // it never costs the line on what waits on the owner: on a full day it stands on the first line
+  if (asked && problems[0] === asked && problems.length > limit - 2) lines[0] += ` ${problems.shift()}`;
   const waitsAt = problems.length;
   const next = items(f).filter((x) => x.section === 4).map((x) => x.plain);
   if (next.length) problems.push(`Today the team works on: ${next.slice(0, 2).join('; ')}${next.length > 2 ? `, and ${next.length - 2} more` : ''}.`);

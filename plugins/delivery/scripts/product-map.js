@@ -11,7 +11,20 @@ const { whoAmI } = require('./lib/gate-context.js');
 
 const USAGE = "usage: product-map.js check | apply | none <item> --why '<reason>' | settle <item>|text [--project <root>]";
 
+// one line for each ask to settle ("You asked, not working yet")
+const ASK = {
+  'no item': () => 'it names no item: give the ask an item of its own and name it first in the row\'s <!-- items: --> comment',
+  'not in the tracker': (x) => `${x.id} is not in the tracker: name the ask's own item first in the row's <!-- items: --> comment`,
+  shared: (x) => `${x.id} stands for another ask too: give each its own item`,
+  works: (x) => `${x.id} is checked: move the row up to what the owner has`,
+  'in both': (x) => `${x.id} is checked and stands in what the owner has: take it out of this part`,
+  'no record': (x) => `${x.id} is ${x.how} and nothing says why: add the plan or the owner's decision to the row's comment (; later=<plan or dec-...>)`,
+  'not found': (x) => `${x.later}, which it is ${x.how} by, was not found here: name the plan's folder or the owner's decision`,
+};
+const askLine = (x) => (x.kind === 'removed' ? `${x.id} ${x.words}: its row was taken out of "${M.ASKS}" with no proof that it works: put it back` : `${M.ASKS}: "${x.words}": ${ASK[x.kind](x)}`);
+
 const said = (n) => [
+  ...n.asks.map(askLine),
   ...n.unnamed.map((b) => `${b.id} ${b.title}: shipped, and no row of what the owner has names it: add it to a row's <!-- items: --> comment, or product-map.js none ${b.id} --why '<reason>'`),
   ...n.cut.map((x) => `"${x.feature}": every item of this row is cut (${x.items.join(', ')}): take the row out, or name what stands in its place`),
   ...n.since.map((d) => `"${d.feature}": Since says ${d.page}, the records say ${d.records} (${d.items.join(', ')}): left as it is until product-map.js settle ${d.items[0]}`),

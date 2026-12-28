@@ -1098,8 +1098,37 @@ names the row's capability in the list beside the page (The map by capability). 
   the Note column, moves there what Proof holds beyond item and count, names items in the comments, and lists the rows
   whose state or day differs from the records. Such a row is kept until it is settled or page and records agree. A page
   `feature-map.md` in an initiative's folder is moved to `.delivery/product-map.md`.
+- **You asked, not working yet.** A part of the page under a heading with exactly these words, for what the owner asked
+  for and does not have: one row for each ask, in the owner's words. A page without the part is computed as before.
+
+  ```markdown
+  ## You asked, not working yet
+
+  | Area | What you asked for | Where it stands | Asked | Note |
+  |---|---|---|---|---|
+  | shelf | I can lend a title to a friend |  |  |  | <!-- items: shop-12 -->
+  ```
+
+  - *The ask's item* is the first one in the comment, and every ask has its own; items after it are pieces of its work. No
+    label or type in the tracker marks an ask: the rows of this part are the list, so an ask nobody gave a row is not found.
+  - *Where it stands* is the tool's, from the items' marks: not started, started, merged, live but not seen working ("in
+    part" when an item of the row has no mark yet), put off, left out, closed without proof, or works. Other words written there go to the Note.
+  - *Put off* is an item deferred in the tracker, or one nobody began whose comment says `; later=<x>`; *left out* is an item that was cut.
+    `later` names the plan (its folder under `.delivery/initiatives/`) or the owner's decision (`dec-...`) that did it, and
+    the row says so; for a cut item the tool fills it in from the cut. `check` looks whether that plan or decision exists, not what it says.
+  - *Asked* is the day the item was made. A day written there by hand stands when it is earlier: an ask is often older than
+    its item. Nothing checks that day.
+  - *A row is to leave* only when it works: the ask's own item is verified and the row is "checked" by the rule above, with
+    no item unmarked. The tool takes no row out; it says "works", and `check` asks for the row to be moved up.
+  - *A row taken out before that* is named by `check`, and counted in the briefing. For this the tool keeps the asks it
+    has seen in a hidden list on its own "True as of" line. A row that came and went between two runs of the tool is not
+    seen, nor is one whose id was taken out of that list too.
+  - *The briefing* says it each time while the part has rows: how many, the oldest three with their age, and what changed
+    since the last plan. It covers the project's own page, not those of the products it serves. Nothing here holds a merge, a
+    deploy or a check.
 - **Commands** (`node scripts/product-map.js`): `check` (reads main's page, writes nothing) names what the Product Manager
-  has to settle: a shipped item no row names, a row that differs or has an unmarked item, a row that says "cut", a Note
+  has to settle: an ask with no item of its own, one put off or left out with no plan or decision on record, one that works
+  and is still among the asks, one whose row is gone; a shipped item no row names, a row that differs or has an unmarked item, a row that says "cut", a Note
   beside a changed state, the text around the tables after the first run. `apply` brings the page up to date by hand.
   `none <item> --why '<reason>'` records that an item changes nothing a customer sees, and `settle <item>` or
   `settle text` that a row or the text is settled; these two are the Product Manager's. With no page nothing is written.
@@ -1765,7 +1794,8 @@ judgement in between (`scripts/lib/daily-plan.js`).
   changes"), each marked from its `state-*` label as merged, live or checked on the customer's app,
   checked only on the done gate's own verdict: the file matches the recorded evidence head, and the
   latest counting row of every criterion on the deployed sha is a pass. The plan row records fix states
-  too (`tracks`); against an older row no fix counts as shipped. The open problems follow: the resume
+  too (`tracks`); against an older row no fix counts as shipped. Then, where the product map has the part, one line "You asked,
+  not working yet" (The product map); on a full day it stands on the first line, and with one or two lines only its count does. The open problems follow: the resume
   time and stalls, a stopped area ("The import area is stopped until we fix why ..."), up to two blocking unknowns in
   the owner's words (assumptions and open technical spikes), what waits on the owner (open owner steps,
   and open questions whose scoped beads are not all closed: answered, withdrawn and stale questions are
