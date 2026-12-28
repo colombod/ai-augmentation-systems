@@ -254,13 +254,23 @@ function outputOf(text) {
 }
 
 // what a program that could not run or reach the product says of itself: a line of it is nothing the product printed
-const FAILED = [/^(?:curl|wget|timeout): /, /^(?:\S*\/)?(?:sh|bash|dash|zsh): .*not found$/, /^% Total\b/, /^Dload\s/, /^\d+ .*--:--/,
+const FAILED = [/^(?:curl|wget|timeout): /, /^(?:\S*\/)?(?:sh|bash|dash|zsh): .*not found$/, /^% Total\b/, /^Dload\s/,
   /^\* (?:Trying |connect to |Closing connection|Host .* was resolved|IPv[46]: |Immediate connect)/i];
 // one such line anywhere is enough, whatever else was printed: strict on purpose
 const BROKE = /connection refused|failed to connect|could not resolve|command not found|no such file or directory|permission denied|cannot find module|(?:^|[\s\d])curl: \(\d+\)|^\s*wget: /im;
 // what curl -v says of the exchange, beside what came back
 const VERBOSE = /\bcurl(?=\s)[^|;&\n]*?\s(?:-[a-zA-Z]*v[a-zA-Z]*|--verbose)(?=\s|$)/;
-const EXCHANGE = /^(?:[*>{}]|\d.*\d:\d\d:\d\d|\d.*\d\* )/;
+const EXCHANGE = /^(?:[*>{}]|<(?:\s|$))/;
+// a row of curl's progress table, four number columns or more and nothing else, or what curl -v says right after it
+const PROGRESS = /^(?:[\d.]+[kMGTP]?\s+){4,}[\d:.\s\-hmsdkMGTP]*(?:[*<>{}].*)?$/;
+// what wget says of itself, and how it says that nothing came
+const WGET = /^(?:--\d{4}-|\d{4}-\d\d-\d\d [\d:]{8} (?:URL:|\(|ERROR )|Resolving |Connecting to |Reusing existing |HTTP request sent|Length: |Saving to: |Location: |\d+K[\s.]|https?:\/\/\S+:$)/;
+const WGET_FAILED = /\bread error\b|^\s*giving up\b/im;
+// a line the command's own programs wrote about themselves
+const aboutItself = (command) => {
+  const its = [...FAILED, ...(/\bcurl\s/.test(command) ? [PROGRESS] : []), ...(VERBOSE.test(command) ? [EXCHANGE] : []), ...(/\bwget\s/.test(command) ? [WGET] : [])];
+  return (l) => its.some((x) => x.test(l));
+};
 
 // -> { kind: 'seen' | 'tests' | 'files' } or { kind: 'untold', why }. printed: what the command printed, null when not kept.
 function howChecked(command, printed, surface, all = printed) {
@@ -270,8 +280,9 @@ function howChecked(command, printed, surface, all = printed) {
   const p = parts(String(command));
   const own = p && lookIn(p.out, surface || {});
   if (!own) return { kind: 'untold', why: `ran "${String(command).split('\n')[0].slice(0, 80)}"` };
-  if (BROKE.test(all || '')) return { kind: 'untold', why: 'could not run or reach something' };
-  const kept = String(printed || '').split(/[\r\n]+/).map((l) => l.trim()).filter((l) => l && !(VERBOSE.test(command) && EXCHANGE.test(l)) && !own.some((x) => x.test(l)) && !FAILED.some((x) => x.test(l)));
+  if (BROKE.test(all || '') || (/\bwget\s/.test(command) && WGET_FAILED.test(all || ''))) return { kind: 'untold', why: 'could not run or reach something' };
+  const its = aboutItself(command);
+  const kept = String(printed || '').split(/[\r\n]+/).map((l) => l.trim()).filter((l) => l && !own.some((x) => x.test(l)) && !its(l));
   return kept.length ? { kind: 'seen' } : { kind: 'untold', why: 'kept nothing that the product printed' };
 }
 

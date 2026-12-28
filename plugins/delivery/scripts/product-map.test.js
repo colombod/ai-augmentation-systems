@@ -1950,3 +1950,27 @@ test('product map: a word of the surface\'s description is no program, a command
     assert.match(where, look ? /^works/ : NOTHING_TELLS, `${app} / ${command}`);
   }
 });
+
+test('product map: an empty answer, or none, is no look, whatever the program printed about itself', () => {
+  // as curl 8.18 and wget 1.25 print them
+  const TABLE = '  % Total    % Received % Xferd  Average Speed  Time    Time    Time   Current\n                                 Dload  Upload  Total   Spent   Left   Speed\n';
+  const zero = '\r  0      0   0      0   0      0      0      0                              0';
+  const second = '\r  0      0   0      0   0      0      0      0           00:01              0';
+  const full = '\r100     17 100     17   0      0  21464      0                              0';
+  const sent = '*   Trying 127.0.0.1:80...\n* Established connection to localhost\n* using HTTP/1.x\n> GET /x HTTP/1.1\r\n> Host: localhost\r\n> \r\n* Request completely sent off\n';
+  const U = 'http://localhost/x';
+  const none = [
+    [`curl ${U} 2>&1`, `${TABLE}${zero}${zero}\n`], [`timeout 2 curl ${U} 2>&1`, `${TABLE}${zero}${second}`], [`timeout 2 curl -v ${U} 2>&1`, `${TABLE}${zero}${sent}${second}`],
+    [`curl -v ${U} 2>&1`, `${TABLE}${zero}${sent}< HTTP/1.1 500 Internal Server Error\r\n< Content-Length: 0\r\n< \r\n${zero}\n* Connection #0 to host localhost left intact\n`],
+    [`curl ${U} 2>&1`, `${TABLE}\r100  1.2M 100  1.2M   0      0  21.4M      0  0:01:05  0:00:01 --:--:-- 21.4M\n`],
+    [`wget -nv -T 2 -O- ${U} 2>&1`, 'Read error (Connection timed out) in headers.\nRead error (Connection timed out) in headers.\n'], [`wget -T 2 -O- ${U} 2>&1`, 'half a shelf\nGiving up.\n'],
+    [`wget -nv -O- ${U} 2>&1`, `2026-12-28 19:59:31 URL:${U} [0/0] -> "-" [1]\n`],
+    [`wget -O- ${U} 2>&1`, `--2026-12-28 19:59:31--  ${U}\nConnecting to localhost:80... connected.\nHTTP request sent, awaiting response... 200 OK\nLength: 0\nSaving to: ‘STDOUT’\n\n     0K                                                        0.00 =0s\n\n2026-12-28 19:59:31 (0.00 B/s) - written to stdout [0/0]\n`],
+  ];
+  const seen = [[`curl ${U} 2>&1`, `${TABLE}${zero}${full}${full}\nlent to a friend\n`], [`curl -v ${U} 2>&1`, `${TABLE}${zero}${sent}< HTTP/1.1 200 OK\r\n< \r\n{ [17 bytes data]\n${full}\n* Connection #0 to host localhost left intact\n<html>lent to a friend</html>\n`], [`curl ${U} 2>&1`, `${TABLE}${full}\n3 4 5 6 shelves\n`], [`wget -nv -O- ${U} 2>&1`, `lent to a friend\n2026-12-28 19:59:31 URL:${U} [17/17] -> "-" [1]\n`], ['shop show', '1 2 3 4 5']];
+  const all = [...none, ...seen];
+  const w = world1(all.map((x, i) => bare(`ex-${i}`)), all.map((x, i) => ask(`Wish ${i}`, `ex-${i}`)));
+  all.forEach(([command, printed], i) => { live(w, `ex-${i}`); pass(w, `ex-${i}`, 1, { command, more: { tuple: SHOP } }); fs.writeFileSync(path.join(w.root, '.delivery', 'evidence', `artifacts/ex-${i}/c1-2026-10-15.txt`), `$ ${command}\n${printed}`); });
+  run(w);
+  all.forEach(([command, printed], i) => assert.match(stands(w, `Wish ${i}`).where, i < none.length ? NOTHING_TELLS : /^works/, `${command}\n${printed}`));
+});
