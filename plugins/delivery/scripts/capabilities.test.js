@@ -658,9 +658,11 @@ test('an orphan is nothing that may be loaded by a name made at run time, by its
 test('what stays keeps what it uses, and a function is no orphan where its file is started or taken whole', () => {
   // a shared file stays, and so does what a line at its top brings in, though only the part that goes reads it
   const both = { [R1]: RUN, 'src/both.js': `const { run } = ${REQ}('./rep/report.js');\nfunction one() {\n  return run();\n}\nfunction two() {\n  return 2;\n}\nmodule.exports = { one, two };\n`, 'src/app.js': `${REQ}('./both.js').two();\n` };
-  const list = JSON.parse(SMALL(both)['.delivery/features.json']); list.capabilities[2].anchors = []; list.capabilities[0].anchors.push('src/both.js#one');
-  const x = json(repo({ ...SMALL(both), '.delivery/features.json': JSON.stringify(list) }).dir, 'retire', '--by-capability', 'rep');
-  assert.deepEqual([x.orphans, x.stillUsed.map((y) => [y.file, y.users.map((u) => `${u.file}:${u.line}`)])], [[], [[R1, ['src/both.js:1']]]]);
+  for (const parts of [['src/both.js#one'], ['src/both.js#one', 'src/both.js#run']]) {
+    const list = JSON.parse(SMALL(both)['.delivery/features.json']); list.capabilities[2].anchors = []; list.capabilities[0].anchors.push(...parts);
+    const x = json(repo({ ...SMALL(both), '.delivery/features.json': JSON.stringify(list) }).dir, 'retire', '--by-capability', 'rep');
+    assert.deepEqual([x.orphans, x.stillUsed.map((y) => [y.file, y.users.map((u) => `${u.file}:${u.line}`)])], [[], [[R1, ['src/both.js:1']]]], parts.join());
+  }
   // a file only named somewhere may stay, with the helper it loads; and its test
   const y = orphan({ 'src/rep/main.js': `${REQ}('./helper.js').go();\n`, 'src/rep/helper.js': 'exports.go = () => 1;\n', 'src/rep/helper.test.js': `${REQ}('./helper.js');\n`, 'README.md': 'See main.js.\n' }, 'src/rep/helper.js');
   assert.deepEqual([y.in, y.by, y.r.check.map((z) => z.file)], ['stillUsed', ['src/rep/main.js:1'], ['src/rep/main.js', 'src/rep/helper.test.js']]);
