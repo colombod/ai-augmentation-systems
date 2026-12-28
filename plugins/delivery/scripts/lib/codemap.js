@@ -111,12 +111,13 @@ function lineCounter(text) {
   };
 }
 // no path is this long. The mention rule tries every place of an unbroken run against the rest of it, so one long run
-// (an image in a document, a key) took minutes: such a run is read as blank
+// (an image in a document, a key) took minutes: such a run is read as blank where a caller asks for it (skipLong). The
+// gates do not ask: a path that such a run follows is a tie in their answers, and those stand
 const LONG_RUN = /[A-Za-z0-9_.@/-]{1025,}/g;
 const longLine = (text) => { for (let a = 0, b; a < text.length; a = b + 1) { b = text.indexOf('\n', a); if (b < 0) b = text.length; if (b - a > 1024) return true; } return false; };
 
 // raw references in a file: [{ spec, line, kind }]
-function references(p, text, lang) {
+function references(p, text, lang, { skipLong = false } = {}) {
   const refs = [];
   const lineOf = lineCounter(text);
   const add = (re, kind, group = 1) => { let m; while ((m = re.exec(text))) refs.push({ spec: m[group], line: lineOf(m.index), kind }); };
@@ -166,7 +167,7 @@ function references(p, text, lang) {
     const re = /(?:\$\{CLAUDE_PLUGIN_ROOT\}\/)?(?:\.{1,2}\/)?[A-Za-z0-9_@-][A-Za-z0-9_.@/-]*\/[A-Za-z0-9_.@-]+\.[A-Za-z0-9]+|\]\(([^)\s#]+)/g;
     let m;
     const code = lang === 'js' || lang === 'py';
-    const short = longLine(text) ? text.replace(LONG_RUN, (x) => ' '.repeat(x.length)) : text;
+    const short = skipLong && longLine(text) ? text.replace(LONG_RUN, (x) => ' '.repeat(x.length)) : text;
     while ((m = re.exec(short))) {
       const spec = m[1] || m[0];
       // In code, a path in a string or comment is a dependency only when it runs a script (`node x.js`,
@@ -270,18 +271,18 @@ function withoutCapabilities(p, text, refs) {
 
 // what a file refers to, kept by its text: two commits of one repository share nearly every file
 const kept = new Map();
-function referencesOf(p, text) {
-  const k = kept.get(p);
+function referencesOf(p, text, skipLong) {
+  const key = `${skipLong}\0${p}`; const k = kept.get(key);
   if (k && k.text === text) return k.refs;
-  const refs = withoutCapabilities(p, text, references(p, text, langOf(p)));
-  kept.set(p, { text, refs });
+  const refs = withoutCapabilities(p, text, references(p, text, langOf(p), { skipLong }));
+  kept.set(key, { text, refs });
   return refs;
 }
 
 // The code map at one commit: { sha, files, analysed, blind, edges: Map(from -> [{ to, line, kind }]), texts, resolve,
 // unread() }: unread reads the blind ones too, when asked, for a search by name (lib/named-by.js)
 // near(sha): { map, changed }, a map of another commit and the paths that differ: the rest is not read again
-// tsSources: also find x.ts for an import of './x.js'. The gates read the map without it, and their answers stand.
+// tsSources: also find x.ts for an import of './x.js', and skip unbroken runs no path has (LONG_RUN). The gates read the map without it, and their answers stand.
 function buildMap(repo, ref = 'HEAD', { tsSources = false, near = null } = {}) {
   const sha = resolveCommit(repo, ref);
   const all = listFiles(repo, sha);
@@ -302,7 +303,7 @@ function buildMap(repo, ref = 'HEAD', { tsSources = false, near = null } = {}) {
   for (const [p, text] of Object.entries(texts)) {
     const seen = new Set();
     const out = [];
-    for (const ref of referencesOf(p, text)) {
+    for (const ref of referencesOf(p, text, tsSources)) {
       for (const to of resolve(p, ref, ctx)) {
         if (to === p || seen.has(to)) continue;
         seen.add(to);
