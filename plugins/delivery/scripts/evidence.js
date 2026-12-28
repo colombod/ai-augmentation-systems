@@ -65,7 +65,7 @@ function done(bead, inp) {
 function record(store, root, id, row, recorded) {
   const full = G.appendEvidence(root, id, row, { recorded });
   const fresh = require('./lib/bd.js').lookupBead(store, id);
-  const unrecorded = (why) => Object.assign(full, { headProblem: `warning: ${full.id} is written, but ${why}, so its evidence_head is not recorded: record it with evidence.js add again once bd answers, or message the Delivery Manager` });
+  const unrecorded = (why) => Object.assign(full, { headProblem: `warning: ${full.id} is written, but ${why}, so its evidence_head is not recorded: run the same command again once bd answers, or message the Delivery Manager` });
   if (!fresh.bead) return unrecorded(require('./lib/bd.js').lookupProblem(id, fresh));
   try { store.update(id, { metadata: { ...(fresh.bead.metadata || {}), evidence_head: full.head } }); } catch (err) { return unrecorded(`bd did not take the write (${require('./lib/bd.js').readError(err)})`); }
   return full;
@@ -305,7 +305,7 @@ function run(argv, { cwd = process.cwd(), env = process.env, bd, storeFor, now, 
   if (a.record) { const { bad } = citedRecord(who, bead, a.record, verifyRecord, store); if (bad) return refuse(bad); }
   if (!why && !via && !a.record && G.byRealityCheck(c, inp.surface)) { why = `criterion ${c.n} is verified by a reality check (R-33): reality-check.js plan ${id}, then the Reality Checker runs it; or cite the owner's record (--record dec-...)`; gate = 'R-33'; }
   const row = record(store, who.root, id, { type: 'row', criterion: c.n, criterion_hash: G.criterionHash(c), result: a.result, surface: a.surface, tuple: observed, sha: a.sha, run: a.run || null, by, actor, at, arm: why ? 'side' : 'main', machine: 'not known', ran: 'not known', planned_as: 'not known', ...((via && via.where) || {}), ...(via && via.where && via.where.machine !== undefined ? {} : G.recordedOn(who)), ...(why ? { why } : {}), ...(a.record ? { record: a.record } : {}), ...(via ? { via: via.by, capture: via.capture, observed_version: via.observed_version, ...(via.step_hash ? { step_hash: via.step_hash } : {}), ...(via.run_steps ? { run_steps: via.run_steps } : {}), ...(via.overrides && via.overrides.length ? { dry_run_overrides: via.overrides } : {}) } : {}) }, m.evidence_head);
-  if (why) return { ...refuse(`not verification of ${id} (${gate}): ${why}. Kept as side arm ${row.id}.`), row };
+  if (why) return { ...refuse(`not verification of ${id} (${gate}): ${why}. Kept as side arm ${row.id}.${headNote(row)}`), row };
   // the row is on disk by now: a bd that fails here is a warning, never an error in place of what was recorded
   let said, d = {};
   try { d = syncVerified(store, bead, { ...inp, rows: [...inp.rows, row] }); said = doneText(d); } catch (err) {

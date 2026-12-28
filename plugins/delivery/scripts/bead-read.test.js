@@ -157,4 +157,9 @@ test('evidence add keeps its row and warns when bd fails after the row is on dis
   assert.equal(blind.code, 0, blind.out);
   assert.equal(G.readEvidence(root, BEAD).length, held + 1);
   assert.match(blind.out, /is written, but bead ex-vault-0n9-3 could not be read: .*so its evidence_head is not recorded/);
+  // a row kept as a side arm, on another sha than the deployed one, says so too
+  const side = evidence.main(['add', BEAD, '--criterion', '2', '--result', 'pass', '--surface', 'S1', '--sha', 'ffffffff', '--record', 'dec-chief-of-staff-1'],
+    { cwd: root, env: {}, bd: { ...good, update: (id) => { throw new Error(`bd update ${id}: Error: database is locked`); } }, now: '2026-11-14T10:00:00.000Z', who: who('delivery-lead'), verifyRecord: require('./testing/gate-fixture.js').ownerVerify('dec-chief-of-staff-1') });
+  assert.notEqual(side.code, 0, side.out);
+  assert.match(side.out, /Kept as side arm ev-ex-vault-0n9-3-\d+\.\nwarning: ev-ex-vault-0n9-3-\d+ is written, but bd did not take the write \(Error: database is locked\), so its evidence_head is not recorded/);
 });
