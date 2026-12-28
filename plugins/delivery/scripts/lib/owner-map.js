@@ -138,7 +138,7 @@ function addToNote(row, i, entry) {
 function rowsOf(text) {
   const p = parse(text);
   return p.rows.map((r) => ({ line: r.at + 1, feature: get(r, p.col.feature).replace(/\\\|/g, '|'), area: get(r, p.col.area), items: r.items,
-    caps: String(r.flags.cap || '').split('+').filter(Boolean), cut: /^cut\b/.test(plain(get(r, p.col.state))) }));
+    caps: String(r.flags.cap || '').split('+').map((c) => c.trim()).filter(Boolean), cut: /^cut\b/.test(plain(get(r, p.col.state))) }));
 }
 
 // ---------- the records ----------

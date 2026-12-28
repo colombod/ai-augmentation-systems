@@ -965,18 +965,21 @@ is one knot, every change then reaches the same features. The map by capability 
     `.delivery/features.json` (at the head or, for a diff, at the base); the project's `.delivery/capabilities.json`.
     A product with its own list is answered as before, and where the project has a file too the answer says that it is
     not read.
-  - **Which project**: `--project <root>`; else, as `product-map.js` and `trace.js` find it, the role session's, or the
-    one the folder is in. The product is `--repo`, else the folder: run from a role's product checkout, or name both. Where
-    `team.json`'s `product_github` and the repository's own `origin` name two GitHub repositories, the project's list is
-    not read, and the answer says why.
+  - **Which project folder**: `--project <root>`; else, for a role, its own `project/` clone where it holds the file,
+    which is where the role writes; else, as `product-map.js` and `trace.js` find it, the role session's project, or the
+    one the folder is in. The product is `--repo`, else the folder: run from a role folder with `--repo product`, or name
+    both. Where `team.json`'s `product_github` and the repository's own `origin` name two GitHub repositories, the
+    project's list is not read, and the answer says why. Where either names none, or there is no `team.json`, the list is
+    read and the answer says "not checked against this repository". The answer names the folder and the product.
   - The project folder is read as it stands, with nothing fetched. The answer names the project's commit, and says when
-    the list or the page has changes not committed. The same two commits give the same answer. A diff reads the one list
-    for both of its sides.
-  - **What is reported.** An entry whose row is not on the page, an item of an entry that no row names, and a `name` or
-    `area` written in the file are wrong in the list: `capabilities` names them and `--check` exits 1, as for a pattern
-    that matches nothing. A row of the page with no entry is listed by `capabilities`, also under `--check`, and does not
-    fail it: a row may be planned, or its code may be in another repository. A row whose state is `cut` is not listed. A
-    page that is missing or damaged, or a list that cannot be read, refuses the command.
+    the list or the page is not in the project's commits, has changes not committed, or when it could not tell. The same
+    commits give the same answer only where it says none of these. A diff reads the one list for both of its sides.
+  - **What is reported.** An entry whose row is not on the page, an item of an entry that no row names, a `cap=` on the
+    page that no entry has, and a `name` or `area` written in the file are wrong in the list: `capabilities` names them
+    and `--check` exits 1, as for a pattern that matches nothing. A row whose state is `cut` names nothing: an entry tied
+    only to such rows is reported as one with no row. A row of the page with no entry is listed by `capabilities`, also
+    under `--check`, and does not fail it: a row may be planned, or its code may be in another repository. A `cut` row is
+    not listed. A page that is missing or damaged, or a list that cannot be read, refuses the command.
 - **`map.js capabilities`** lists them with their files and tests, then the files nobody claims, the patterns that match
   nothing, the listed tests that use none of their capability's files, the files of several capabilities, and,
   for information, code files where nothing we can read names the file or its folder, and exported functions that nothing

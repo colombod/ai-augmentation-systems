@@ -954,7 +954,7 @@ test('a list beside the page is read by default, and each name is the words of i
   const w = beside();
   const s = theirsJson(w, 'capabilities');
   assert.deepEqual(s.capabilities.map((c) => [c.id, c.area, c.name, c.files.length]), [['pay', 'buy', 'A basket is paid for', 2], ['refund', 'buy', 'Money comes back', 2], ['report', 'run', 'What was sold is shown | listed', 2], ['print', 'run', 'A receipt is printed', 1]]);
-  assert.equal(s.register, `the project's .delivery/capabilities.json at project commit ${w.project.base}, names from the rows of .delivery/product-map.md`);
+  assert.equal(s.register, `the project's .delivery/capabilities.json in ${w.project.dir} at project commit ${w.project.base}, names from the rows of .delivery/product-map.md; not checked against this repository: the project's team.json names no product_github`);
   assert.equal(s.draft, 'not confirmed yet');
   // a row with no entry is told and fails nothing; one whose items are all cut is not told
   assert.deepEqual([s.problems, s.ok, s.rowsWithoutEntry.map((r) => r.feature)], [[], true, ['Receipts are kept']]);
@@ -973,7 +973,7 @@ test('a list beside the page is read by default, and each name is the words of i
   assert.deepEqual([r.changed.map((c) => [c.id, c.name]), r.notSeen.problems], [[['refund', 'You are refunded']], []]);
   assert.match(r.register, /^the project's \.delivery\/capabilities\.json/);
   assert.equal(theirs(w, ...args).out, theirs(w, ...args).out, 'the same commits give the same answer');
-  assert.match(theirs(w, 'relations').out, /List: the project's \.delivery\/capabilities\.json at project commit/);
+  assert.match(theirs(w, 'relations').out, /List: the project's \.delivery\/capabilities\.json in \S+ at project commit/);
   assert.match(theirs(w, 'retire', '--by-capability', 'print').out, /: A receipt is printed\nList: the project's/);
   // a change not yet committed in the project is read, and said
   fs.appendFileSync(path.join(w.project.dir, '.delivery/product-map.md'), 'more\n');
@@ -1022,4 +1022,59 @@ test('a product with its own list is answered as before, whatever the project ha
     assert.equal(beside_.code, alone.code);
   }
   assert.doesNotMatch(from(w.project.dir, 'capabilities', '--repo', fx.dir).out, /Rows of the page/);
+});
+
+test('beside the page: a cut row names nothing, and a cap mark that ties nothing is told', () => {
+  const rows = [...ROWS.slice(0, 4), '| run | Old thing | cut | | | | F2 | <!-- items: shop-9; cap=report -->', '| run | Both at once | planned | | | | F2 | <!-- items: ; cap=pay + refund -->', '| run | Typed wrong | planned | | | | F2 | <!-- items: ; cap=alhpa -->'];
+  const w = beside({ text: page(rows), list: theirList((r) => { r.capabilities[0].items = ['shop-1', 'shop-9']; r.capabilities[2].items = ['shop-9']; r.capabilities[3].items = { x: 1 }; }) });
+  const s = theirsJson(w, 'capabilities');
+  assert.deepEqual(s.capabilities.map((c) => c.name), ['A basket is paid for; Both at once', 'Money comes back; Both at once', 'report', 'A receipt is printed']);
+  assert.deepEqual(s.problems, ['report: its row is not on the page: every row tied to it is cut', 'print: items is not a list of item ids', 'line 13 of the page: cap=alhpa names no entry of the list']);
+  const said = theirs(w, 'capabilities', '--check');
+  assert.equal(said.code, 1);
+  assert.match(said.out, /cap=alhpa names no entry/);
+});
+
+test('beside the page: whose list it is, and whether the project\'s commits hold it', () => {
+  const same = beside({ team: { product_github: 'someone/shop' } });
+  same.fx.g('remote', 'add', 'origin', 'git@github.com:Someone/Shop.git');
+  let s = theirsJson(same, 'capabilities');
+  assert.equal(s.register, `the project's .delivery/capabilities.json in ${same.project.dir} (product someone/shop) at project commit ${same.project.base}, names from the rows of .delivery/product-map.md`);
+  same.fx.g('remote', 'remove', 'origin');
+  assert.match(theirsJson(same, 'capabilities').register, /; not checked against this repository: this repository has no GitHub origin$/);
+  fs.rmSync(path.join(same.project.dir, '.delivery/team/team.json'));
+  assert.match(from(same.fx.dir, 'capabilities', '--project', same.project.dir, '--repo', same.fx.dir).out, /List: .*not checked against this repository: the project folder has no team\.json/);
+
+  // ignored and untracked reads as clean to git status: it is not in the commit all the same
+  const w = beside({ list: null });
+  w.project.commit({ '.gitignore': '.delivery/capabilities.json\n' });
+  fs.writeFileSync(path.join(w.project.dir, '.delivery/capabilities.json'), theirList());
+  assert.match(theirsJson(w, 'capabilities').register, /, the list is not in the project's commits, names from/);
+  fs.rmSync(path.join(w.project.dir, '.git'), { recursive: true });
+  s = theirsJson(w, 'capabilities');
+  assert.match(s.register, /capabilities\.json in \S+, could not tell whether it is committed, names from/);
+  // a change git was told not to look at is seen by its content
+  const u = beside();
+  u.project.g('update-index', '--assume-unchanged', '.delivery/product-map.md');
+  fs.appendFileSync(path.join(u.project.dir, '.delivery/product-map.md'), 'more\n');
+  assert.match(theirsJson(u, 'capabilities').register, /, with changes not committed,/);
+});
+
+test('a role reads the list in its own project clone, where it writes it', () => {
+  const w = beside();
+  const role = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'cap-role-')), 'product-manager');
+  const clone = path.join(role, 'project');
+  fs.mkdirSync(role, { recursive: true });
+  execFileSync('git', ['clone', '-q', w.project.dir, clone]);
+  fs.writeFileSync(path.join(role, '.delivery-role.json'), JSON.stringify({ instance: 'product-manager', project_root: w.project.dir }));
+  fs.writeFileSync(path.join(clone, '.delivery/capabilities.json'), theirList((r) => { r.capabilities[0].id = 'mine'; }));
+  for (const cwd of [role, clone]) {
+    const s = JSON.parse(from(cwd, 'capabilities', '--repo', w.fx.dir, '--json').out);
+    assert.equal(s.capabilities[0].id, 'mine');
+    assert.ok(s.register.startsWith(`the project's .delivery/capabilities.json in ${clone} at project commit`), s.register);
+    assert.match(s.register, /with changes not committed/);
+  }
+  // a clone without the file leaves the project's own
+  fs.rmSync(path.join(clone, '.delivery/capabilities.json'));
+  assert.ok(JSON.parse(from(role, 'capabilities', '--repo', w.fx.dir, '--json').out).register.includes(` in ${w.project.dir} `));
 });

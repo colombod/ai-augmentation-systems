@@ -86,9 +86,12 @@ ties it to its rows, and its files and tests. A row is tied by `cap=<id>` in its
 ```
 
 Which list is read: `--register <file>`; else the product's own `capabilities` in `.delivery/features.json`; else the
-project's file. The project is `--project <root>`, else the role session's, else the one the folder is in; the product
-is `--repo`, else the folder. Every answer names the list it read. `capabilities` also names the rows with no entry
-(`--check` does not fail on them); an entry whose row is not on the page is wrong in the list, and `--check` fails.
+project's file. The project is `--project <root>`; else, for a role, its own `project/` folder, where the list is
+written (run `map.js capabilities --check --repo product` from the role folder); else the one the folder is in. The
+product is `--repo`, else the folder. Every answer names the list it read, its folder, whether it is committed, and says
+"not checked against this repository" where the two could not be matched. `capabilities` also names the rows with no entry
+(`--check` does not fail on them); an entry whose row is not on the page (a `cut` row does not count) and a `cap=` that
+names no entry are wrong in the list, and `--check` fails.
 
 `shared` is ground no single capability owns, `proving` is how the product itself is tested, `none` changes no
 capability (documents, version files). Two capabilities may claim one file: both are then named. Where one file carries
