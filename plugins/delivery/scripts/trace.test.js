@@ -911,7 +911,7 @@ test('trace: covers counts only while the story is as it was made ready, on the 
 // ---------- what a criterion denies, and lines that may be points ----------
 
 const NOT_HERE = ['F1.2 is not built here.', 'F1-2 stays out of scope.', 'F1.2 is not touched.', '`F1-2` — not part of this story.', 'F1.2: later.', 'F1.2 (not yet)', 'The page of F1.2 is not shown yet.', 'Nothing of F1.2 is built.', 'F1.1 is seen, F1.2 is left for another story.', 'Without F1.2.', 'F1.2 — the second one, out of scope.', "F1.2 isn't in this one."];
-const HERE = ['F1.2 never shows an old one.', '`F1-2` — no wait is longer than a minute without a note.', 'F1.2 (two is seen, never silent)', 'F1.2: a card that is not known is shown.', 'Nothing is lost. `F1-2`'];
+const HERE = ['F1.2 never shows an old one.', '`F1-2` — no wait is longer than a minute without a note.', 'F1.2 (two is seen, never silent)', 'F1.2: a card that is not known is shown.', 'Nothing is lost. `F1-2`', '`F1-2` — "not-yet" is shown as a word.'];
 
 test('trace check: covers is refused on a criterion that denies an id, or is only about others', () => {
   const said = (criteria, covers = 'covers: [F1.1=1, F1.2=2]') => { const w = checked({ prd: POINTED, stories: { 'vault-01': covering(covers, { criteria }) } }); const c = run(w, 'check'); return [c.code, c.out, req(w, 'vault/F1').points.map((x) => x.answer)]; };
@@ -928,7 +928,7 @@ test('trace check: covers is refused on a criterion that denies an id, or is onl
     assert.equal(points[1], 'no story', x);
   }
   // one that is about the point too, or says what the point never does, is counted
-  for (const x of ['Two is seen.', 'F1 shows two, as F2 does.', 'A card is never lost (F1.2).', ...HERE]) assert.deepEqual([said(['One is seen.', x])[0], said(['One is seen.', x])[2][1]], [0, 'proven'], x);
+  for (const x of ['Two is seen.', 'F1 shows two, as F2 does.', 'A card is never lost (F1.2).', 'No card is lost that should never be, as F1.2 asks.', 'It shows what should never be there per F1.2.', ...HERE]) assert.deepEqual([said(['One is seen.', x])[0], said(['One is seen.', x])[2][1]], [0, 'proven'], x);
 });
 
 test('trace: a criterion that denies an id the field names keeps that id from proven', () => {

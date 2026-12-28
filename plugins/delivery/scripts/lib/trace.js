@@ -45,7 +45,7 @@ const NOT_ABOUT = /^(?!['’]|\s*(?:(?:is|are|was|were|stays?|remains?|does|do|w
 const LEFT = 'unchanged|untouched|unaffected|excluded|omitted|skipped|deferred|postponed|dropped|later|elsewhere|(?:stays?|left|leaves?|keeps?|remains?|is|are) (?:out|as (?:it|they))|out of (?:scope|this)|no (?:part|point|piece) of|(?:an)?other (?:story|item|sprint|release)|next (?:story|item|sprint|release)';
 const AFTER = new RegExp(`\\b(?:not|cannot|${LEFT})\\b|n['’]t\\b`, 'i');
 const BEFORE = new RegExp(`\\b(?:not|cannot|never|nothing|neither|nor|none|without|except|instead of|${LEFT})\\b|n['’]t\\b`, 'i');
-const DENIED = new RegExp(`^(?:(?:is|are|was|were|will|has|have|been|stays?|remains?|be|still|for|now)\\s+)*(?:not\\b|never\\s+(?:built|done|covered|touched|part|in|for)\\b|nothing\\b|none\\b|no\\s*(?:$|[.;,)]|(?:part|point|piece|work|proof)\\b)|${LEFT})`, 'i');
+const DENIED = new RegExp(`^(?:(?:is|are|was|were|will|has|have|been|stays?|remains?|be|still|for|now)\\s+)*(?:not\\b(?!-)|never\\s+(?:built|done|covered|touched|part|in|for)\\b|nothing\\b|none\\b|no\\s*(?:$|[.;,)]|(?:part|point|piece|work|proof)\\b)|${LEFT})`, 'i');
 // and after a colon or a dash, wherever they stand: "F1: the page, not built here"
 const PLAINLY = /\b(?:not|never)\s+(?:yet\s+)?(?:built|covered|included|implemented|touched|in scope|part of)\b|\bout of scope\b/i;
 const NAMED = `(?:[a-z0-9][a-z0-9-]*/)?${SPAN}`;
@@ -66,7 +66,7 @@ function denials(text) {
       const said = after.replace(/^[^\p{L}]+/u, '');
       const denied = mark ? DENIED.test(said) || DENIED.test(after.replace(/^\s*\([^)]*\)[^\p{L}]*/u, '')) || PLAINLY.test(said) : DENIED.test(said) || AFTER.test(after.split(/[:(]|\s\p{Pd}\s/u)[0]);
       const clause = before.split(/[,(—–]|\s-\s/).pop();
-      const cited = /\(\s*$/.test(before);
+      const cited = /(?:\(|\b(?:per|as|see))\s*$/i.test(before);
       if (denied || (!cited && (BEFORE.test(clause) || /\bno\s+$/i.test(clause)))) out.push(m[0]);
     });
   }
