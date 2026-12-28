@@ -24,6 +24,7 @@ const F = require('./features.js');
 const N = require('./code-names.js');
 const U = require('./code-uses.js');
 const S = require('./services.js');
+const T = require('./capability-ties.js');
 
 // a test by its place or its name, in the languages the map reads
 const isTest = (f) => /(^|\/)(tests?|__tests__)\//.test(f) || /(^|\/)(test_[^/]*\.py|[^/]*_test\.(?:py|go)|conftest\.py)$|\.(test|spec)\.[cm]?[jt]sx?$/.test(f);
@@ -190,7 +191,7 @@ function namedIn(text, map, where) {
   return out;
 }
 
-const STANDING = 'never read: sessions, hooks and programs started by a command in a text or a string; what a changed prompt makes an agent do; data one part writes and another reads; files found by a name made at run time; other repositories';
+const STANDING = 'never read: sessions, hooks and programs started by a command in a text or a string; what a changed prompt makes an agent do; data one part writes and another reads where the name is made at run time or the language is not JavaScript or TypeScript; programs started by a path made at run time; other repositories';
 
 // What a change touches. The register is read at the base for what stood there, so that a change cannot take a file out
 // of its own answer, and at the head for what the change adds or is the first to claim.
@@ -211,15 +212,20 @@ function impact({ repo, head, base = null, changes, at, ambiguous = [] }) {
   };
   const caps = new Map([...(at.base ? at.base.caps : []), ...(at.head ? at.head.caps : [])].map((c) => [c.id, c]));
   const put = (m, id, x) => { if (!m.has(id)) m.set(id, []); m.get(id).push(x); };
-  const changed = new Map(); const tested = new Map(); const named = new Map(); const rests = new Map();
-  const r = { shared: [], sharedTests: [], proving: [], unclaimed: [], briefs: [], whole: [], none: [], outside: [], planned: [], comments: [], services: [], sharedUsers: new Set() };
+  const changed = new Map(); const tested = new Map(); const named = new Map(); const rests = new Map(); const shares = new Map(); const sames = new Map();
+  const r = { shared: [], sharedTests: [], proving: [], unclaimed: [], briefs: [], whole: [], none: [], outside: [], planned: [], comments: [], services: [], sharedUsers: new Set(), wide: new Set() };
   const usersOf = (map) => { const u = new Map(); for (const [from, es] of map.edges) for (const e of es) if (e.kind !== 'mention') put(u, e.to, { from, line: e.line, kind: e.kind }); return u; };
   const users = usersOf(head); const usersBefore = base ? usersOf(base) : new Map();
   const lookHead = U.reader(head); const lookBase = base ? U.reader(base) : null;
   const rest = (id, x) => { if (!(rests.get(id) || []).some((y) => y.file === x.file && y.user === x.user && y.fn === x.fn)) put(rests, id, x); };
+  const ties = T.ties({ head, look: lookHead, where, isTest, capabilities: caps.size });
+  const tie = (m, own) => (id, x) => { if (!own(id) && !(m.get(id) || []).some((y) => ['file', 'fn', 'name', 'why', 'user', 'userFn'].every((k) => y[k] === x[k]))) put(m, id, x); };
+  const both = (p) => base && base.texts[p] !== undefined && head.texts[p] !== undefined;
+  const linesOf = (p) => changedLines(repo, base.sha, head.sha, p);
+  const unitsOf = (p) => (both(p) && C.langOf(p) === 'js' ? N.changedUnits(lookBase(p), lookHead(p), linesOf(p)) : null);
 
   // everyone who uses what changed in a file, one step. cu: its changed functions, or null for the whole file
-  const followUsers = (map, look, p, cu, own, seen, through) => {
+  const followUsers = (map, look, p, cu, own, seen, through, proving) => {
     for (const e of (map === base ? usersBefore : users).get(p) || []) {
       if (isTest(e.from)) continue;
       const up = where(e.from); const uses = U.usesOf(map, look, e.from, e, p);
@@ -240,7 +246,7 @@ function impact({ repo, head, base = null, changes, at, ambiguous = [] }) {
       for (const [unit, names] of hits) {
         if (unit && unit.kind === 'exports' && hits.size > 1) continue;
         const owners = unit ? up.of(unit) : up.inText(look(e.from));
-        const one = { file: p, names: names.size ? [...names] : null, user: e.from, fn: unit && unit.names[0] ? unit.name : null, line: unit && unit.kind !== 'other' && unit.names[0] ? unit.start : e.line, ...(through ? { through } : {}) };
+        const one = { file: p, names: names.size ? [...names] : null, user: e.from, fn: unit && unit.names[0] ? unit.name : null, line: unit && unit.kind !== 'other' && unit.names[0] ? unit.start : e.line, ...(through ? { through } : {}), ...(proving ? { proving } : {}) };
         for (const o of owners) if (!own(o)) rest(o, one);
         if (!owners.length && unit) passed.set(unit, names);
       }
@@ -251,8 +257,18 @@ function impact({ repo, head, base = null, changes, at, ambiguous = [] }) {
       if (through || seen.has(e.from) || !look(e.from) || !passed.size) continue;
       const an2 = look(e.from);
       const cu2 = N.reachOf(an2, passed);
-      followUsers(map, look, e.from, cu2, own, new Set([...seen, e.from]), p);
+      followUsers(map, look, e.from, cu2, own, new Set([...seen, e.from]), p, proving);
     }
+  };
+
+  // A tool the product is proved with may be used at run time too: by code that loads or starts it, or that names it in a
+  // string, as a gate that sends every test run through it does. Tests and other proving tools are left out
+  const provingUsed = (p, map) => {
+    const cu = unitsOf(p); if (isProse(p) || (cu && !cu.units.length && !cu.exported.size)) return;
+    if (cu) cu.main = lookHead(p).units.some((u) => u.name === 'main');
+    const nobody = () => false; const loads = new Set((users.get(p) || []).map((e) => e.from));
+    followUsers(map, map === base ? lookBase : lookHead, p, cu, nobody, new Set([p]), null, true);
+    for (const f of ties.files) if (!loads.has(f)) for (const [u, line] of ties.namers(lookHead(f), p)) for (const o of where(f).of(u)) rest(o, { file: p, names: null, user: f, fn: u.names[0] ? u.name : null, line, proving: true, named: true });
   };
 
   for (const { st: s, path: p } of changes) {
@@ -261,7 +277,7 @@ function impact({ repo, head, base = null, changes, at, ambiguous = [] }) {
     if (pl.kind === 'outside') { r.outside.push(p); continue; }
     if (pl.kind === 'unclaimed') { r.unclaimed.push(p); continue; }
     if (pl.kind === 'none') { r.none.push(p); continue; }
-    if (pl.kind.startsWith('proving')) { r.proving.push(p); continue; }
+    if (pl.kind.startsWith('proving')) { r.proving.push(p); if (pl.kind === 'proving') provingUsed(p, s === 'D' ? base : head); continue; }
     if (pl.kind === 'shared-test') { r.sharedTests.push(p); continue; }
     for (const o of pl.testOf) put(tested, o, p);
     if (pl.kind === 'test') continue;
@@ -273,8 +289,7 @@ function impact({ repo, head, base = null, changes, at, ambiguous = [] }) {
       continue;
     }
     const map = s === 'D' ? base : head; const look = map === base ? lookBase : lookHead;
-    const both = base && base.texts[p] !== undefined && head.texts[p] !== undefined;
-    const cu = both && C.langOf(p) === 'js' ? N.changedUnits(lookBase(p), lookHead(p), changedLines(repo, base.sha, head.sha, p)) : null;
+    const cu = unitsOf(p);
     if (cu && !cu.units.length && !cu.exported.size) { r.comments.push(p); continue; }
     if (!cu && s !== 'A' && s !== 'planned' && !isProse(p)) r.whole.push(p);
     // whose the changed functions are. One the change adds, and the list at the base does not name, is the head's to claim
@@ -303,6 +318,12 @@ function impact({ repo, head, base = null, changes, at, ambiguous = [] }) {
         const uses = [...N.callsInFile(cu.side.get(u), u)].filter((x) => now.has(x.name) && apart(x, u)).map((x) => x.name);
         if (uses.length) for (const o of ownersOf(u)) if (!own(o)) rest(o, { file: p, names: uses, user: p, fn: u.name, line: u.start });
       }
+      const { before, after } = linesOf(p); const inside = (l) => (n) => l.some(([a, b]) => n >= a && n <= b);
+      for (const x of ties.shares(p, [[lookBase(p), inside(before)], [lookHead(p), inside(after)]], cu, tie(shares, own))) r.wide.add(x);
+      ties.sameFile(p, cu, ownersOf, tie(sames, own));
+    } else if (s !== 'D' && lookHead(p)) {
+      // a new file, a file only named, or one whose changes cannot be told: all that it writes
+      const all = lookHead(p).units; for (const x of ties.shares(p, [[lookHead(p), () => true]], { units: all, reached: all }, tie(shares, own))) r.wide.add(x);
     }
     if (cu) cu.main = lookHead(p) && lookHead(p).units.some((u) => u.name === 'main');
     followUsers(map, look, p, cu, own, new Set([p]), null);
@@ -320,17 +341,19 @@ function impact({ repo, head, base = null, changes, at, ambiguous = [] }) {
     shared: r.shared, sharedTests: r.sharedTests,
     proving: r.proving,
     restsOn: sorted(new Map([...rests].filter(([id]) => !direct.has(id))), (by) => ({ straight: by.some((x) => !x.through), by: [...by.filter((x) => !x.through), ...by.filter((x) => x.through)] })),
+    sharesData: sorted(new Map([...shares].filter(([id]) => !direct.has(id) && !rests.has(id))), (by) => ({ by })),
+    sameFile: sorted(new Map([...sames].filter(([id]) => !direct.has(id) && !rests.has(id) && !shares.has(id))), (by) => ({ by })),
     capabilities: caps.size,
     atLeast: r.unclaimed.length > 0,
     notSeen: {
-      unclaimed: r.unclaimed, briefsNamingNothing: r.briefs, readWhole: r.whole, services: r.services, sharedUsers: [...r.sharedUsers].filter((f) => !r.shared.includes(f)).sort(),
+      unclaimed: r.unclaimed, briefsNamingNothing: r.briefs, readWhole: r.whole, services: r.services, wideData: [...r.wide].sort(), sharedUsers: [...r.sharedUsers].filter((f) => !r.shared.includes(f)).sort(),
       commentsOnly: r.comments, documents: r.none, planned: r.planned, ambiguous, outside: r.outside,
       registers: [...new Set(Object.values(at).filter(Boolean).flatMap((x) => x.others || []))],
       always: STANDING,
     },
   };
   // the tests of every tier; the proving tools changed: all of them
-  const tiers = new Set([...out.changed, ...out.testsChanged, ...out.named, ...out.restsOn].map((x) => x.id));
+  const tiers = new Set([...out.changed, ...out.testsChanged, ...out.named, ...out.restsOn, ...out.sharesData, ...out.sameFile].map((x) => x.id));
   const kinds = head.files.map((f) => [f, where(f)]).filter(([f, x]) => x.testOf.length || x.kind.endsWith('test'));
   const all = out.proving.length > 0;
   const ground = out.shared.length + out.sharedTests.length > 0;
@@ -478,10 +501,14 @@ function surveyText(s, h, all) {
 }
 
 const tie = (b) => (b.service ? `${b.file}: the service ${b.service} runs ${b.user}`
-  : `${b.file}${b.names ? ` (${few(b.names, 4)})` : ' (whole file)'} <- ${b.user}:${b.line}${b.fn ? ` (${b.fn})` : ''}${b.through ? `; it uses ${b.through}` : ''}`);
+  : `${b.file}${b.names ? ` (${few(b.names, 4)})` : ' (whole file)'} <- ${b.user}:${b.line}${b.fn ? ` (${b.fn})` : ''}${b.through ? `; it uses ${b.through}` : ''}${b.proving ? '; a proving tool, used at run time' : ''}`);
+const at = (file, line, fn) => `${file}:${line}${fn ? ` (${fn})` : ''}`;
+const shared = (b) => `${b.name}: ${at(b.file, b.line, b.fn)} writes, ${at(b.user, b.userLine, b.userFn)} reads${b.through ? ` by ${b.through}` : ''}`;
+const WHY = { runs: 'runs', serves: 'also serves', starts: 'starts the program with', then: 'is run before' };
+const beside = (b) => `${at(b.file, b.line, b.fn)} ${WHY[b.why]} ${at(b.user, b.userLine, b.userFn)}`;
 function impactText(r, all) {
   const n = r.changed.length;
-  let t = `Impact by capability at ${r.sha}${r.base ? ` against ${r.base}` : ''}: ${r.atLeast ? 'at least ' : ''}${n} of ${r.capabilities} capabilities changed, ${r.restsOn.length} more may rest on it, by ${r.files} file${r.files === 1 ? '' : 's'}\n${listLine(r)}`;
+  let t = `Impact by capability at ${r.sha}${r.base ? ` against ${r.base}` : ''}: ${r.atLeast ? 'at least ' : ''}${n} of ${r.capabilities} capabilities changed, ${r.restsOn.length} more may rest on it, ${r.sharesData.length + r.sameFile.length} more share data or a file with it, by ${r.files} file${r.files === 1 ? '' : 's'}\n${listLine(r)}`;
   const tier = (title, l, each) => { t += `${title} (${l.length})${l.length ? '' : ': none'}\n`; for (const x of l) t += each(x); };
   const cap = (x, lines) => `   ${x.id}: ${x.name}\n${lines.map((y) => `      ${y}\n`).join('')}`;
   const cut = (l, k) => (all || l.length <= k ? l : [...l.slice(0, k), `and ${l.length - k} more (--all)`]);
@@ -495,14 +522,17 @@ function impactText(r, all) {
   t += 'POSSIBLE: not edited, but it uses what changed and may behave differently; read each\n';
   tier('6. Uses it, one step', r.restsOn.filter((x) => x.straight), (x) => cap(x, cut(x.by.map(tie), 3)));
   tier('7. Uses it through shared ground, not followed further', r.restsOn.filter((x) => !x.straight), (x) => cap(x, cut(x.by.map(tie), 3)));
+  tier('8. Shares data with it, no call between them', r.sharesData, (x) => cap(x, cut(x.by.map(shared), 3)));
+  tier('9. In the same file, not changed itself', r.sameFile, (x) => cap(x, cut(x.by.map(beside), 3)));
   t += `Tests of all these: ${r.tests.whole ? `the whole suite (${r.tests.of} test files), as the proving tools changed` : `${r.tests.files.length} of ${r.tests.of} test files`}\n`;
   const s = r.notSeen;
-  t += '8. Not seen\n';
+  t += '10. Not seen\n';
   const line = (what, l) => { t += `   ${what}: ${l.length}${l.length ? ` (${few(l, 8, all)})` : ''}\n`; };
   line('files nobody claims', s.unclaimed);
   line('changed shared briefs that name no command, so what they change is not known', s.briefsNamingNothing);
   line('files whose changed functions cannot be told, taken whole', s.readWhole);
   line('what runs in the services a changed file declares or starts', s.services);
+  line('data the change writes that too many capabilities name to tell who reads it', s.wideData);
   line('shared files that use what changed, followed one step', s.sharedUsers);
   line('files where only comments changed', s.commentsOnly);
   line('documents and version files, which belong to no capability', s.documents);

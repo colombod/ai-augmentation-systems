@@ -153,8 +153,8 @@ test('impact by capability: the certain, the possible and what was not seen, in 
   const args = ['impact', '--by-capability', '--diff', fx.base, head];
   const { code, out } = run(fx.dir, ...args);
   assert.equal(code, 0);
-  assert.match(out, new RegExp(`^Impact by capability at ${head} against ${fx.base}: at least 1 of 4 capabilities changed, 1 more may rest on it, by 9 files\n`));
-  const heads = ['CERTAIN:', '1. Changed (1)', '2. Only its tests changed (1)', '3. Named by the changed words of a shared brief', '4. Shared ground changed (1)', '5. The proving tools changed (1)', 'POSSIBLE:', '6. Uses it, one step (1)', '7. Uses it through shared ground, not followed further (0): none', '8. Not seen'];
+  assert.match(out, new RegExp(`^Impact by capability at ${head} against ${fx.base}: at least 1 of 4 capabilities changed, 1 more may rest on it, 0 more share data or a file with it, by 9 files\n`));
+  const heads = ['CERTAIN:', '1. Changed (1)', '2. Only its tests changed (1)', '3. Named by the changed words of a shared brief', '4. Shared ground changed (1)', '5. The proving tools changed (1)', 'POSSIBLE:', '6. Uses it, one step (1)', '7. Uses it through shared ground, not followed further (0): none', '8. Shares data with it, no call between them (0): none', '9. In the same file, not changed itself (0): none', '10. Not seen'];
   const at = heads.map((h) => out.indexOf(h));
   assert.ok(at.every((x, i) => x >= 0 && (!i || x > at[i - 1])), out);
   assert.match(out.trimEnd().split('\n').pop(), /never read: sessions, hooks and programs/);
@@ -166,7 +166,7 @@ test('impact by capability: the certain, the possible and what was not seen, in 
   for (const f of C.git(fx.dir, ['diff', '--name-only', fx.base, head]).trim().split('\n')) assert.ok(out.includes(f), `${f} is nowhere in the answer`);
   // every tier is printed, also when it is empty, and asked from a folder inside the repository the answer is the same
   const none = run(fx.dir, 'impact', '--by-capability', '--diff', head, head).out;
-  assert.match(none, /0 of 4[\s\S]*1\. Changed \(0\): none[\s\S]*5\. The proving tools changed \(0\): none[\s\S]*6\. Uses it, one step \(0\): none[\s\S]*8\. Not seen\n {3}files nobody claims: 0\n[\s\S]*never read/);
+  assert.match(none, /0 of 4[\s\S]*1\. Changed \(0\): none[\s\S]*5\. The proving tools changed \(0\): none[\s\S]*6\. Uses it, one step \(0\): none[\s\S]*8\. Shares data with it[^\n]*\(0\): none\n9\. In the same file[^\n]*\(0\): none\n[\s\S]*10\. Not seen\n {3}files nobody claims: 0\n[\s\S]*never read/);
   assert.equal(run(path.join(fx.dir, 'shop', 'src'), ...args).out, out);
 });
 
@@ -463,4 +463,97 @@ test('orphans today: code that no code, no test and no text uses or names, as in
   const r = run(fx.dir, 'capabilities', '--check');
   assert.equal(r.code, 0, 'information, no failure');
   assert.match(r.out, /orphans today[^\n]*\n {2}files \(3\):\n[\s\S]*shop\/src\/lib\/old\.js\n[\s\S]* {2}exported functions \(1\):\n {4}shop\/src\/lib\/money\.js:18 idle/);
+});
+
+// what one part writes and another reads, with no call between them: pay writes, the others read
+const NOTE = 'shop/src/pay/note.js';
+const DATA = (more = {}, change = () => {}) => ({
+  ...FILES(),
+  'shop/src/pay/book.js': `const path = ${REQ}('path');\nconst REL = path.join('.shop', 'book');\nconst fileOf = (root) => path.join(root, REL);\nmodule.exports = { fileOf };\n`,
+  [NOTE]: [`const fs = ${REQ}('fs');`, `const B = ${REQ}('./book.js');`, "function sale(x) {\n  return JSON.stringify({ kind: 'sale', left: x });\n}", 'function gift(x) {\n  return JSON.stringify({ sent_at: x });\n}',
+    'function loose(x) {\n  return { sent_by: x };\n}', 'function trim(x) {\n  return x.trim();\n}', 'const bookOf = (root) => B.fileOf(root);', 'function note(root, x) {\n  fs.appendFileSync(bookOf(root), trim(x));\n}', "function series(out, v) {\n  out.write('takings', v);\n}",
+    "function row(db) {\n  db.run('INSERT INTO baskets (id) VALUES (1)');\n}", 'module.exports = { sale, gift, loose, note, series, row };', ''].join('\n'),
+  'shop/src/sums.js': "function sums(rows) {\n  return rows.filter((r) => r.kind === 'sale');\n}\nmodule.exports = { sums };\n",
+  'shop/src/when.js': 'function when(r) {\n  return [r.sent_at, r.sent_by];\n}\nmodule.exports = { when };\n',
+  'shop/src/lib/open.js': `const fs = ${REQ}('fs');\nconst path = ${REQ}('path');\nconst open = (root) => fs.readFileSync(path.join(root, '.shop', 'book'));\nmodule.exports = { open };\n`,
+  'shop/src/look.js': `const O = ${REQ}('./lib/open.js');\nfunction look(root) {\n  return O.open(root);\n}\nmodule.exports = { look };\n`,
+  'shop/src/graph.js': "const Q = 'r._measurement == \"takings\"';\nfunction graph(db) {\n  return db.ask(Q);\n}\nmodule.exports = { graph };\n",
+  'shop/src/count.js': "function count(db) {\n  return db.all('SELECT id FROM baskets');\n}\nmodule.exports = { count };\n",
+  [REG]: withReg((r) => { for (const n of ['sums', 'when', 'look', 'graph', 'count']) r.capabilities.push({ id: n, name: n, anchors: [`shop/src/${n}.js`] }); change(r); }), ...more,
+});
+
+test('shares data: who reads what the changed functions write, by the name and both places, apart from the calls', () => {
+  const go = (change, more, reg) => { const r = touch(repo(DATA(more, reg)), { [NOTE]: change }); return { r, s: r.sharesData.map((x) => [x.id, x.by.map((b) => [b.name, b.fn, b.userFn, ...(b.through ? [b.through] : [])])]) }; };
+  const edit = (a, b) => go((t) => t.replace(a, b)).s;
+  // a kind of record and a field: where their own line changed, in a function that keeps what it makes
+  assert.deepEqual(edit("'sale', left: x", "'sale', left: x + 1"), [['sums', [['kind sale', 'sale', 'sums']]]]);
+  assert.deepEqual(edit('sent_at: x', 'sent_at: x + 1'), [['when', [['field sent_at', 'gift', 'when']]]]);
+  assert.deepEqual(edit('sent_by: x', 'sent_by: x + 1'), [], 'nothing is kept of it');
+  assert.deepEqual(edit("  return JSON.stringify({ kind: 'sale'", "  x += 1;\n  return JSON.stringify({ kind: 'sale'"), [], 'another line of the function');
+  // a folder: through the functions that say where it is, read by one that opens it for its caller; and a change of what
+  // the writer uses in its own file is a change of what is written
+  const book = [['look', [['folder .shop/book', 'note', 'look', 'open']]]];
+  assert.deepEqual(edit('trim(x));', 'trim(x), 1);'), book);
+  assert.deepEqual(edit('x.trim()', 'x.trim() + 1'), book);
+  // a series named by a word in quotes, as another file asks for it by that name; a table of a database
+  assert.deepEqual(edit("'takings', v", "'takings', v + 1"), [['graph', [['table takings', 'series', 'graph']]]]);
+  assert.deepEqual(edit('VALUES (1)', 'VALUES (2)'), [['count', [['table baskets', 'row', 'count']]]]);
+  // who writes the same reads nothing, and who is named by a call is not named again
+  const same = { 'shop/src/count.js': "function count(db) {\n  return db.run('INSERT INTO baskets (id) VALUES (3)');\n}\nmodule.exports = { count };\n" };
+  assert.deepEqual(go((t) => t.replace('VALUES (1)', 'VALUES (2)'), same).s, []);
+  const calls = go((t) => t.replace('VALUES (1)', 'VALUES (2)'), { 'shop/src/count.js': `const P = ${REQ}('./pay/note.js');\nfunction count(db) {\n  P.row(db);\n  return db.all('SELECT id FROM baskets');\n}\nmodule.exports = { count };\n` });
+  assert.deepEqual([ids(calls.r.restsOn), calls.s], [['count'], []]);
+  // a new file writes all that it writes
+  const fresh = touch(repo(DATA()), { 'shop/src/pay/more.js': "function more(db) {\n  db.run('INSERT INTO baskets (id) VALUES (9)');\n}\nmodule.exports = { more };\n" });
+  assert.deepEqual(ids(fresh.sharesData), ['count']);
+  // a name that half of all use tells nothing: it is counted, not followed
+  const wide = Object.fromEntries(['sums', 'when', 'graph'].map((n) => [`shop/src/${n}.js`, `function ${n}(db) {\n  return db.all('SELECT id FROM baskets');\n}\nmodule.exports = { ${n} };\n`]));
+  const w = go((t) => t.replace('VALUES (1)', 'VALUES (2)'), wide);
+  assert.deepEqual([w.s, w.r.notSeen.wideData], [[], ['table baskets (5 capabilities)']]);
+  // printed with the name and both places, after what uses it and before the rest of the file
+  const fx = repo(DATA()); const head = fx.commit({ [NOTE]: (t) => t.replace('VALUES (1)', 'VALUES (2)') });
+  assert.match(run(fx.dir, 'impact', '--by-capability', '--diff', fx.base, head).out, /7\. Uses it through[^\n]*\n8\. Shares data with it, no call between them \(1\)\n {3}count: count\n {6}table baskets: shop\/src\/pay\/note\.js:23 \(row\) writes, shop\/src\/count\.js:2 \(count\) reads\n9\. /);
+});
+
+test('a proving tool that the product uses at run time: its users rest on it, and the whole suite is asked as before', () => {
+  const RUN = 'shop/test/run-all.js';
+  const files = () => ({ ...FILES(), [RUN]: 'function all() {\n  return 1;\n}\nfunction one() {\n  return 2;\n}\nmodule.exports = { all, one };\n', 'shop/test/other.js': `${REQ}('./run-all.js').all();\n`,
+    'shop/src/report.js': `function sealed() {\n  return ${REQ}('../test/run-all.js').all();\n}\nmodule.exports = { sealed };\n`,
+    'shop/src/print.js': 'const RUNNER = /test\\/run-all\\.js/;\nfunction lane(cmd) {\n  return RUNNER.test(cmd);\n}\nmodule.exports = { lane };\n',
+    [REG]: withReg((r) => { r.proving.anchors.push('shop/test/other.js'); }) });
+  const go = (change) => { const r = touch(repo(files()), { [RUN]: change }); return [r.proving, r.tests.whole, r.restsOn.map((x) => [x.id, x.by.map((b) => [b.fn, b.proving])])]; };
+  assert.deepEqual(go((t) => t.replace('return 1', 'return 3')), [[RUN], true, [['report', [['sealed', true]]], ['print', [['lane', true]]]]]);
+  assert.deepEqual(go((t) => t.replace('return 2', 'return 3'))[2].map((x) => x[0]), ['print'], 'by function where it can be told');
+  assert.deepEqual(go((t) => `// runs all\n${t}`)[2], [], 'a comment changes nobody');
+});
+
+test('in the same file: what a changed dispatcher runs, and what a run goes on to', () => {
+  const T = 'shop/src/till.js';
+  const go = (body, change, reg, more = {}) => { const r = touch(repo({ ...FILES(), [T]: body, ...more, [REG]: withReg((x) => { x.capabilities[0].anchors.push(T); reg(x); }) }), { [T]: change }); return [r.sameFile.map((x) => [x.id, x.by.map((b) => [b.why, b.fn, b.userFn])]), r]; };
+  const claim = (...fns) => (r) => fns.forEach((fn, i) => r.capabilities[i + 1].anchors.push(`${T}#${fn}`));
+  const MAIN = 'function take(x) {\n  return x;\n}\nfunction back(x) {\n  return x - 1;\n}\nfunction slip(x) {\n  return x + 1;\n}\nfunction main(x) {\n  slip(x);\n  take(x);\n  back(x);\n}\nmodule.exports = { main };\n';
+  // main runs refund's function after the changed one, and print's before it
+  const [then, r] = go(MAIN, (t) => t.replace('return x;', 'return x || 0;'), claim('back', 'slip'));
+  assert.deepEqual(then, [['refund', [['then', 'take', 'back']]]]);
+  assert.deepEqual([ids(r.restsOn), ids(r.changed)], [[], ['pay']]);
+  assert.deepEqual(go(MAIN, (t) => t.replace('  slip(x);', '  slip(x + 1);'), claim('back', 'slip'))[0], [['refund', [['runs', 'main', 'back']]], ['report', [['runs', 'main', 'slip']]]]);
+  // a hook that runs several gates is a dispatcher too; a function of a library that calls two others is none
+  const HOOK = (tail) => `const a = () => 1;\nconst b = () => 2;\nconst c = () => 3;\nfunction pre(x) {\n  return a() + b() + c() + x;\n}\n${tail}`;
+  const edit = (t) => t.replace('+ x', '+ x + 1'); const three = claim('a', 'b', 'c');
+  assert.deepEqual(go(HOOK('pre(1);\n'), edit, three)[0].map((x) => [x[0], x[1][0][0]]), [['refund', 'runs'], ['report', 'runs'], ['print', 'runs']]);
+  assert.deepEqual(go(HOOK('module.exports = { pre };\n'), edit, three)[0], []);
+  // what the tools of one server share
+  const SERVER = "function build(s) {\n  s.setUp(1);\n  s.registerTool('list', {}, () => {\n    return 1;\n  });\n  s.registerTool('mark', {}, () => {\n    return 2;\n  });\n}\nmodule.exports = { build };\n";
+  assert.deepEqual(go(SERVER, (t) => t.replace('setUp(1)', 'setUp(2)'), claim('mark'))[0], [['refund', [['serves', 'build', 'mark']]]]);
+  // a stub that starts a program by a path it puts together, whose gates are of several; a message that names it starts nothing
+  const GATE = { 'shop/hooks/gate.js': `const G = ${REQ}('../src/lib/log.js');\nfunction shut() {\n  return G;\n}\nfunction main() {\n  return shut();\n}\nif (${REQ}.main === module) {\n  main();\n}\nmodule.exports = { main };\n` };
+  const gate = (x) => { x.capabilities[0].anchors.push('shop/hooks/gate.js'); x.capabilities[1].anchors.push('shop/hooks/gate.js#shut'); x.capabilities[0].anchors.splice(2, 1); x.capabilities[2].anchors.push(T); };
+  const STUB = (line) => `const path = ${REQ}('path');\nfunction stub(root, run) {\n  ${line}\n}\nmodule.exports = { stub };\n`;
+  const start = (line) => go(STUB(line), (t) => t.replace('run(', 'run(1, '), gate)[0].map((x) => x[0]);
+  assert.deepEqual(go(STUB("return run(path.join(root, 'hooks', 'gate.js'));"), (t) => t.replace('run(', 'run(1, '), gate, GATE)[0].filter((x) => x[0] === 'refund'), [['refund', [['starts', 'stub', 'shut']]]]);
+  assert.deepEqual(go(STUB("return run('see gate.js for this');"), (t) => t.replace('run(', 'run(1, '), gate, GATE)[0], []);
+  assert.deepEqual(start("return run(path.join(root, 'hooks', 'gate.js'));"), [], 'no such program here');
+  // the lowest tier: who is named by a call is not named again
+  const both = go(MAIN.replace('return x - 1', 'return take(x)'), (t) => t.replace('return x;', 'return x || 0;'), claim('back'))[1];
+  assert.deepEqual([ids(both.restsOn), both.sameFile], [['refund'], []]);
 });

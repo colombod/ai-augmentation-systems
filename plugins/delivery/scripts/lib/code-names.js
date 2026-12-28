@@ -238,6 +238,9 @@ function unitsOf(an) {
 
 const unitAt = (an, n) => { let best = null; for (const u of an.units) if (u.start <= n && u.end >= n && (!best || u.end - u.start < best.end - best.start)) best = u; return best; };
 
+// the line of a place in the text
+const lineAt = (an, i) => { let a = 0; let b = an.at.length - 1; while (a < b) { const m = (a + b + 1) >> 1; if (an.at[m] <= i) a = m; else b = m - 1; } return a + 1; };
+
 // who a unit names in its own file: declarations, the members it calls on `this`, and, inside one function, its helpers
 const INSIDE = ['local', 'command', 'part', 'entry'];
 function inFile(an) {
@@ -261,6 +264,9 @@ function callsInFile(an, u) {
   u.calls = out;
   return out;
 }
+// who holds what stands in a unit: the functions that read it where it is a short constant, or else the unit itself
+const readersOf = (an, u) => { const by = u.kind === 'decl' && u.end - u.start < 3 && !/=>|\bfunction\b/.test(u.code) ? an.units.filter((x) => x.kind !== 'exports' && callsInFile(an, x).has(u)) : []; return by.length ? by : [u]; };
+
 // the function a part of it stands for: a change of a command or a helper is a change of the whole for its callers. Not
 // so for a tool registered by its name, which is called by that name
 const standsFor = (u) => (['local', 'command', 'part'].includes(u.kind) && !u.several ? u.parent : null);
@@ -350,7 +356,7 @@ function usersIn(an, isIt) {
   const out = new Map(); let found = false;
   const real = (i) => an.code[i] === an.text[i] && /\S/.test(an.text[i]);
   const put = (u, name) => { if (name === null) out.set(u, null); else if (out.get(u) !== null) { if (!out.has(u)) out.set(u, new Set()); out.get(u).add(name); } };
-  const lineOf = (i) => { let a = 0; let b = an.at.length - 1; while (a < b) { const m = (a + b + 1) >> 1; if (an.at[m] <= i) a = m; else b = m - 1; } return a + 1; };
+  const lineOf = (i) => lineAt(an, i);
   // a name bound to an export, or to the whole module (as === null), read in the units it can be seen from
   const bound = (local, as, home, top) => {
     // a name bound in a helper of a long function is seen by the other parts of that function
@@ -406,4 +412,4 @@ function usersIn(an, isIt) {
   return found ? out : null;
 }
 
-module.exports = { mask, analyse, changedUnits, usersIn, reachOf, callsInFile, standsFor, behind, unitAt };
+module.exports = { mask, analyse, changedUnits, usersIn, reachOf, callsInFile, standsFor, behind, unitAt, lineAt, readersOf };
