@@ -58,6 +58,7 @@ node ${CLAUDE_PLUGIN_ROOT}/scripts/map.js blind
 node ${CLAUDE_PLUGIN_ROOT}/scripts/map.js capabilities [--check]
 node ${CLAUDE_PLUGIN_ROOT}/scripts/map.js impact --by-capability --diff <base> [<head>]
 node ${CLAUDE_PLUGIN_ROOT}/scripts/map.js relations
+node ${CLAUDE_PLUGIN_ROOT}/scripts/map.js retire --by-capability <capability-id>
 ```
 
 It works on a new project and on an existing one.

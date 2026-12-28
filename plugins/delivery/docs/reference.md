@@ -947,31 +947,50 @@ is one knot, every change then reaches the same features. The map by capability 
   | `draft` | why the list is not confirmed; every answer repeats it |
   | `root` | the folder the list accounts for; without it, the folder that holds `.delivery/` |
 
-  A file two capabilities claim names both. A test file inside a capability's own folder counts as its test. State and
+  A file two capabilities claim names both. In a file that carries several, a claim may name functions: `src/shop.js#offer,
+  main:refund`. The name is a top-level function or variable, `Class.method`, a tool by the name it is registered with, or
+  `function:part` for a command, a named helper of a long function or a function in a table of them; `*` stands for any
+  part. A function somebody names belongs to those who name it, the rest of the file to who claims the whole file, or to
+  the shared ground. JavaScript and TypeScript only. A test file inside a capability's own folder counts as its test. State and
   proof are not kept here: they are read from the records.
 - **`map.js capabilities`** lists them with their files and tests, then the files nobody claims, the patterns that match
-  nothing, the listed tests that use none of their capability's files, and the files of several capabilities. `--check`
-  exits 1 on a file nobody claims, a pattern that matches nothing or a mistake in the list.
+  nothing, the listed tests that use none of their capability's files, the files of several capabilities, and,
+  for information, orphans: code files and exported functions that no code and no test uses and no text names. `--check`
+  exits 1 on a file or a rest of a file nobody claims, a file or function pattern that matches nothing, or a mistake in
+  the list; never on an orphan.
 - **`map.js impact --by-capability`** takes paths, `--story <file>` or `--diff <base> [<head>]` and answers in this order,
   each with its files:
-  1. **Changed**: a file the capability owns.
-  2. **Only its tests changed.**
-  3. **Named by a brief**: the changed words of a shared document name its script or skill. A long line names only what
-     changed in it.
-  4. **Shared ground changed**, and **what rests on the change**: the capabilities whose own code uses the changed
-     functions. One step, never followed further. JavaScript and TypeScript are read by function; where the function
-     cannot be told, and in any other language, whoever uses the file is named and "whole file" is said.
-  5. **The proving tools changed**: the whole suite is asked.
-  6. **Not seen**, always: files nobody claims (the count above is then "at least"), briefs that name no command, files
-     whose functions cannot be told, shared files that use the change, and what is never read: sessions, hooks and scripts
-     started by a string, and what a changed prompt makes an agent do.
+  - **Certain**, the change edits it:
+    1. **Changed**: a file or a function the capability owns, with the functions named. "A file of several, not told whose
+       part" is said where the function cannot be told. A change of comments alone changes nothing, and is listed.
+    2. **Only its tests changed.**
+    3. **Named by a brief**: the changed words of a shared document name its script or skill. A long line names only what
+       changed in it.
+    4. **Shared ground changed.**
+    5. **The proving tools changed**: the whole suite is asked.
+  - **Possible**, it was not edited but uses what was, so it may behave differently; each has the file, the line and the
+    function to read:
+    6. **Uses it, one step**: in another file or in the same one. A changed private function counts as a change of the
+       functions of its file that call it. In any language but JavaScript and TypeScript, and where the function cannot be
+       told, the whole file counts. A changed compose file names what runs in each service, and a script that starts
+       services what runs in those.
+    7. **Uses it through shared ground**: a shared function uses what changed, and the capability uses that function. Not
+       followed further.
+  - 8. **Not seen**, always: files nobody claims (the count above is then "at least"), briefs that name no command, files
+    whose functions cannot be told, services whose program cannot be read, and what is never read: programs started by a
+    string, what a changed prompt makes an agent do, and data that one part writes and another reads.
 
   A diff is read with the list at its base, so that a change cannot take a file out of its own answer; what the change adds
   is read with the list at its head. The answer names both commits.
 - **`map.js relations`** says which capability rests on which, one step, and how many use each shared file.
+- **`map.js retire --by-capability <id>`** says what would have no user left without a capability, at a named commit: its
+  own files and tests that nothing else uses (orphans, candidates to delete with it); its own files that are still used,
+  with each user's file and line; functions on shared ground that only its code uses; the files it shares, which stay; the
+  capabilities that would break; and what was not seen. A document that names a file is shown and is no user; a prompt or
+  a settings file is. It deletes nothing and does not say whether people still use the feature.
 - **A product without the list** is told so, and the command exits 1. It never answers that nothing is affected.
 - `--register <file>` reads the list from a file and not from the commit, for an old commit or a product with none.
-  `--all` prints every file and `--json` the whole answer. TypeScript's `./x.js` is found as `x.ts` in these three
+  `--all` prints every file and `--json` the whole answer. TypeScript's `./x.js` is found as `x.ts` in these four
   commands only.
 
 ### The product map: what the product does, for its owner

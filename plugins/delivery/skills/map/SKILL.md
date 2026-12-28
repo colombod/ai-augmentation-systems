@@ -70,22 +70,30 @@ beside `features`; paths are patterns from the repository's root:
 ```
 
 `shared` is ground no single capability owns, `proving` is how the product itself is tested, `none` changes no
-capability (documents, version files). Two capabilities may claim one file: both are then named. `draft` stays until the
+capability (documents, version files). Two capabilities may claim one file: both are then named. Where one file carries
+several, claim functions: `"src/shop.js#offer, main:refund"` (a function, `Class.method`, a tool by its registered name,
+or a command or helper inside a long function; `*` for any part). A function somebody names is theirs alone, the rest of
+the file is whose the whole file is. `draft` stays until the
 Product Manager has confirmed the words with the owner; every answer repeats it. `root` names the folder the list
 accounts for, when that is not the folder that holds `.delivery/`.
 
 - `node ${CLAUDE_PLUGIN_ROOT}/scripts/map.js capabilities` — the list, the tests of each, files nobody claims, patterns
-  that match nothing, listed tests that use none of their capability's files. With `--check` it exits 1 on a file nobody
+  that match nothing, listed tests that use none of their capability's files, and code that nothing uses or names today
+  (orphans, for information). With `--check` it exits 1 on a file nobody
   claims, a pattern that matches nothing or a mistake in the list.
-- `node ${CLAUDE_PLUGIN_ROOT}/scripts/map.js impact --by-capability <path>...` (or `--story`, `--diff`) — six tiers, in
-  order, each with its files: capabilities changed; only their tests changed; named by the changed words of a shared
-  brief; shared ground changed, and what rests on the change; the proving tools changed; not seen.
+- `node ${CLAUDE_PLUGIN_ROOT}/scripts/map.js impact --by-capability <path>...` (or `--story`, `--diff`) — first what is
+  **certain**, because the change edits it: capabilities changed (with the functions), only their tests changed, named by
+  the changed words of a shared brief, shared ground, the proving tools. Then what is **possible**, because it uses what
+  was edited: straight, or through shared ground. Then what was not seen.
 - `node ${CLAUDE_PLUGIN_ROOT}/scripts/map.js relations` — which capability rests on which.
+- `node ${CLAUDE_PLUGIN_ROOT}/scripts/map.js retire --by-capability <capability-id>` — what would have no user left if it
+  were taken out: its own files and tests that nothing else uses, shared code that only it uses, what is still used and
+  by whom (file and line), what it shares, and which capabilities would break. It deletes nothing.
 - `--all` prints every file, `--json` the whole answer, `--register <file>` reads the list from that file and not from
   the commit.
 
-Reading it: **rests on** is one step, never followed further: a capability's own code uses the changed functions, or
-the changed file as a whole where the function cannot be told. "At least" before the count means that some changed file
+Reading it: a **possible** one is a question, not a finding. Read the named line and say whether the change alters what
+that code relies on; many will not. It is one step, by function where that can be told, else by the whole file. "At least" before the count means that some changed file
 belongs to nobody. Quote **Not seen** with the rest: it says what the answer does not cover. "This product has no list
 of capabilities" means that nothing can be said, never that nothing is affected: write the list first.
 
@@ -108,12 +116,14 @@ of capabilities" means that nothing can be said, never that nothing is affected:
 
 - `/delivery:stories` step 3a: every story carries its blast radius before it is ready.
 - Retiring a feature (from MJ's Market Fit and Worth Using):
-  1. `map.js retire <id>` for what it would free. Exclusive files go with it; shared files stay.
+  1. `map.js retire --by-capability <capability-id>` for what would be left without a user. The orphans go with it; what
+     is still used, and shared files, stay until the named user changes. In a product without a list of capabilities,
+     `map.js retire <feature-id>` answers by file.
   2. Evidence of non-use comes from the product's own logs, never from the map: the feature's users no
      longer return to it over two checks. No logs means instrument the feature first and decide later.
   3. The decision is the owner's and irreversible: put it to them once, with the retire output and
      the evidence, and record it (`/delivery:decision`). Then a story of kind retire deletes the
-     exclusive files and the shared surface, and its blast radius (`impact --story`) is empty of
+     orphans and the shared surface, and its blast radius (`impact --story`) is empty of
      features it does not name.
 - After a break: `impact --diff <bad commit>^ <bad commit>` shows what the change reached, to check
   whether the map would have predicted it.

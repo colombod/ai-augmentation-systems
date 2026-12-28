@@ -62,5 +62,5 @@ Cut           <what was removed this round, or "nothing">
 A feature is a candidate when its Return is not Solid and Repeated after **two return checks**, both
 backed by the product's own logs or the users' own accounts. **No logs means instrument the feature
 first, never retire it**: absence of evidence is not evidence of non-use. A candidate goes to the
-owner with its two cards and `map.js retire <feature>` (what deleting it would free, and what other
-features still need), as an irreversible decision they record. Nothing is deleted on a card alone.
+owner with its two cards and `map.js retire --by-capability <capability>` (what would have no user
+left without it, what other capabilities still need, and which would break), as an irreversible decision they record. Nothing is deleted on a card alone.
