@@ -1847,6 +1847,28 @@ test('beside the page: a cut row names nothing, and a cap mark that ties nothing
   assert.match(said.out, /cap=alhpa names no entry/);
 });
 
+const asked = (...rows) => page(ROWS.filter((r) => !r.includes('cap=print'))).replace('## Later', () => ['## You asked, not working yet', '', '| Area | What you asked for | Where it stands | Asked | Note |', '|---|---|---|---|---|', ...rows, '', '## Later'].join('\n'));
+
+test('beside the page: a capability only asked for is named in the owner\'s words, and a change that touches it says it does not work yet', () => {
+  const w = beside({ text: asked('| run | Print me \\| a receipt | not started | | | <!-- items: shop-4; src=issue-1; cap=print -->') });
+  const said = theirs(w, 'capabilities', '--check');
+  assert.equal(said.code, 0, said.out);
+  assert.match(said.out, /print: Print me \| a receipt/);
+  const { fx } = w;
+  const head = fx.commit({ 'shop/src/print.js': (t) => `${t}\nfunction more() { return 2; }\nmodule.exports.more = more;\n` });
+  assert.match(theirs(w, 'impact', '--by-capability', '--diff', fx.base, head).out, /print: Print me \| a receipt \(asked for, not working yet\)/);
+});
+
+test('beside the page: a capability with no row in either part fails, and one whose ask was dropped has only a cut row', () => {
+  const check = (...rows) => theirs(beside({ text: asked(...rows) }), 'capabilities', '--check');
+  const none = check('| run | Something else | not started | | | <!-- items: shop-8 -->');
+  assert.equal(none.code, 1);
+  assert.match(none.out, /print: its row is not on the page: no row is marked cap=print/);
+  const dropped = check('| run | Print me a receipt | left out by you | | | <!-- items: shop-4; cap=print; dropped=dec-owner-000001 -->');
+  assert.equal(dropped.code, 1);
+  assert.match(dropped.out, /print: its row is not on the page: every row tied to it is cut/);
+});
+
 test('beside the page: whose list it is, and whether the project\'s commits hold it', () => {
   const same = beside({ team: { product_github: 'someone/shop' } });
   same.fx.g('remote', 'add', 'origin', 'git@github.com:Someone/Shop.git');

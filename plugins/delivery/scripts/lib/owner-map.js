@@ -283,12 +283,14 @@ function pageRows(root, list) {
   return [...of(p, (r) => stateWord(get(r, p.col.state))), ...(planned && !planned.damaged ? of(planned, () => 'planned') : [])];
 }
 
-// The rows of what the owner has, in the page's words: what a list of capabilities in the project is tied to
-// (lib/capability-project.js). caps: the row's cap=<id>[+<id>] mark
+// The rows of what the owner has, then of what was asked and does not work yet (ask), in the page's words: what a list of
+// capabilities in the project is tied to (lib/capability-project.js). caps: the row's cap=<id>[+<id>] mark; a dropped ask is cut
 function rowsOf(text) {
   const p = parse(text);
-  return p.rows.map((r) => ({ line: r.at + 1, feature: get(r, p.col.feature).replace(/\\\|/g, '|'), area: get(r, p.col.area), items: r.items,
-    caps: String(r.flags.cap || '').split('+').map((c) => c.trim()).filter(Boolean), cut: /^cut\b/.test(plain(get(r, p.col.state))) }));
+  const of = (r, col, words, ask, cut) => ({ line: r.at + 1, feature: get(r, col[words]).replace(/\\\|/g, '|'), area: get(r, col.area), items: r.items,
+    caps: String(r.flags.cap || '').split('+').map((c) => c.trim()).filter(Boolean), ask, cut });
+  return [...p.rows.map((r) => of(r, p.col, 'feature', false, /^cut\b/.test(plain(get(r, p.col.state))))),
+    ...(asksPart(p.lines) || { rows: [] }).rows.map((r) => of(r, r.col, 'what you asked for', true, Boolean(r.flags.dropped)))];
 }
 
 // ---------- the records ----------

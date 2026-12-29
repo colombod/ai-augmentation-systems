@@ -962,7 +962,9 @@ is one knot, every change then reaches the same features. The map by capability 
   (`<!-- items: a, b; cap=checkout -->`, two capabilities as `cap=checkout+refund`) or names one of the entry's `items`.
   A row with no item (`before the team`) is tied by `cap` alone: `<!-- items: ; cap=checkout -->`, which
   `product-map.js` leaves as written. What the capability is called is the Feature cell of its rows, in page order, joined
-  with `; `, and its area that of the first; both are read at each run. The Product Manager writes the file.
+  with `; `, and its area that of the first; both are read at each run. A row under
+  "You asked, not working yet" counts too, named by what was asked with "(asked for, not working yet)"; one with `dropped=` counts as cut.
+  The Product Manager writes the file.
   - **Which list is read**, first that applies: `--register <file>`; the product's own `capabilities` in
     `.delivery/features.json` (at the head or, for a diff, at the base); the project's `.delivery/capabilities.json`.
     A product with its own list is answered as before, and where the project has a file too the answer says that it is
