@@ -61,7 +61,7 @@ function render(v) {
   } else notShown('in review', 'gh');
 
   if (v.notInstalled) {
-    L.push(`${p} merged, not installed: ${v.notInstalled.length} (state-merged beads against ${v.install ? short(v.install.sha) : 'the install'})`);
+    L.push(`${p} merged, not installed: ${v.notInstalled.length} (merged beads against ${v.install ? short(v.install.sha) : 'the install'})`);
     for (const m of v.notInstalled) {
       const why = !m.merge ? 'its merge commit is not recorded' : m.known ? 'the install does not contain it' : 'the install\'s clone cannot tell whether it contains it';
       L.push(`${p} merged, not installed: ${m.id} PR ${m.pr ? `#${m.pr}` : 'unknown'} merge ${short(m.merge)}; install ${m.installed.version || 'unknown version'} at ${short(m.installed.sha)}: ${why}`);

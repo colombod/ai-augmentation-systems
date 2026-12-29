@@ -57,7 +57,7 @@ test('2ys (1, 2): what shipped since yesterday leads, one plain line per change 
   assert.equal(row.code, 0, row.out);
   const rec = DP.latest(root, '2026-10-19');
   assert.equal(rec.states['ex-bug-1'], 'merged');
-  assert.deepEqual(rec.tracks, ['story', 'fix']);
+  assert.deepEqual(rec.tracks, ['story', 'fix', 'record']);
   const next = await plan.main(['brief'], { ...d, now: '2026-10-20T08:00:00Z' });
   assert.match(next.out, /^Since yesterday: nothing new merged, live or checked on the customer's app\.$/m);
 });
@@ -414,4 +414,18 @@ test('briefing: the page\'s lines never push out what waits on you', async () =>
   const all = (await s.day('19', 'brief')).split('\n');
   assert.deepEqual(all.slice(1, 3), ['New in your product: Lend.', 'To be checked again: Find.']);
   assert.ok(all.some((l) => l.startsWith('Waiting on you')), all.join('\n'));
+});
+
+test('459t.137: a story and a fix that record their merge with no state label are news once, and the plan row holds them as merged', async () => {
+  const root = makeProject();
+  const beads = [storyOf('vault-s1', 'Build vault-s1: Story one'), fixOf('bug-1', '[bug] A handoff waits')];
+  const d = await sinceYesterday(root, beads, {});
+  for (const id of ['ex-vault-s1', 'ex-bug-1']) Object.assign(d.bd.beads.get(id).metadata, { merged_pr: '7', merged_at: '2026-10-18T12:00:00Z' });
+  const first = await plan.main(['brief'], { ...d, now: '2026-10-19T08:00:00Z' });
+  assert.match(first.out, /^Since yesterday: 2 changes merged, 0 live/m, first.out);
+  assert.equal((await plan.main(['today'], { ...d, now: '2026-10-19T09:00:00Z' })).code, 0);
+  const { states } = DP.latest(root, '2026-10-19');
+  assert.deepEqual([states['ex-vault-s1'], states['ex-bug-1']], ['merged', 'merged']);
+  const next = await plan.main(['brief'], { ...d, now: '2026-10-20T08:00:00Z' });
+  assert.match(next.out, /^Since yesterday: nothing new merged, live or checked/m, next.out);
 });
