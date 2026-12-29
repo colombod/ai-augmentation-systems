@@ -291,7 +291,7 @@
         "plugins/delivery/hooks/scripts/lane.js#REGISTER_*, registerHit",
         "plugins/delivery/hooks/scripts/bd-guard.js#spikeDelete, spikeUnlabel",
         "plugins/delivery/scripts/materialise.js#registerRows",
-        "plugins/delivery/scripts/ready.js#main:asm, beforeCheck"
+        "plugins/delivery/scripts/ready.js#main:asm, beforeCheck, registerFindings, assumptionStamp"
       ],
       "tests": [
         "plugins/delivery/scripts/assumptions.test.js",
@@ -310,7 +310,7 @@
         "plugins/delivery/scripts/lib/plan-sync.js",
         "plugins/delivery/scripts/lib/publish-records.js",
         "plugins/delivery/scripts/lib/push-hook.js",
-        "plugins/delivery/scripts/merge-gate.js#defaultPlanSync",
+        "plugins/delivery/scripts/merge-gate.js#defaultPlanSync, defaultPlanDrift",
         "plugins/delivery/scripts/materialise.js#registerRows, surfaceIds, planChecks, writeDenylist",
         "plugins/delivery/scripts/lib/plan-sync.js#featureMap, featureMapMd, productSource"
       ],
@@ -335,7 +335,7 @@
         "plugins/delivery/scripts/lib/lessons.js",
         "plugins/delivery/scripts/lib/sprint-line.js",
         "plugins/delivery/scripts/lib/watchdog.js#stalls:owed, stalls:SL",
-        "plugins/delivery/scripts/ready.js#sprintItems",
+        "plugins/delivery/scripts/ready.js#sprintItems, runSprint, lookBackFindings",
         "plugins/delivery/scripts/review.js#main:look-back",
         "plugins/delivery/scripts/lib/impact-decisions.js#sprint"
       ],
@@ -367,9 +367,9 @@
         "plugins/delivery/scripts/lib/held.js",
         "plugins/delivery/templates/surface.json",
         "plugins/delivery/hooks/scripts/bd-guard.js#gateChecks*, budgeted, CLAIMING",
-        "plugins/delivery/hooks/scripts/role-gate.js#claimProblem",
+        "plugins/delivery/hooks/scripts/role-gate.js#claimProblem, moveOf*",
         "plugins/delivery/scripts/materialise.js#surfaceIds",
-        "plugins/delivery/scripts/ready.js#main, main:asm, beforeCheck, reachOf, storyReach, fenceFindings, shippedFeatures, reachLines",
+        "plugins/delivery/scripts/ready.js#sprintItems, main, main:asm, beforeCheck, reachOf, storyReach, fenceFindings, shippedFeatures, reachLines, registerFindings, assumptionStamp, lookBackFindings",
         "plugins/delivery/scripts/lib/gates.js#readyFindings, scopeDrift, beadCriteriaDrift, claimDivergence, storySurface, filesOf",
         "plugins/delivery/scripts/lib/claim-gate.js#claimProblem, claimFix",
         "plugins/delivery/scripts/lib/impact-decisions.js#parseFences, fences",
@@ -393,17 +393,18 @@
         "plugins/delivery/scripts/lib/budget.js",
         "plugins/delivery/scripts/lib/watchdog.js#stalls:nextOffer, stalls:offer, stalls:rankOf, stalls:isFix, stalls:full, stalls:holdsWork, stalls:readySet, prLimitOf, atPrLimit",
         "plugins/delivery/scripts/lib/role-watch.js#pass:mayHave, pass:offer, pass:admits, pass:pairs, pass:given, pass:prio, pass:groupLine, pass:free, pass:p0, prsOf, read",
-        "plugins/delivery/scripts/lib/daily-plan.js#claimReader*, claimAdmission, claimReader:ownWork, claimReader:goesOn",
+        "plugins/delivery/scripts/lib/daily-plan.js#claimReader*, claimAdmission, newWorkHold*, claimReader:ownWork, claimReader:goesOn",
         "plugins/delivery/scripts/team-status.js#idleStatus",
         "plugins/delivery/hooks/scripts/bd-guard.js#gateChecks*, budgeted, CLAIMING",
-        "plugins/delivery/hooks/scripts/role-gate.js#claimProblem",
+        "plugins/delivery/hooks/scripts/role-gate.js#claimProblem, moveOf*",
         "plugins/delivery/hooks/scripts/role-context.js#currentClaim, claimTail",
         "plugins/delivery/scripts/plan.js#budgetLines, main:budget",
-        "plugins/delivery/scripts/lib/andon.js#claimFindings",
+        "plugins/delivery/scripts/lib/andon.js#passesStops, claimFindings, buildsProduct, checksShipped",
         "plugins/delivery/scripts/lib/gates.js#unverifiedOver, checkedAreas",
         "plugins/delivery/scripts/lib/claim-gate.js#claimProblem, claimFix, liveClaim",
         "plugins/delivery/scripts/lib/budget.js#state, period, table",
-        "plugins/delivery/scripts/lib/usage.js#tokensSince"
+        "plugins/delivery/scripts/lib/usage.js#tokensSince",
+        "plugins/delivery/scripts/lib/idle.js#newOnly, idleState"
       ],
       "tests": [
         "plugins/delivery/scripts/waves.test.js",
@@ -445,6 +446,8 @@
         "plugins/delivery/scripts/review-run.js",
         "plugins/delivery/scripts/lib/reviews.js",
         "plugins/delivery/scripts/lib/gh-pr.js",
+        "plugins/delivery/scripts/lib/watchdog.js#reviewFacts, ownersOf, openOnly, stalls:reviewing",
+        "plugins/delivery/scripts/team-status.js#reviewStatus",
         "plugins/delivery/hooks/scripts/lane.js#reviewDirs, prReviewDirs, reviewRunSegment, REVIEWS_*, REVIEW_WRITERS, PR_REVIEWS_*, REVIEWER_*, reviewerPolicy, nativeApproval",
         "plugins/delivery/hooks/scripts/bd-guard.js#builderOf",
         "plugins/delivery/scripts/merge-gate.js#heldReview",
@@ -465,7 +468,7 @@
       "area": "work",
       "name": "A change made outside the team is noticed and reviewed before it is let in",
       "anchors": [
-        "plugins/delivery/scripts/review.js#refsOfOutside, main:request, reviewerBrief, main:record",
+        "plugins/delivery/scripts/review.js#refsOfOutside, main, main:request, reviewerBrief, list, openPrsWarning, flagProblem, parse, main:record",
         "plugins/delivery/scripts/lib/release-record.js#tellOutside"
       ],
       "tests": [
@@ -481,6 +484,7 @@
         "plugins/delivery/scripts/lib/version-gate.js",
         "plugins/delivery/scripts/lib/doc-impact.js",
         "plugins/delivery/scripts/lib/never-runs.js",
+        "plugins/delivery/scripts/lib/watchdog.js#managerPrs, MANAGER_STEP",
         "plugins/delivery/hooks/scripts/lane.js#mergeAttempt, closeAttempt, foreignTeamPush, ghApiCall, prOpenCall, MERGE_REASON, MERGE_ENDPOINT, MERGER, CLOSE_REASON, PR_OPEN_*, passRecordAttempt",
         "plugins/delivery/hooks/scripts/gate-push.js#pushProblem, writes",
         "plugins/delivery/hooks/scripts/role-gate.js#isRestMerge, isHttpMerge, isMerge, MCP_MERGE, NO_MERGE, joinedProblem, mergeProblem",
@@ -507,6 +511,7 @@
         "plugins/delivery/scripts/evidence.js",
         "plugins/delivery/hooks/scripts/bd-guard.js",
         "plugins/delivery/scripts/lib/deploy-command.js",
+        "plugins/delivery/scripts/team-status.js#gateStatus",
         "plugins/delivery/hooks/scripts/lane.js#evidenceDirs, evidenceLedgerHit, evidenceShellWrite, EVIDENCE_*, ARTIFACTS_TEXT",
         "plugins/delivery/hooks/scripts/bd-guard.js#gateChecks*, budgeted, CLAIMING, fixFieldWrite, FIX_LABEL, FIX_FIELDS, builderOf, heldByOther, structural*, decideBd, GATE_FIELDS, PROTECTED_LABEL, gateFieldWrite*",
         "plugins/delivery/hooks/scripts/role-gate.js#closeOf*, closeProblem, CLOSE_MS",
@@ -568,6 +573,7 @@
         "plugins/delivery/scripts/lib/andon.js",
         "plugins/delivery/templates/a3.md",
         "plugins/delivery/scripts/lib/watchdog.js#stopHolds, withA3s, stalls:inStop",
+        "plugins/delivery/scripts/team-status.js#andonStatus",
         "plugins/delivery/hooks/scripts/lane.js#andonDirs, ANDON_*",
         "plugins/delivery/hooks/scripts/bd-guard.js#fixFieldWrite, FIX_LABEL, FIX_FIELDS",
         "plugins/delivery/scripts/lib/goal.js#andonState, beadOfTrigger",
@@ -664,6 +670,7 @@
         "plugins/delivery/scripts/operator.js#handlers:ask, handlers:put, handlers:withdraw, handlers:pending, servingQuestions, boxLines, otherWords",
         "plugins/delivery/scripts/lib/operator-records.js#recordQuestion, withdraw, questionStatus, pending, askedIn, boxQuestion, answersOf, choicesOf, recordAnswer",
         "plugins/delivery/scripts/lib/operator-log.js#personCheck, beforeContract",
+        "plugins/delivery/scripts/team-status.js#operatorStatus",
         "plugins/delivery/hooks/scripts/lane.js#operatorDirs, operatorShellWrite, OPERATOR_*, STORE_REL, STORE_SEGMENT, underOperator",
         "plugins/delivery/hooks/scripts/relay-guard.js#unrecordedReason, integrityReason, formatUnrecognised, inputCheck, operatorChecks",
         "plugins/delivery/hooks/scripts/role-context.js#operatorCaptureNote",
@@ -708,16 +715,18 @@
         "plugins/delivery/hooks/scripts/relay-guard.js",
         "plugins/delivery/hooks/scripts/owner-link.js",
         "plugins/delivery/hooks/scripts/owed-reply.js",
+        "plugins/delivery/scripts/lib/daily-plan.js#ownerQuestions",
         "plugins/delivery/scripts/operator.js#handlers:ask, handlers:put, handlers:withdraw, handlers:pending, servingQuestions, boxLines, otherWords",
         "plugins/delivery/scripts/lib/operator-records.js#recordQuestion, withdraw, questionStatus, pending, askedIn, boxQuestion, answersOf, choicesOf, recordAnswer",
+        "plugins/delivery/scripts/lib/operator-log.js#personCheck, beforeContract",
         "plugins/delivery/hooks/scripts/relay-guard.js#relayReason, peerRelayReason",
         "plugins/delivery/hooks/scripts/role-gate.js#question, prompt, stop, STOP_MS",
         "plugins/delivery/hooks/scripts/role-context.js#CORE_RULES*",
         "plugins/delivery/hooks/scripts/message-checks.js#ownerImperatives",
         "plugins/delivery/scripts/lib/transcript.js#ownerHere, wordless, isOwnersSign, currentTurn, turnIn",
         "plugins/delivery/hooks/scripts/turn.js#composeStop, relayBudgetSpent, LIMITS",
-        "plugins/delivery/scripts/lib/owner-words.js#stopBox, isStopBox",
-        "plugins/delivery/scripts/lib/owner-queue.js#withChats"
+        "plugins/delivery/scripts/lib/owner-words.js#mayStop, STOP_ALL, STOP_MAX_AGE_MIN, clearNo, stopBox, isStopBox, stopRecordFor, ownerWords, ONBOARD, onboardRecordFor",
+        "plugins/delivery/scripts/lib/owner-queue.js#chatOf, chatText, withChats"
       ],
       "tests": [
         "plugins/delivery/scripts/owner-queue.test.js",
@@ -767,6 +776,7 @@
         "plugins/delivery/scripts/merge-gate.js#pausedCheck",
         "plugins/delivery/scripts/goal.js#main:pause, main:stop",
         "plugins/delivery/scripts/lib/goal.js#pauseOnTrigger, triggerState, TRIGGER_WRITERS, newerStop, newerStopThan, activePause, mergePause, stopStands, stopOnOwnerWords, stopProblem, resumeProblem, resumeServed, AGAINST, HELD_RE, STOP_WRITERS, andonState, beadOfTrigger, commitOnce, SERVED, isServed, FIELDS, commit, set, questionText, recordProblem, affirmative, recordQuote, read, writable, write, parseValue, quoteProblem, recordedGoal, bindingOf",
+        "plugins/delivery/scripts/lib/andon.js#closedA3For",
         "plugins/delivery/scripts/lib/owner-words.js#mayStop, STOP_ALL, STOP_MAX_AGE_MIN, clearNo, stopBox, isStopBox, stopRecordFor"
       ],
       "tests": [
@@ -779,10 +789,11 @@
       "area": "owner",
       "name": "You can stop new work only: what is under way is finished, nothing new is started",
       "anchors": [
+        "plugins/delivery/scripts/goal.js",
+        "plugins/delivery/scripts/lib/goal.js",
         "plugins/delivery/scripts/lib/daily-plan.js#newWorkHold*",
-        "plugins/delivery/scripts/lib/goal.js#newWork, newWorkOffLine, offHolds, commitOnce, SERVED, isServed, FIELDS, commit, set, questionText, recordProblem, affirmative, recordQuote, read, writable, write, parseValue, quoteProblem, recordedGoal, bindingOf, resolve, showLines, changeProblem, entryProblem, recordOf, usedKeys, begunAgain, projectName",
-        "plugins/delivery/scripts/lib/claim-gate.js#offUnread",
-        "plugins/delivery/scripts/goal.js#main:ask, main:set, main:resuming"
+        "plugins/delivery/scripts/lib/goal.js#newWork, newWorkOffLine, offHolds, commitOnce, SERVED, isServed, FIELDS, commit, set, questionText, recordProblem, affirmative, recordQuote, read, writable, write, parseValue, quoteProblem, recordedGoal, bindingOf",
+        "plugins/delivery/scripts/lib/claim-gate.js#offUnread"
       ],
       "tests": [
         "plugins/delivery/scripts/goal.test.js"
@@ -809,11 +820,10 @@
       "name": "What the team may work on and may spend changes only on your word",
       "anchors": [
         "plugins/delivery/scripts/goal.js",
-        "plugins/delivery/scripts/goal.js#main:ask, main:set, main:resuming",
         "plugins/delivery/scripts/lib/goal.js",
         "plugins/delivery/hooks/scripts/lane.js#goalFiles, goalShellWrite, GOAL_*, isGoalFile",
         "plugins/delivery/scripts/team-role.js#setCap, capRecordProblem, capProblem",
-        "plugins/delivery/scripts/lib/goal.js#commitOnce, SERVED, isServed, FIELDS, commit, set, questionText, recordProblem, affirmative, recordQuote, read, writable, write, parseValue, quoteProblem, recordedGoal, bindingOf, resolve, showLines, changeProblem, entryProblem, recordOf, usedKeys, begunAgain, projectName",
+        "plugins/delivery/scripts/lib/goal.js#commitOnce, SERVED, isServed, FIELDS, commit, set, questionText, recordProblem, affirmative, recordQuote, read, writable, write, parseValue, quoteProblem, recordedGoal, bindingOf",
         "plugins/delivery/scripts/lib/budget.js#state, period, table"
       ],
       "tests": [
@@ -859,7 +869,6 @@
       "anchors": [
         "plugins/delivery/scripts/building.js",
         "plugins/delivery/scripts/products.js",
-        "plugins/delivery/scripts/products.js#main",
         "plugins/delivery/scripts/lib/product-view.js",
         "plugins/delivery/scripts/plan.js#productsOf, buildingLine"
       ],
@@ -873,9 +882,9 @@
       "area": "owner",
       "name": "One Chief of Staff can serve several products, so you have one place to talk to",
       "anchors": [
+        "plugins/delivery/scripts/products.js",
         "plugins/delivery/scripts/lib/manifest.js#servingProject",
-        "plugins/delivery/scripts/lib/inbox.js#forwardServed",
-        "plugins/delivery/scripts/products.js#main"
+        "plugins/delivery/scripts/lib/inbox.js#forwardServed"
       ],
       "tests": [
         "plugins/delivery/scripts/products.test.js"
@@ -965,7 +974,7 @@
         "plugins/delivery/scripts/start.js#installRoleUnit, keepTeamAlive, roleUnitRows, serviceLimitRows, sealRow",
         "plugins/delivery/scripts/team-status.js#bdReachable, markerModel, manifestRev, servedBy",
         "plugins/delivery/scripts/prepare-role.js#wantedSettings, callerProblem, callerOf",
-        "plugins/delivery/scripts/lib/role-hook.js#stubBody, ensureStub, withRoleHooks, hooksProblem",
+        "plugins/delivery/scripts/lib/role-hook.js#stubBody, ensureStub, withRoleHooks, hooksProblem, idsIn, deployList",
         "plugins/delivery/scripts/lib/compose-brief.js#shortBrief",
         "plugins/delivery/scripts/lib/owner-words.js#ONBOARD, onboardRecordFor"
       ],
@@ -1022,7 +1031,8 @@
         "plugins/delivery/scripts/prepare-role.js#wantedSettings, callerProblem, callerOf",
         "plugins/delivery/scripts/lib/claim-gate.js#claimProblem, liveClaim",
         "plugins/delivery/scripts/lib/role-hook.js#stubBody, ensureStub, withRoleHooks, hooksProblem, idsIn, deployList",
-        "plugins/delivery/scripts/lib/manifest.js#permissionRuleProblem, RULE_WRAPPERS, RULE_WRAPPER_SUBCOMMANDS"
+        "plugins/delivery/scripts/lib/manifest.js#permissionRuleProblem, RULE_WRAPPERS, RULE_WRAPPER_SUBCOMMANDS",
+        "plugins/delivery/hooks/scripts/turn.js#composeStop, relayBudgetSpent, LIMITS"
       ],
       "tests": [
         "plugins/delivery/hooks/scripts/lane.test.js",
@@ -1119,7 +1129,7 @@
         "plugins/delivery/roles/host-manager.md",
         "plugins/delivery/scripts/watchdog.js#hostManagerSetup, ensureHostManager, startHostManager",
         "plugins/delivery/hooks/scripts/lane.js#hostRefusal, unitRead, powerCommand, HOST_*, POWER_*, UNIT_READ_*, operands",
-        "plugins/delivery/scripts/host-manager.js#runSession, staleReplace, restart, confirmAll",
+        "plugins/delivery/scripts/host-manager.js#installRole, roleUnitFiles, roleTarget, runSession, staleReplace, restart, confirmAll",
         "plugins/delivery/scripts/team-role.js#hostVerb*"
       ],
       "tests": [

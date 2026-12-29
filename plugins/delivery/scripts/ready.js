@@ -259,54 +259,78 @@ function sprintItems(refs, who, store, { now = new Date().toISOString(), verifyR
       ...(none ? ['None of these reaches a customer yet. Go ahead, or first add something customers can use?'] : [])] };
 }
 
+// ready.js --sprint: what a sprint puts to the owner, and its declaration in the Delivery Manager's run
+function runSprint(a, who, { cwd, bd, now, verifyRecord }) {
+  if (!a._.length || a.story || a.flags.has('record')) return { code: 2, out: USAGE };
+  const team = who.roleId ? sprintItems(a._, who, bd || require('./lib/bd.js').makeBd({ cwd: who.root }), { now, verifyRecord }) : null;
+  if (team && team.refused) return { code: 1, out: team.refused };
+  const stories = [];
+  for (const file of team ? team.items.map((b) => storyPath(who, b)) : a._) {
+    let text;
+    try { text = fs.readFileSync(path.resolve(cwd, file), 'utf8'); } catch (err) { return { code: 1, out: `ready.js: cannot read ${file}: a sprint is not declared on a story that cannot be read` }; }
+    const reach = storyReach(productRepo(who), text);
+    // a row of the file table nobody could read would make the story look smaller than it is
+    const unread = unreadRows(text);
+    if (unread && reach.live) reach.live.uncounted = [...reach.live.uncounted, `${unread} row(s) of its file table`];
+    stories.push({ name: path.relative(cwd, path.resolve(cwd, file)) || file, reach });
+  }
+  const r = ID.sprint(stories);
+  const at = stories.map((x) => x.reach.sha).find(Boolean);
+  if (at) r.lines.splice(1, 0, `Read at ${at.slice(0, 12)} of ${productRepo(who)}`);
+  if (team) {
+    const called = (names) => stories.flatMap((x, i) => (names.includes(x.name) ? [`"${team.names.get(team.items[i].id)}"`] : [])).join(', ');
+    // with no feature map nothing could be worked out, and there is nothing to ask about it
+    if (!fs.existsSync(path.join(productRepo(who), '.delivery', 'features.json'))) Object.assign(r, { unknown: [], lines: r.lines.filter((l) => !l.startsWith('Not fully known')), ask: Boolean(r.decide.length) });
+    const together = r.ask && !r.decide.length && !r.unknown.length;
+    const say = [...team.say, ...(r.decide.length || together ? [`${together ? 'Together these change half of the product or more' : `Half of the product or more would change with ${called(r.decide)}`}. Take on all that work, or simplify the product first?`] : []),
+      ...(r.unknown.length ? [`We could not work out how much of the product these touch: ${called(r.unknown)}. Start anyway?`] : [])];
+    Object.assign(r, { ask: r.ask || team.none, owner: say });
+    r.lines.splice(-1, 1, ...team.declared(), ...(team.bare.length ? [`No story file, so reach not read: ${team.bare.join(', ')}`] : []), '', 'For the owner:', ...say, '',
+      r.ask ? 'ASK THE OWNER before the sprint starts, with the lines "For the owner" and nothing added.' : 'Nothing to ask the owner. When the sprint is reported to them, use the lines "For the owner".',
+      ...team.technical.map((id) => `The title of ${id} is technical, so the owner does not read it. Give it a plain one: ${cmdOf(who, `${id} --name "<what it is, as a customer says it>"`)}`));
+  }
+  return { code: 0, out: a.flags.has('json') ? JSON.stringify(r) : r.lines.join('\n') };
+}
+
+// the register too (D4): the story by its frontmatter id, in the named initiative (Copilot 964)
+function registerFindings(a, story, who, { bd, verifyRecord }) {
+  const sid = String(story.meta.id || '');
+  if (!a.initiative || !sid) return [];
+  const store = bd || require('./lib/bd.js').makeBd({ cwd: who.root });
+  return A.forStory(who.root, { id: sid, metadata: { story: sid } }, { bd: store, team: who.team, verifyRecord, initiative: a.initiative }).findings;
+}
+
+// the assumptions ready was recorded on: a later refutation holds the story until ready is re-recorded
+function assumptionStamp(asm, bead) {
+  const retired = (w) => asm.rows.some((r) => r.id === w && r.status === 'refuted' && r.retired.length && !r.unverified);
+  // what the owner's permission waits for counts as recorded on too, linked or not, until it is retired
+  const waits = (BC.permitOf(bead) || { waits: [] }).waits.filter((w) => !retired(w));
+  return asm.links.length || waits.length || (bead.metadata || {}).ready_assumptions ? { ready_assumptions: [...new Set([...asm.links.map((l) => l.a.id), ...waits])] } : {};
+}
+
+// a story waits while the last sprint was not looked back at (lib/look-back.js)
+function lookBackFindings(ctx, bead, who, store, { recording, verifyRecord }) {
+  const findings = [];
+  const past = LB.due(who.root, ctx.beads, { verifyRecord });
+  const wait = LB.late(past, bead, fixOf(who, store, ctx.beads, verifyRecord));
+  if (wait.length) findings.push({ level: recording ? 'block' : 'warn', code: 'look-back-due', rule: 'R-41', detail: `${LB.holdText(wait, who.root)}${recording ? '' : '\n(--record refuses it until then)'}` });
+  if (past.unread) findings.push({ level: 'warn', code: 'look-back-unread', rule: 'R-41', detail: `whether the last sprint was looked back at was not checked: ${past.unread}` });
+  return findings;
+}
+
 async function main(argv, { cwd = process.cwd(), env = process.env, bd, now, verifyRecord, ask, who: given } = {}) {
   const a = parse(argv);
   const who = given || whoAmI({ cwd, env, project: a.project });
   if (!who.root) return { code: 2, out: 'ready.js: no project found; pass --project <root>' };
   const deps = { ask };
-  if (a.flags.has('sprint')) {
-    if (!a._.length || a.story || a.flags.has('record')) return { code: 2, out: USAGE };
-    const team = who.roleId ? sprintItems(a._, who, bd || require('./lib/bd.js').makeBd({ cwd: who.root }), { now, verifyRecord }) : null;
-    if (team && team.refused) return { code: 1, out: team.refused };
-    const stories = [];
-    for (const file of team ? team.items.map((b) => storyPath(who, b)) : a._) {
-      let text;
-      try { text = fs.readFileSync(path.resolve(cwd, file), 'utf8'); } catch (err) { return { code: 1, out: `ready.js: cannot read ${file}: a sprint is not declared on a story that cannot be read` }; }
-      const reach = storyReach(productRepo(who), text);
-      // a row of the file table nobody could read would make the story look smaller than it is
-      const unread = unreadRows(text);
-      if (unread && reach.live) reach.live.uncounted = [...reach.live.uncounted, `${unread} row(s) of its file table`];
-      stories.push({ name: path.relative(cwd, path.resolve(cwd, file)) || file, reach });
-    }
-    const r = ID.sprint(stories);
-    const at = stories.map((x) => x.reach.sha).find(Boolean);
-    if (at) r.lines.splice(1, 0, `Read at ${at.slice(0, 12)} of ${productRepo(who)}`);
-    if (team) {
-      const called = (names) => stories.flatMap((x, i) => (names.includes(x.name) ? [`"${team.names.get(team.items[i].id)}"`] : [])).join(', ');
-      // with no feature map nothing could be worked out, and there is nothing to ask about it
-      if (!fs.existsSync(path.join(productRepo(who), '.delivery', 'features.json'))) Object.assign(r, { unknown: [], lines: r.lines.filter((l) => !l.startsWith('Not fully known')), ask: Boolean(r.decide.length) });
-      const together = r.ask && !r.decide.length && !r.unknown.length;
-      const say = [...team.say, ...(r.decide.length || together ? [`${together ? 'Together these change half of the product or more' : `Half of the product or more would change with ${called(r.decide)}`}. Take on all that work, or simplify the product first?`] : []),
-        ...(r.unknown.length ? [`We could not work out how much of the product these touch: ${called(r.unknown)}. Start anyway?`] : [])];
-      Object.assign(r, { ask: r.ask || team.none, owner: say });
-      r.lines.splice(-1, 1, ...team.declared(), ...(team.bare.length ? [`No story file, so reach not read: ${team.bare.join(', ')}`] : []), '', 'For the owner:', ...say, '',
-        r.ask ? 'ASK THE OWNER before the sprint starts, with the lines "For the owner" and nothing added.' : 'Nothing to ask the owner. When the sprint is reported to them, use the lines "For the owner".',
-        ...team.technical.map((id) => `The title of ${id} is technical, so the owner does not read it. Give it a plain one: ${cmdOf(who, `${id} --name "<what it is, as a customer says it>"`)}`));
-    }
-    return { code: 0, out: a.flags.has('json') ? JSON.stringify(r) : r.lines.join('\n') };
-  }
+  if (a.flags.has('sprint')) return runSprint(a, who, { cwd, bd, now, verifyRecord });
   if (a.story) {
     const story = G.parseStory(fs.readFileSync(path.resolve(cwd, a.story), 'utf8'));
     const s = a.initiative ? loadSurface(who.root, a.initiative) : { surfaces: [], missing: true, problems: [] };
     const { surface } = G.storySurface(story, null, s.surfaces);
     const judged = await judgeShippable(story, surface, who, deps).catch(() => null);
     const findings = forSurface(G.readyFindings({ story, surfaces: s.surfaces, surfaceMissing: s.missing || s.problems.length > 0, judged }), { root: who.root, initiative: a.initiative, story });
-    // the register too (D4): the story by its frontmatter id, in the named initiative (Copilot 964)
-    const sid = String(story.meta.id || '');
-    if (a.initiative && sid) {
-      const store = bd || require('./lib/bd.js').makeBd({ cwd: who.root });
-      findings.push(...A.forStory(who.root, { id: sid, metadata: { story: sid } }, { bd: store, team: who.team, verifyRecord, initiative: a.initiative }).findings);
-    }
+    findings.push(...registerFindings(a, story, who, { bd, verifyRecord }));
     // the feature map (blast radius from the feature's side, before code): reached features must be
     // decided (R-35); a fault in the map reads reach-not-computed
     const storyText = fs.readFileSync(path.resolve(cwd, a.story), 'utf8');
@@ -367,10 +391,7 @@ async function main(argv, { cwd = process.cwd(), env = process.env, bd, now, ver
       findings.push({ level: recording ? 'block' : 'warn', code: 'answers-missing', rule: 'R-41', detail: `${CW.lackText(left)}${ctx.unread}${recording ? '' : ' (--record refuses it)'}` });
       extra.run = cmdOf(who, CW.supply(id, left));
     } else extra.owner = CW.sentence(item, ctx);
-    const past = LB.due(who.root, ctx.beads, { verifyRecord });
-    const wait = LB.late(past, bead, fixOf(who, store, ctx.beads, verifyRecord));
-    if (wait.length) findings.push({ level: recording ? 'block' : 'warn', code: 'look-back-due', rule: 'R-41', detail: `${LB.holdText(wait, who.root)}${recording ? '' : '\n(--record refuses it until then)'}` });
-    if (past.unread) findings.push({ level: 'warn', code: 'look-back-unread', rule: 'R-41', detail: `whether the last sprint was looked back at was not checked: ${past.unread}` });
+    findings.push(...lookBackFindings(ctx, bead, who, store, { recording, verifyRecord }));
   }
   if (record && !findings.some((f) => f.level === 'block')) {
     const wp = writerProblem(who);
@@ -385,11 +406,7 @@ async function main(argv, { cwd = process.cwd(), env = process.env, bd, now, ver
       v = a.owner_record ? require('./lib/gate-context.js').ownerRecord(who.root, a.owner_record, verifyRecord, { about, citing: bead }) : null;
       if (!v || !v.ok) return { code: 1, out: !changed ? `ready.js: ${id} is not recorded: ${v.why}.\nCite a record of the owner's words about it, or none: ${cmdOf(who, `${id} --record`)}` : `ready.js: ${id}'s criteria changed since they were made ready (D1).\nRe-record with an owner record: ${cmdOf(who, `${id} --record --owner-record <dec-...>`)}${v ? ` (${v.why})` : ''}` };
     }
-    // the assumptions ready was recorded on: a later refutation holds the story until ready is re-recorded
-    const retired = (w) => asm.rows.some((r) => r.id === w && r.status === 'refuted' && r.retired.length && !r.unverified);
-    // what the owner's permission waits for counts as recorded on too, linked or not, until it is retired
-    const waits = (BC.permitOf(bead) || { waits: [] }).waits.filter((w) => !retired(w));
-    const stamp = asm.links.length || waits.length || m.ready_assumptions ? { ready_assumptions: [...new Set([...asm.links.map((l) => l.a.id), ...waits])] } : {};
+    const stamp = assumptionStamp(asm, bead);
     const marks = [...inTables, ...(v ? [[a.owner_record, v]] : []), ...(early && early.from ? [[early.permit.record, early]] : [])]
       .reduce((b, [rid, verdict]) => (verdict.from ? { metadata: citedFrom(b, rid, verdict) } : b), bead);
     const cited = [...new Set([...(m.ready_cited || []), ...inTables.keys()])];
