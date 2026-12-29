@@ -407,7 +407,8 @@ function hidden(A, B) {
 // that runs when the file is loaded changed: whoever loads it), added (its exports gained names, and nothing else of them
 // changed) }; null when it cannot be told. No unit: only comments changed. A name brought in from elsewhere than before counts as changed; one
 // that only came or went does not, as the code that uses it is changed itself.
-function changedUnits(A, B, ranges) {
+// adds: whether a name that is only added may count as no change
+function changedUnits(A, B, ranges, adds = true) {
   if (!A || !B) return null;
   const units = new Map(); const reached = new Map(); const exported = new Set(); const side = new Map(); let load = false;
   const from = [importsIn(A), importsIn(B)];
@@ -425,7 +426,7 @@ function changedUnits(A, B, ranges) {
   }
   // an entry of the export list that came, went or stands for something else. A name that is only added for what stood in
   // the file before changes nothing. Any other change of the list that no entry tells is one of the whole file
-  const plus = onlyAdded(A, B); let told = false;
+  const more = onlyAdded(A, B); const plus = more && more.size && !adds ? null : more; let told = false;
   for (const n of new Set([...A.exports.keys(), ...B.exports.keys()])) {
     const x = A.exports.get(n); const y = B.exports.get(n);
     if (n === null && (!x || !y || x.raw !== y.raw)) return null; // what is passed on whole (...x, export *)
@@ -475,6 +476,16 @@ function loadsOf(an) {
   if (!an.loads) an.loads = [/\b(require|import)\s*\(\s*['"]([^'"]+)['"]\s*\)/g, IMPORTS].map((re) => [...an.text.matchAll(re)].filter((x) => real(x.index)));
   return an.loads;
 }
+// whether a file goes through all that the module gives out: Object.values(M), { ...M }, for (const k in M)
+function walksAll(an, isIt) {
+  const names = []; const all = String.raw`(?:\bObject\s*\.\s*(?:keys|values|entries|assign|getOwnPropertyNames)\s*\((?:[^()]*,)?|\bReflect\s*\.\s*ownKeys\s*\(|\.\.\.|\bin)\s*`;
+  for (const x of loadsOf(an).flat()) if (isIt(x[3] || x[2])) {
+    const before = an.code.slice(Math.max(0, x.index - 200), x.index); if (new RegExp(`${all}$`).test(before)) return true;
+    const n = /\b(?:const|let|var)\s+([\w$]+)\s*=\s*$/.exec(before) || (x[3] && /(?:\*\s*as\s+)?([\w$]+)\s*$/.exec(x[2].replace(/\bfrom\s*$/, ''))); if (n) names.push(n[1]);
+  }
+  return names.some((n) => new RegExp(`${all}${n.replace(/\$/g, '\\$')}(?![\\w$]|\\s*\\??[.([])`).test(an.code));
+}
+
 // Which units of a file use which names of the module that `isIt(spec)` recognises: Map(unit -> Set of names, or null
 // where it cannot be told). Null in place of the map: the file cannot be read at all, or is tied some other way.
 function usersIn(an, isIt) {
@@ -537,4 +548,4 @@ function usersIn(an, isIt) {
   return found ? out : null;
 }
 
-module.exports = { mask, analyse, changedUnits, namedUnits, usersIn, reachOf, callsInFile, standsFor, behind, unitAt, lineAt, readersOf };
+module.exports = { mask, analyse, changedUnits, namedUnits, usersIn, walksAll, reachOf, callsInFile, standsFor, behind, unitAt, lineAt, readersOf };

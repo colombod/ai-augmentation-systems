@@ -996,7 +996,8 @@ is one knot, every change then reaches the same features. The map by capability 
     1. **Changed**: a file or a function the capability owns, with the functions named. It says that the capability's own
        code was edited, whether that was meant for it or not, and not that it behaves differently. An edit that only adds a
        name to what a file gives out (`module.exports = {…}`, `exports.x = x`, `export { x }`), for something that stood in
-       the file before, or puts plain names in another order, changes no capability: the file is listed under 10. Any other
+       the file before, or puts plain names in another order, changes no capability: the file is listed under 10. Not so
+       where somebody goes through all it gives out (`Object.values(x)`, `{ ...x }`, `for (const k in x)`). Any other
        edit of the exports counts as one of the file: a name taken off, one that stands for something else, another source. Where the function behind the name is new or edited, that counts. "A file of several, not told whose
        part" is said where the function cannot be told. A change of comments or layout alone changes nothing, and is
        listed. Where git shows no line of a change, the file's mode or its first line (`#!`) changed, the whole file
@@ -1117,9 +1118,9 @@ is one knot, every change then reaches the same features. The map by capability 
   widely shared data too, a line each, with all who use it under `--all`.
 - **`map.js retire --by-capability <id>`** says what taking a capability out comes to, at a named commit. One rule: a file
   is held only by **running code of something that stays**. Its own files and tests do not hold it, and neither does a
-  text, a test or a list that only names it: each of those is a line to edit. In a file of settings (JSON, YAML, TOML) a
-  path, a name with its ending, a command, or a key that calls by name (`"skills": ["x"]`) is a use. A keyword, a name, a
-  description or any other bare word is not. A `.txt` that builds or installs (`CMakeLists.txt`, `requirements.txt`) counts as
+  text, a test or a list that only names it: each of those is a line to edit. In a file of settings (JSON, YAML, TOML)
+  what is told to people is no use: a keyword, a tag, a name, a title, a description. A name under any other key is one, a
+  bare word too (`"handler": "bake_bread"`), as a program may open the file by it. A `.txt` that builds or installs (`CMakeLists.txt`, `requirements.txt`) counts as
   code, and so does a file without an ending that starts with `#!`, whatever it is called (`INSTALL`). In any other `.txt` a path or a name with its ending is a use unless it stands in a sentence. The head of a role, an agent or a skill is
   read by a program, so a file it names there (`composes: agents/x.md`) is held. It answers in five parts:
   - **A. Goes.** Its files and tests that no such code is seen to use, and functions on shared ground that only they use.

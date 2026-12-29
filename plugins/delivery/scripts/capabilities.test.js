@@ -396,6 +396,13 @@ test('any other change of what a role may run is a change of the lane rule, in d
   // it was there before by another way: a group had leave for it, a file the program loads answers to it, a comment shows it run, the program had another name
   assert.deepEqual(rule('given before', (j) => { j.boss.push(runs('till.js', 'count')); }, COUNT, { [LANES]: `${JSON.stringify({ clerk: [runs('till.js', 'count')], boss: [] })}\n` })[1], []);
   assert.deepEqual(rule('answered elsewhere', (j) => { j.boss.push(runs('till.js', 'count')); }, { [DRAWER]: `${REQ}('./verbs.js');\n${verbs('count')}` }, { [DRAWER]: `${REQ}('./verbs.js');\n`, 'shop/src/verbs.js': 'module.exports = { count: () => 1 };\n' })[1], []);
+  // in whatever form that file, or the program, answered to it: the word stood there as code
+  for (const was of ['exports.count = () => 1;\n', 'const show = 1;\nconst count = 2;\nmodule.exports = { show, count };\n', 'module.exports = {\n  count() {\n    return 1;\n  },\n};\n', 'class Verbs {\n  count() {\n    return 1;\n  }\n}\nmodule.exports = new Verbs();\n', "module.exports = 'show count'.split(' ');\n", 'module.exports = new Map([[`count`, 1]]);\n']) {
+    assert.deepEqual(rule(was, (j) => { j.boss.push(runs('till.js', 'count')); }, { [DRAWER]: `${REQ}('./verbs.js');\n${verbs('count')}` }, { [DRAWER]: `${REQ}('./verbs.js')[process.argv[2]]();\n`, 'shop/src/verbs.js': was })[1], [], was);
+    assert.deepEqual(rule(was, (j) => { j.boss.push(runs('till.js', 'count')); }, { [DRAWER]: (t) => `${t}${verbs('count')}` }, { [DRAWER]: was })[1], [], `itself: ${was}`);
+  }
+  // a remark, or a longer word, is no command
+  for (const was of ['// count is to come\nmodule.exports = {};\n', '/* count */\nmodule.exports = { recount: 1, counts: 2 };\n']) assert.deepEqual(laned({ [LANES]: lanes((j) => { j.boss.push(runs('till.js', 'count')); }), [DRAWER]: `${REQ}('./verbs.js');\n${verbs('count')}` }, { [DRAWER]: `${REQ}('./verbs.js');\n`, 'shop/src/verbs.js': was }).leave, ['till.js count for boss: till'], was);
   assert.deepEqual(rule('shown', (j) => { j.boss.push(runs('till.js', 'count')); }, COUNT, { [DRAWER]: `// till.js count   counts it\n${verbs('show', 'record')}` })[1], []);
   assert.deepEqual(rule('renamed', (j) => { j.boss.push(runs('count.js', 'record')); }, { [DRAWER]: null, 'shop/src/count.js': verbs('show', 'record') })[1], []);
 });
@@ -846,14 +853,14 @@ const KEYS = (more = {}) => ({ '.claude-plugin/plugin.json': '{"name":"shop"}', 
 const taken = (more) => json(repo(KEYS(more)).dir, 'retire', '--by-capability', 'bread');
 const heldOf = (more) => Object.fromEntries(taken(more).held.map((x) => [x.file, x.users.map((u) => `${u.file}:${u.line}`)]));
 
-test('a word in a manifest holds no file: a keyword, a description or any bare word; a path, a command or a call by name does', () => {
+test('a word in a manifest that tells people of the product holds no file: a keyword, a description, a name; a word under any other key does', () => {
   const T = 'templates/bread.md'; const S = 'skills/bread/SKILL.md';
   const words = {
     keywords: { '.claude-plugin/plugin.json': '{\n "name": "shop",\n "keywords": [\n  "milk",\n  "bread",\n  "eggs"\n ]\n}' },
     'keywords of a market': { '.claude-plugin/marketplace.json': '{"plugins": [{"name": "shop", "tags": ["x"], "keywords": ["milk", "bread"]}]}' },
     'a description, with the ending and a path': { '.claude-plugin/plugin.json': '{"name": "shop", "description": "packs templates/bread.md, as bread.md says"}' },
     'a name': { 'package.json': '{"name": "bread"}' },
-    'a bare word in a list': { 'package.json': '{"config": {"sold": ["milk", "bread"]}}' },
+    'a list of categories': { 'package.json': '{"config": {"categories": ["milk", "bread"]}}' },
     'a manifest in TOML': { 'pyproject.toml': '[project]\nkeywords = [\n  "milk", "bread", "bread.md",\n]\ndescription = "bread.md"\n' },
     'a manifest in YAML': { 'plugin.yaml': 'keywords:\n  - "bread.md"\n  - milk\ndescription: >\n  bread.md\n' },
   };
@@ -863,9 +870,14 @@ test('a word in a manifest holds no file: a keyword, a description or any bare w
     'a path': [{ '.claude-plugin/plugin.json': '{"name": "shop",\n "skills": ["./skills/bread"]}' }, S, '.claude-plugin/plugin.json:2'],
     'a skill called by its name': [{ '.claude/settings.json': '{"hooks": {"Stop": [{"command": "claude -p /shop:bread"}]}}' }, S, '.claude/settings.json:1'],
     'a key that calls': [{ '.claude/settings.json': '{"skills": ["milk", "bread", "eggs"]}' }, S, '.claude/settings.json:1'],
+    'a bare word in a list': [{ 'package.json': '{"config":\n {"sold": ["milk", "bread"]}}' }, S, 'package.json:2'],
     'a step of a flow': [{ 'ci.yml': 'jobs:\n  a:\n    name: the till\n    run: node scripts/till.js\n' }, 'scripts/till.js', 'ci.yml:4'],
   };
   for (const [what, [more, file, by]] of Object.entries(uses)) assert.deepEqual(heldOf(more)[file], [by], what);
+  // a program that loads a handler by the name its settings give: the line of the settings holds it
+  const H = 'skills/bread/bake_bread.js'; const more = { [H]: 'module.exports = 1;\n', 'src/run.js': `const c = ${REQ}('./settings.js');\nmodule.exports = ${REQ}(\`../skills/bread/\${c.handler}.js\`);\n` };
+  for (const [f, text, line] of [['config.toml', '[oven]\nhandler = "bake_bread"\n', 2], ['package.json', '{"config":{"handler":"bake_bread"}}', 1], ['config.yaml', 'oven:\n  handler: "bake_bread"\n', 2]]) assert.ok((heldOf({ ...more, [f]: text })[H] || []).includes(`${f}:${line}`), f);
+  assert.ok(!(heldOf({ ...more, 'config.toml': 'description = "bake_bread"\n' })[H] || []).some((x) => x.startsWith('config.toml')));
 });
 
 test('a file that only a keyword, a text, a test or the capability itself names goes with it', () => {
@@ -1132,6 +1144,13 @@ test('an edit that only adds a name to the exports changes nobody; any other of 
     ['another source', "export { a } from './x.mjs';\n", "export { a } from './y.mjs';\n", FROM()], ['another source beside an edit', `${BODY}export { a } from './x.mjs';\n`, `${BODY.replace('K = 5', 'K = 6')}export { a } from './y.mjs';\n`, FROM()], ['another source beside another name', `${BODY}export { a } from './x.mjs';\n`, `${BODY}export { a } from './y.mjs';\nexport { b };\n`, FROM()], ['a whole one moved beside another name', LIST('...K, a, b'), LIST('a, ...K')], ['a type for a value', ES('a'), `${BODY}export type { a };\n`, es], ['another default', `${BODY}export default a;\n`, `${BODY}export default b;\n`, es],
   ]) { const r = go(before, after, o); assert.ok(r.changed.includes('pay') && !r.adds.length, `${what}: ${JSON.stringify(r)}`); }
   assert.deepEqual(go("export { a } from './x.mjs';\n", "export { a } from './y.mjs';\n", FROM()).rests, ['print']);
+
+  // a user that goes through all it gives out runs an added name too: an ordinary edit
+  const walks = (use) => go(LIST('a'), LIST('a, b'), { use, more: {} });
+  for (const use of ['Object.values(B)', 'Object.keys(B).map((k) => B[k])', 'Object.entries( B )', '({ ...B })', 'Object.assign({}, B)', '(() => { for (const k in B) B[k](); })()']) { const r = walks(`${R}function report() {\n  return ${use};\n}\n${END}`); assert.deepEqual([r.changed.includes('pay'), r.rests, r.adds], [true, ['report'], []], use); }
+  for (const use of [`module.exports = { report: 1, ...${REQ}('./both.js') };\n`, `for (const f of Object.values(${REQ}('./both.js'))) f();\n`]) assert.deepEqual(walks(use).adds, [], use);
+  assert.deepEqual(walks(`import * as B from './both.js';\nfor (const f of Object.values(B)) f();\n`).adds, []);
+  for (const use of [`${R}function report(o) {\n  return [...B.a(o), Object.keys(o)];\n}\n${END}`, `${R}// Object.values(B)\nfunction report() {\n  return B.a({ ...x });\n}\n${END}`]) assert.deepEqual(walks(use).adds, [T], use);
 
   // what is new or edited counts, for whoever claims it, also where a name was added beside it
   assert.deepEqual(go(LIST('a'), LIST('a, c', BODY.replace('const K', 'function c(x) {\n  return x;\n}\nconst K'))).changed, ['pay']);

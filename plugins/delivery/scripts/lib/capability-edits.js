@@ -66,16 +66,10 @@ function keyOf(file, text, index) {
 }
 // what such a file says to people, or to a search: no program opens a file by it
 const SAYS = /^(?:keywords?|categor(?:y|ies)|classifiers|topics|tags|labels?|name|display-?name|title|summary|(?:short|long)?-?_?description|author|license|homepage|repository)$/i;
-// what a program finds a file by though it is a bare word: "agent": "baker", as in the head of a text
-const CALLS = /^(?:agents?|skills?|commands?|run|cmd|exec|script|entrypoint|main|uses)$/i;
 const isSettings = (f) => /\.(?:jsonc?|ya?ml|toml)$/.test(f);
-// Whether a name in a file of settings can be a use of a file: never where it is told to people; a bare word only under a
-// key that calls by name; else a path, a name with its ending or a command (x: one place, means: what meaning says of it)
-function usedBySettings(map, x, means) {
-  if (!isSettings(x.file)) return true;
-  const text = W.textOf(map, x.file); const key = keyOf(x.file, text, x.index); if (key && SAYS.test(key)) return false;
-  return x.whole || means === 'path' || /[\w-]:$/.test(text.slice(0, x.index)) || Boolean(key && CALLS.test(key));
-}
+// Whether a name in a file of settings can be a use of a file (x: one place): not where it is told to people. Under any
+// other key a program may open the file by it, a bare word too: "handler": "bake_bread"
+const usedBySettings = (map, x) => !isSettings(x.file) || !SAYS.test(keyOf(x.file, W.textOf(map, x.file), x.index) || '');
 
 // Tells of one place where a file's name stands whether it means the file: 'path' or 'name' where it does, null where the word may
 // be another thing, false where it is another file

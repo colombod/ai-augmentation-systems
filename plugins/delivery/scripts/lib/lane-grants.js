@@ -76,7 +76,7 @@ function grants(before, after, isNew = () => false) {
 //   it is run by node, and its program is one file under the folder of the list, and among the files changed;
 //   the program, as it stands now, handles the word: a name in its code, or a string of its own;
 //   before, no group allowed it by name, and the program was not there or its text did not hold the first word outside a
-//   comment, nor a comment that shows it run; nor did a file it loads have it as a string of its own or a key;
+//   comment, nor a comment that shows it run; nor did a file it loads hold it outside a comment, in whatever form;
 //   a program that was there answers to the word by itself, and nowhere beside a command it had (byItself);
 //   a program that is new is no old one under another name: less than half of its lines stood in one file beside it.
 // list: the file; base, head: maps; changed(path): is it in the diff; loads(path): the files it loaded before;
@@ -149,7 +149,7 @@ function newCommands({ list, base, head, changed, loads, mask }) {
     if (base.texts[f] === undefined) return !wasAnother(f);
     const t = spoken(base, f);
     const shown = (w) => new RegExp(`${path.basename(f).replace(/\./g, '\\.')}["'\`]?\\s+${w.replace(/[.$*+?^{}()|[\]\\]/g, '\\$&')}(?![\\w-])`).test(base.texts[f]);
-    return byItself(f, w, r.arg_prefix) && !word(w).test(t) && !shown(w) && !loads(f).some((g) => base.texts[g] !== undefined && (literal(base.texts[g], w) || new RegExp(`(?<![\\w.-])${w.replace(/\W/g, '\\$&')}\\s*:`).test(mask(base, g) || '')));
+    return byItself(f, w, r.arg_prefix) && !word(w).test(t) && !shown(w) && !loads(f).some((g) => base.texts[g] !== undefined && word(w).test(spoken(base, g)));
   };
 }
 
