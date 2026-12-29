@@ -291,7 +291,7 @@
         "plugins/delivery/hooks/scripts/lane.js#REGISTER_*, registerHit",
         "plugins/delivery/hooks/scripts/bd-guard.js#spikeDelete, spikeUnlabel",
         "plugins/delivery/scripts/materialise.js#registerRows",
-        "plugins/delivery/scripts/ready.js#main, main:asm, main:record, main:findings, beforeCheck"
+        "plugins/delivery/scripts/ready.js#main:asm, main:assumed, main:register, main:write, main:early, main:action, main:refuse, main:current, beforeCheck, registerFindings, assumptionStamp"
       ],
       "tests": [
         "plugins/delivery/scripts/assumptions.test.js",
@@ -335,7 +335,7 @@
         "plugins/delivery/scripts/lib/lessons.js",
         "plugins/delivery/scripts/lib/sprint-line.js",
         "plugins/delivery/scripts/lib/watchdog.js#stalls:owed, stalls:SL",
-        "plugins/delivery/scripts/ready.js#sprintItems, main, main:asm, main:record, main:findings",
+        "plugins/delivery/scripts/ready.js#sprintItems, runSprint, lookBackFindings, main:sub, main:sprint, main:lookBack",
         "plugins/delivery/scripts/review.js#main:look-back",
         "plugins/delivery/scripts/lib/impact-decisions.js#sprint"
       ],
@@ -369,10 +369,10 @@
         "plugins/delivery/hooks/scripts/bd-guard.js#gateChecks*, budgeted, CLAIMING",
         "plugins/delivery/hooks/scripts/role-gate.js#claimProblem, moveOf*",
         "plugins/delivery/scripts/materialise.js#surfaceIds",
-        "plugins/delivery/scripts/ready.js#sprintItems, main, main:asm, main:record, main:findings, beforeCheck, reachOf, storyReach, fenceFindings, shippedFeatures, reachLines",
+        "plugins/delivery/scripts/ready.js#sprintItems, main, main:asm, main:assumed, main:register, main:write, main:lookBack, main:early, main:action, main:refuse, main:current, beforeCheck, reachOf, storyReach, fenceFindings, shippedFeatures, reachLines, registerFindings, assumptionStamp, lookBackFindings",
         "plugins/delivery/scripts/lib/gates.js#readyFindings, scopeDrift, beadCriteriaDrift, claimDivergence, storySurface, filesOf",
-        "plugins/delivery/scripts/lib/claim-gate.js#claimProblem, claimFix, liveClaim",
-        "plugins/delivery/scripts/lib/impact-decisions.js#sprint, parseFences, fences, widened",
+        "plugins/delivery/scripts/lib/claim-gate.js#claimProblem, claimFix",
+        "plugins/delivery/scripts/lib/impact-decisions.js#parseFences, fences",
         "plugins/delivery/scripts/lib/feature-checks.js#declaredChecks"
       ],
       "tests": [
@@ -427,7 +427,7 @@
         "plugins/delivery/scripts/testing/check-proof.js",
         "plugins/delivery/scripts/start.js#sealRow",
         "plugins/delivery/hooks/scripts/lane.js#testsReason, unsealedTestText, TEST_FILE, SEALED_FORM",
-        "plugins/delivery/hooks/scripts/gate-push.js#pushProblem, writes",
+        "plugins/delivery/hooks/scripts/gate-push.js#pushProblem",
         "plugins/delivery/scripts/team-role.js#setTestCommand"
       ],
       "tests": [
@@ -452,7 +452,7 @@
         "plugins/delivery/hooks/scripts/bd-guard.js#builderOf",
         "plugins/delivery/scripts/merge-gate.js#heldReview",
         "plugins/delivery/scripts/team-role.js#setNamedTests",
-        "plugins/delivery/scripts/review.js#main, main:request, reviewerBrief, list, openPrsWarning, flagProblem, parse, main:ci, checksNotRun, holdsAny",
+        "plugins/delivery/scripts/review.js#main, main:request, reviewerBrief, list, openPrsWarning, flagProblem, parse, main:ci, checksNotRun, holdsAny, main:record",
         "plugins/delivery/scripts/review-run.js#featureChecks, checkPlan",
         "plugins/delivery/scripts/lib/reviews.js#evaluate, ciOf"
       ],
@@ -468,7 +468,7 @@
       "area": "work",
       "name": "A change made outside the team is noticed and reviewed before it is let in",
       "anchors": [
-        "plugins/delivery/scripts/review.js#refsOfOutside, main, main:request, reviewerBrief, list, openPrsWarning, flagProblem, parse",
+        "plugins/delivery/scripts/review.js#refsOfOutside, main, main:request, reviewerBrief, list, openPrsWarning, flagProblem, parse, main:record",
         "plugins/delivery/scripts/lib/release-record.js#tellOutside"
       ],
       "tests": [
@@ -515,7 +515,7 @@
         "plugins/delivery/hooks/scripts/lane.js#evidenceDirs, evidenceLedgerHit, evidenceShellWrite, EVIDENCE_*, ARTIFACTS_TEXT",
         "plugins/delivery/hooks/scripts/bd-guard.js#gateChecks*, budgeted, CLAIMING, fixFieldWrite, FIX_LABEL, FIX_FIELDS, builderOf, heldByOther, structural*, decideBd, GATE_FIELDS, PROTECTED_LABEL, gateFieldWrite*",
         "plugins/delivery/hooks/scripts/role-gate.js#closeOf*, closeProblem, CLOSE_MS",
-        "plugins/delivery/hooks/scripts/message-checks.js#evidenceReads, unbackedClaim",
+        "plugins/delivery/hooks/scripts/message-checks.js#evidenceReads, unbackedClaim, briefTexts",
         "plugins/delivery/scripts/merge-gate.js#markMerged, shippedBy",
         "plugins/delivery/scripts/team-role.js#setDeploy",
         "plugins/delivery/scripts/lib/gates.js#readEvidenceChecked, headProblem, appendEvidence, authorsOf, shaMatch, rowProblem, waiversOf, doneCheck, recordedOn, provenAt, closedWith, roleOfActor, unrecorded, RECORDED",
@@ -723,7 +723,6 @@
         "plugins/delivery/hooks/scripts/role-gate.js#question, prompt, stop, STOP_MS",
         "plugins/delivery/hooks/scripts/role-context.js#CORE_RULES*",
         "plugins/delivery/hooks/scripts/message-checks.js#ownerImperatives",
-        "plugins/delivery/scripts/lib/compose-brief.js#shortBrief",
         "plugins/delivery/scripts/lib/transcript.js#ownerHere, wordless, isOwnersSign, currentTurn, turnIn",
         "plugins/delivery/hooks/scripts/turn.js#composeStop, relayBudgetSpent, LIMITS",
         "plugins/delivery/scripts/lib/owner-words.js#mayStop, STOP_ALL, STOP_MAX_AGE_MIN, clearNo, stopBox, isStopBox, stopRecordFor, ownerWords, ONBOARD, onboardRecordFor",
@@ -743,11 +742,8 @@
       "anchors": [
         "plugins/delivery/hooks/scripts/message-checks.js",
         "plugins/delivery/scripts/lib/short-reason.js",
-        "plugins/delivery/hooks/scripts/relay-guard.js#relayReason, peerRelayReason",
         "plugins/delivery/hooks/scripts/role-gate.js#prompt",
         "plugins/delivery/hooks/scripts/role-context.js#CORE_RULES*",
-        "plugins/delivery/hooks/scripts/message-checks.js#ownerImperatives, evidenceReads, unbackedClaim, briefTexts",
-        "plugins/delivery/scripts/lib/compose-brief.js#shortBrief",
         "plugins/delivery/scripts/lib/transcript.js#currentTurn, turnIn",
         "plugins/delivery/hooks/scripts/turn.js#composeStop, relayBudgetSpent, LIMITS"
       ],
@@ -778,7 +774,7 @@
         "plugins/delivery/hooks/scripts/passed-stop.js",
         "plugins/delivery/hooks/scripts/role-gate.js#deployProblem, GOING_BACK, stop, STOP_MS",
         "plugins/delivery/scripts/merge-gate.js#pausedCheck",
-        "plugins/delivery/scripts/goal.js#main:pause",
+        "plugins/delivery/scripts/goal.js#main:pause, main:stop",
         "plugins/delivery/scripts/lib/goal.js#pauseOnTrigger, triggerState, TRIGGER_WRITERS, newerStop, newerStopThan, activePause, mergePause, stopStands, stopOnOwnerWords, stopProblem, resumeProblem, resumeServed, AGAINST, HELD_RE, STOP_WRITERS, andonState, beadOfTrigger, commitOnce, SERVED, isServed, FIELDS, commit, set, questionText, recordProblem, affirmative, recordQuote, read, writable, write, parseValue, quoteProblem, recordedGoal, bindingOf",
         "plugins/delivery/scripts/lib/andon.js#closedA3For",
         "plugins/delivery/scripts/lib/owner-words.js#mayStop, STOP_ALL, STOP_MAX_AGE_MIN, clearNo, stopBox, isStopBox, stopRecordFor"
@@ -810,7 +806,7 @@
       "anchors": [
         "plugins/delivery/scripts/lib/before-check.js",
         "plugins/delivery/scripts/merge-gate.js#heldOf",
-        "plugins/delivery/scripts/ready.js#beforeCheck",
+        "plugins/delivery/scripts/ready.js#main:early, main:action, main:refuse, main:current, beforeCheck",
         "plugins/delivery/scripts/review.js#holdsAny",
         "plugins/delivery/scripts/lib/before-check.js#mergeHold, markHeld, isRevert"
       ],
@@ -977,7 +973,6 @@
         "plugins/delivery/scripts/lib/plugin-root.js",
         "plugins/delivery/scripts/start.js#installRoleUnit, keepTeamAlive, roleUnitRows, serviceLimitRows, sealRow",
         "plugins/delivery/scripts/team-status.js#bdReachable, markerModel, manifestRev, servedBy",
-        "plugins/delivery/scripts/team-role.js#writeManifest, readTeam, withEntries",
         "plugins/delivery/scripts/prepare-role.js#wantedSettings, callerProblem, callerOf",
         "plugins/delivery/scripts/lib/role-hook.js#stubBody, ensureStub, withRoleHooks, hooksProblem, idsIn, deployList",
         "plugins/delivery/scripts/lib/compose-brief.js#shortBrief",
@@ -1031,11 +1026,10 @@
         "plugins/delivery/scripts/lib/claim-gate.js",
         "plugins/delivery/hooks/scripts/lane.js#mergeAttempt, closeAttempt, foreignTeamPush, ghApiCall, prOpenCall, MERGE_REASON, MERGE_ENDPOINT, MERGER, CLOSE_REASON, PR_OPEN_*, passRecordAttempt, goalFiles, goalShellWrite, GOAL_*, isGoalFile, operatorDirs, operatorShellWrite, OPERATOR_*, STORE_REL, STORE_SEGMENT, underOperator, evidenceDirs, evidenceLedgerHit, evidenceShellWrite, EVIDENCE_*, ARTIFACTS_TEXT, reviewDirs, prReviewDirs, reviewRunSegment, REVIEWS_*, REVIEW_WRITERS, PR_REVIEWS_*, REVIEWER_*, reviewerPolicy, nativeApproval, testsReason, unsealedTestText, TEST_FILE, SEALED_FORM, andonDirs, ANDON_*, usageDirs, usageShellWrite, USAGE_*, namesWatchdog, isShim, refusedRun, WATCHDOG_*, RESUME_REASON, RESUME_FLAGS, watchdogAction, drillFile, drillServiceCommand, DRILL_*, systemdRunCommand, systemManagerRun, hostRefusal, unitRead, powerCommand, HOST_*, POWER_*, UNIT_READ_*, operands, MANIFEST_*, manifestFiles, REGISTER_*, registerHit",
         "plugins/delivery/hooks/scripts/bd-guard.js#heldByOther, structural*, decideBd, GATE_FIELDS, PROTECTED_LABEL, gateFieldWrite*",
-        "plugins/delivery/hooks/scripts/role-gate.js#isRestMerge, isHttpMerge, isMerge, MCP_MERGE, NO_MERGE, joinedProblem, mergeProblem, deployProblem, GOING_BACK, closeOf*, closeProblem, CLOSE_MS, claimProblem, moveOf*, question, stop, STOP_MS",
-        "plugins/delivery/hooks/scripts/role-context.js#CORE_RULES*, currentClaim, claimTail, operatorCaptureNote, sessionStartText:moved",
+        "plugins/delivery/hooks/scripts/role-gate.js#isRestMerge, isHttpMerge, isMerge, MCP_MERGE, NO_MERGE, joinedProblem, mergeProblem, deployProblem, GOING_BACK, closeOf*, closeProblem, CLOSE_MS, claimProblem, moveOf*, stop, STOP_MS",
         "plugins/delivery/scripts/merge-gate.js#mergeCommandProblem, restMergeProblem, ghPrCalls",
         "plugins/delivery/scripts/prepare-role.js#wantedSettings, callerProblem, callerOf",
-        "plugins/delivery/scripts/lib/claim-gate.js#claimProblem, claimFix, liveClaim",
+        "plugins/delivery/scripts/lib/claim-gate.js#claimProblem, liveClaim",
         "plugins/delivery/scripts/lib/role-hook.js#stubBody, ensureStub, withRoleHooks, hooksProblem, idsIn, deployList",
         "plugins/delivery/scripts/lib/manifest.js#permissionRuleProblem, RULE_WRAPPERS, RULE_WRAPPER_SUBCOMMANDS",
         "plugins/delivery/hooks/scripts/turn.js#composeStop, relayBudgetSpent, LIMITS"
