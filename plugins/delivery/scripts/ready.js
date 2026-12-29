@@ -333,7 +333,7 @@ async function main(argv, { cwd = process.cwd(), env = process.env, bd, now, ver
   const who = given || whoAmI({ cwd, env, project: a.project });
   if (!who.root) return { code: 2, out: 'ready.js: no project found; pass --project <root>' };
   const deps = { ask };
-  // the steps of a sprint and of the assumptions stand on lines of their own here, so the list of capabilities can name them
+  // the steps of a sprint, of the assumptions and of a check before the release stand on lines of their own here, so the list of capabilities can name them
   const sub = a.flags.has('sprint') ? 'sprint' : null;
   if (sub === 'sprint') return runSprint(a, who, { cwd, bd, now, verifyRecord });
   const file = a.story ? await fileFindings(a, who, deps, cwd) : null;
@@ -367,24 +367,23 @@ async function main(argv, { cwd = process.cwd(), env = process.env, bd, now, ver
   // the pre-check reports only; nothing was claimed, so not-ready and scope drift are not findings here
   const findings = [...forSurface(G.readyFindings({ story: inp.story, surfaces: inp.surfaces, surfaceMissing: inp.surfaceMissing, bead, judged, checkScript: inp.checkScript }), { root: who.root, initiative: inp.initiative, story: inp.story, bead }),
     ...G.claimDivergence({ story: inp.story, bead, parent: inp.parent, parentStory: inp.parentStory }).filter((f) => f.code !== 'not-ready' && f.code !== 'criteria-changed')];
-  let early = null;
-  if ([a.before_check, a.waits_for, a.check_on].some((x) => x !== undefined)) {
-    early = beforeCheck(a, bead, who, { verifyRecord, initiative: inp.initiative });
-    if (early.refused) return { code: 1, out: `ready.js: ${id} is not recorded: ${early.refused}` };
-    bead = { ...bead, metadata: { ...(bead.metadata || {}), before_check: early.permit } };
-  }
-  const asm = A.forStory(who.root, bead, { bd: store, team: who.team, verifyRecord, storyId: (bead.metadata || {}).story || String(inp.story.meta.id || '') });
+  const early = [a.before_check, a.waits_for, a.check_on].some((x) => x !== undefined) ? beforeCheck(a, bead, who, { verifyRecord, initiative: inp.initiative }) : null;
+  const action = early && early.refused ? 'refuse' : null;
+  if (action === 'refuse') return { code: 1, out: `ready.js: ${id} is not recorded: ${early.refused}` };
+  // the item as it is read from here on: with the owner's permission on it, where one was given now
+  const current = early ? { ...bead, metadata: { ...(bead.metadata || {}), before_check: early.permit } } : bead;
+  const asm = A.forStory(who.root, current, { bd: store, team: who.team, verifyRecord, storyId: (current.metadata || {}).story || String(inp.story.meta.id || '') });
   const assumed = findings.push(...asm.findings);
   // what the story does to the features it reaches: each decided before it is ready
-  const sf = (bead.metadata || {}).story_file;
+  const sf = (current.metadata || {}).story_file;
   let storyText = '';
   try { storyText = fs.readFileSync(path.join(who.root, '.delivery', 'stories', String(sf)), 'utf8'); } catch (err) { storyText = ''; }
   const reach = storyReach(productRepo(who), storyText);
   const impact = ID.share(reach);
-  const about = { items: [bead.id] };
+  const about = { items: [current.id] };
   const inTables = new Map(); // the records the story's rows cite, with their answers: kept on the item at --record
   const ownerRecord = (rid) => {
-    const v = require('./lib/gate-context.js').tableRecord(who.root, rid, verifyRecord, [bead]);
+    const v = require('./lib/gate-context.js').tableRecord(who.root, rid, verifyRecord, [current]);
     if (v.ok) inTables.set(rid, v);
     return v;
   };
@@ -392,40 +391,40 @@ async function main(argv, { cwd = process.cwd(), env = process.env, bd, now, ver
   const extra = impact.line ? { impact: impact.line } : {};
   // why it is worth doing now, asked once: at the first record of an open item, the step every item with a story passes
   const recording = record && !writerProblem(who);
-  const ctx = CW.asked(bead) ? whatExists(who, store) : null;
+  const ctx = CW.asked(current) ? whatExists(who, store) : null;
   if (ctx) {
-    const item = { ...bead, size: inp.story.meta.size };
+    const item = { ...current, size: inp.story.meta.size };
     const left = CW.lacks(item, ctx);
     if (left.length) {
       findings.push({ level: recording ? 'block' : 'warn', code: 'answers-missing', rule: 'R-41', detail: `${CW.lackText(left)}${ctx.unread}${recording ? '' : ' (--record refuses it)'}` });
       extra.run = cmdOf(who, CW.supply(id, left));
     } else extra.owner = CW.sentence(item, ctx);
   }
-  const lookBack = ctx && findings.push(...lookBackFindings(ctx, bead, who, store, { recording, verifyRecord }));
-  const write = (metadata) => store.update(id, { metadata: { ...metadata, ...assumptionStamp(asm, bead) } });
+  const lookBack = ctx && findings.push(...lookBackFindings(ctx, current, who, store, { recording, verifyRecord }));
+  const write = (metadata) => store.update(id, { metadata: { ...metadata, ...assumptionStamp(asm, current) } });
   if (record && !findings.some((f) => f.level === 'block')) {
     const wp = writerProblem(who);
     if (wp) return { code: 1, out: `ready.js: ${wp}` };
     const hash = G.storyHash(inp.story);
-    const m = bead.metadata || {};
+    const m = current.metadata || {};
     const changed = m.ready_hash && m.ready_hash !== hash;
     let v = null;
     // a record given with unchanged criteria is stored as theirs too, so it is checked as well
     if (changed || (a.owner_record && a.owner_record !== m.ready_record)) {
       // the owner's record: a peer agent's message is never one (PR 54 review B-1)
-      v = a.owner_record ? require('./lib/gate-context.js').ownerRecord(who.root, a.owner_record, verifyRecord, { about, citing: bead }) : null;
+      v = a.owner_record ? require('./lib/gate-context.js').ownerRecord(who.root, a.owner_record, verifyRecord, { about, citing: current }) : null;
       if (!v || !v.ok) return { code: 1, out: !changed ? `ready.js: ${id} is not recorded: ${v.why}.\nCite a record of the owner's words about it, or none: ${cmdOf(who, `${id} --record`)}` : `ready.js: ${id}'s criteria changed since they were made ready (D1).\nRe-record with an owner record: ${cmdOf(who, `${id} --record --owner-record <dec-...>`)}${v ? ` (${v.why})` : ''}` };
     }
     const marks = [...inTables, ...(v ? [[a.owner_record, v]] : []), ...(early && early.from ? [[early.permit.record, early]] : [])]
-      .reduce((b, [rid, verdict]) => (verdict.from ? { metadata: citedFrom(b, rid, verdict) } : b), bead);
+      .reduce((b, [rid, verdict]) => (verdict.from ? { metadata: citedFrom(b, rid, verdict) } : b), current);
     const cited = [...new Set([...(m.ready_cited || []), ...inTables.keys()])];
     // when the owner's record was given, which is what a pin is compared with: a plain re-record keeps the old
     // record but moves ready_at, and must not make an old record read as newer than the pin
     const at = now || new Date().toISOString();
     const recordAt = v ? at : m.ready_record && (m.ready_record_at || m.ready_at);
-    write({ ...m, ready_cited: cited, ...(marks === bead ? {} : marks.metadata), ready_hash: hash, ready_at: at, ...(a.owner_record ? { ready_record: a.owner_record } : {}), ...(recordAt ? { ready_record_at: recordAt } : {}) });
+    write({ ...m, ready_cited: cited, ...(marks === current ? {} : marks.metadata), ready_hash: hash, ready_at: at, ...(a.owner_record ? { ready_record: a.owner_record } : {}), ...(recordAt ? { ready_record_at: recordAt } : {}) });
     // new agreed criteria need new evidence: an earlier verification no longer stands
-    if (changed && (bead.labels || []).includes(G.STATE.verified)) store.update(id, { removeLabels: [G.STATE.verified] });
+    if (changed && (current.labels || []).includes(G.STATE.verified)) store.update(id, { removeLabels: [G.STATE.verified] });
     // what is still wrong stays in the ledger; what was fixed is resolved
     const warns = findings.filter((x) => x.level === 'warn');
     for (const f of warns) {

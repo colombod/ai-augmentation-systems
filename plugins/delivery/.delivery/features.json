@@ -291,7 +291,7 @@
         "plugins/delivery/hooks/scripts/lane.js#REGISTER_*, registerHit",
         "plugins/delivery/hooks/scripts/bd-guard.js#spikeDelete, spikeUnlabel",
         "plugins/delivery/scripts/materialise.js#registerRows",
-        "plugins/delivery/scripts/ready.js#main:asm, main:assumed, main:register, main:write, beforeCheck, registerFindings, assumptionStamp"
+        "plugins/delivery/scripts/ready.js#main:asm, main:assumed, main:register, main:write, main:early, main:action, main:refuse, main:current, beforeCheck, registerFindings, assumptionStamp"
       ],
       "tests": [
         "plugins/delivery/scripts/assumptions.test.js",
@@ -369,7 +369,7 @@
         "plugins/delivery/hooks/scripts/bd-guard.js#gateChecks*, budgeted, CLAIMING",
         "plugins/delivery/hooks/scripts/role-gate.js#claimProblem, moveOf*",
         "plugins/delivery/scripts/materialise.js#surfaceIds",
-        "plugins/delivery/scripts/ready.js#sprintItems, main, main:asm, main:assumed, main:register, main:write, main:lookBack, beforeCheck, reachOf, storyReach, fenceFindings, shippedFeatures, reachLines, registerFindings, assumptionStamp, lookBackFindings",
+        "plugins/delivery/scripts/ready.js#sprintItems, main, main:asm, main:assumed, main:register, main:write, main:lookBack, main:early, main:action, main:refuse, main:current, beforeCheck, reachOf, storyReach, fenceFindings, shippedFeatures, reachLines, registerFindings, assumptionStamp, lookBackFindings",
         "plugins/delivery/scripts/lib/gates.js#readyFindings, scopeDrift, beadCriteriaDrift, claimDivergence, storySurface, filesOf",
         "plugins/delivery/scripts/lib/claim-gate.js#claimProblem, claimFix",
         "plugins/delivery/scripts/lib/impact-decisions.js#parseFences, fences",
@@ -806,7 +806,7 @@
       "anchors": [
         "plugins/delivery/scripts/lib/before-check.js",
         "plugins/delivery/scripts/merge-gate.js#heldOf",
-        "plugins/delivery/scripts/ready.js#beforeCheck",
+        "plugins/delivery/scripts/ready.js#main:early, main:action, main:refuse, main:current, beforeCheck",
         "plugins/delivery/scripts/review.js#holdsAny",
         "plugins/delivery/scripts/lib/before-check.js#mergeHold, markHeld, isRevert"
       ],
