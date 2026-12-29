@@ -1994,3 +1994,77 @@ test('product map: a product with no plugin install on this machine reads its wa
   assert.equal(run(w, { env }).changed, undefined, 'nothing to write');
   assert.deepEqual(proofs(), said);
 });
+
+// ---- the records of the project whose Chief of Staff serves this one ----
+
+// a project served by another, with that one's own records, verified as anywhere: said(quote, items) records the owner's words there
+function served(asks, beads) {
+  const R = require('./lib/operator-records.js');
+  const { goalProject, COS } = require('./testing/goal-fixture.js');
+  const home = goalProject({ git: true });
+  const edit = (root, change) => { const file = path.join(root, '.delivery', 'team', 'team.json'); const team = JSON.parse(fs.readFileSync(file, 'utf8')); change(team); fs.writeFileSync(file, JSON.stringify(team)); git(root, 'add', '--', '.delivery/team'); git(root, 'commit', '-q', '-m', 'team'); };
+  edit(home.root, (t) => Object.assign(t, { project: 'house', prefix: 'house' }));
+  const said = (quote, items) => R.recordDecision({ projectRoot: home.root, cite: home.say(quote), quote, statement: 'lending', scope: { beads: items, labels: [], initiatives: [] }, by: COS }).id;
+  const make = () => {
+    const w = world1(beads, asks(said));
+    w.words = undefined;
+    edit(w.root, (t) => Object.assign(t.roles.find((r) => r.id === 'chief-of-staff'), { retired: true, served_by: home.root }));
+    git(w.root, 'push', '-q');
+    return w;
+  };
+  return { home, said, R, w: make() };
+}
+
+test('product map: a record of the serving project about another item counts for an ask whose own item holds its quote word for word', () => {
+  const { w } = served((said) => { const id = said(LEND, ['house-7']); return [ask('One', `ex-a; src=${id}; later=${id}`), ask('Cut', `ex-b; src=${id}; dropped=${said('leave the lending out of it for good now', ['house-7'])}`)]; },
+    [bare('ex-a', { description: `Asked: "${LEND}"` }), bare('ex-b', { description: `Asked: "${LEND}", then: leave the lending out of it for good now` })]);
+  assert.equal(run(w).ok, true);
+  const c = command(w, 'check').out;
+  assert.match(c, /"One": (dec-\S+) counts by its words, which ex-a holds; it was recorded for house-7\./);
+  assert.doesNotMatch(c, /"One": its source|"One": \S+ is no word/);
+  assert.match(stands(w, 'One').where, /^not started; put off by you, on your word of \d{4}-\d\d-\d\d \(dec-/);
+  // taking an ask back still needs a record that names the item
+  assert.match(c, /"Cut": \S+ does not take it back \(.*is not about ex-b/);
+  assert.equal(stands(w, 'Cut').where, 'not started');
+});
+
+test('product map: a record of the serving project whose quote the ask\'s own item has with another word is named', () => {
+  const { w } = served((said) => [ask('One', `ex-a; src=${said(LEND, ['house-7'])}`), ask('Short', `ex-b; src=${said('lend a title to a friend', ['house-7'])}`), ask('Same', `ex-c; src=${said(LEND, ['house-7'])}`)],
+    [bare('ex-a', { description: `Asked: "${LEND.replace('friend', 'neighbour')}"` }), bare('ex-b', { description: `Asked: "${LEND}"` }), bare('ex-c', { description: `Asked: "${LEND}"` })]);
+  run(w);
+  const c = command(w, 'check');
+  assert.equal(c.code, 1);
+  for (const [x, id] of [['One', 'ex-a'], ['Short', 'ex-b']]) assert.match(c.out, new RegExp(`"${x}": its source dec-\\S+ does not name it: .*is not about ${id}: its scope has to name it`));
+  assert.deepEqual(c.out.match(/"\w+": \S+ counts by its words/g).map((x) => x.split(':')[0]), ['"Same"']);
+});
+
+test('product map: a record of the serving project that does not verify, or in records that are damaged, counts for nothing', () => {
+  const { w, home, R } = served((said) => [ask('One', `ex-a; src=${said(LEND, ['house-7'])}`)], [bare('ex-a', { description: LEND })]);
+  w.words = (root, id) => (root === home.root ? { ok: false, error: 'it was changed after it was written' } : R.verifyRecord(root, id));
+  let c = command(w, 'check').out;
+  assert.match(c, /"One": its source \S+ does not hold \(\S+ does not verify \(it was changed after it was written\)/);
+  assert.doesNotMatch(c, /counts by its words/);
+  // a peer's words are not the owner's
+  w.words = (root, id) => { const v = R.verifyRecord(root, id); return root === home.root ? { ...v, chain: v.chain.map((h) => (h.kind === 'input' ? { ...h, source: 'peer' } : h)) } : v; };
+  assert.match(command(w, 'check').out, /"One": its source \S+ does not hold \(\S+ rests on a peer message/);
+  w.words = undefined;
+  assert.match(command(w, 'check').out, /counts by its words/);
+  const dir = path.join(require('./lib/operator-log.js').opDir(home.root), 'records');
+  const [file] = fs.readdirSync(dir).filter((f) => f.startsWith('chief-of-staff'));
+  const at = path.join(dir, file);
+  const text = fs.readFileSync(at, 'utf8');
+  assert.ok(text.includes('"lending"'));
+  fs.writeFileSync(at, text.replace('"lending"', '"lent"'));
+  c = command(w, 'check').out;
+  assert.match(c, /"One": \S+ was not checked: .*could not be read/);
+  assert.doesNotMatch(c, /counts by its words/);
+});
+
+test('product map: a second record of the serving project with the asking words cuts nothing', () => {
+  let second;
+  const { w } = served((said) => { const id = said(LEND, ['house-7']); second = said(LEND, ['ex-a']); return [ask('One', `ex-a; src=${id}`)]; }, [bare('ex-a', { description: LEND })]);
+  cutOn(w, 'ex-a', second);
+  run(w);
+  assert.match(stands(w, 'One').where, /cut, and not on your word/);
+  assert.match(command(w, 'check').out, /it holds the same words as dec-\S+, which it was asked with/);
+});

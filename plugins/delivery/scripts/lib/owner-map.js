@@ -461,12 +461,19 @@ function wordRead(name, item, ctx) {
     const R = require('./operator-records.js');
     const stores = ctx.stores || (ctx.stores = new Map());
     const verify = ctx.verifyRecord || ((root, id) => { if (!stores.has(root)) stores.set(root, R.makeStore(root)); return R.verifyRecord(root, id, { store: stores.get(root) }); });
+    const C = require('./gate-context.js');
     let head = null;
-    const r = require('./gate-context.js').ownerRecord(ctx.root, name, (...a) => { const v = verify(...a); if (a[1] === name) head = ((v && v.chain) || [])[0]; return v; }, { about: { items: item ? [item] : [] } });
+    const seen = (...a) => { const v = verify(...a); if (a[1] === name) head = ((v && v.chain) || [])[0]; return v; };
+    let r = C.ownerRecord(ctx.root, name, seen, { about: { items: item ? [item] : [] } });
+    // a record of the project that serves this one is refused for another item before it is read. What it says is needed all the same, to
+    // tell whether the item holds its words: it is read there as whoever asks only whether it holds, and still counts as about another item
+    const elsewhere = !r.ok && !r.unread && / is not about |counts only for an item it names/.test(r.why || '') ? r.why : null;
+    if (elsewhere && r.home) r = C.servingRecord(ctx.root, name, seen) || r;
     const quote = flatWords((r.head && r.head.quote) || (head && head.quote));
-    if (!r.ok) return { quote, said: saidIn(r, head), kind: r.unread || /could not be read/.test(r.why || '') ? 'unread' : / is not about |counts only for an item it names/.test(r.why || '') ? 'elsewhere' : 'not owner', why: String(r.why || 'it does not verify').split('\n')[0].slice(0, 400) };
+    if (!r.ok) return { quote, said: saidIn(r, head), kind: r.unread || /could not be read/.test(r.why || '') ? 'unread' : r.why === elsewhere ? 'elsewhere' : 'not owner', why: String(r.why || 'it does not verify').split('\n')[0].slice(0, 400) };
     const about = ((r.head && r.head.scope) || {}).beads || [];
     const said = day([...(r.inputs || []).map((x) => x.ts), r.head && r.head.ts].filter((t) => day(t)).sort()[0]);
+    if (elsewhere) return { kind: 'elsewhere', about, day: said, quote, said: saidIn(r, head), why: oneLine(elsewhere) };
     if (item && !about.includes(item)) return { kind: 'elsewhere', about, day: said, quote, said: saidIn(r, head), why: `it is the owner's word about ${about.join(', ') || 'no item'}, and does not name ${item}: record the words again with --scope bead:${item}` };
     return { kind: 'owner', about, day: said, quote, said: saidIn(r, head) };
   } catch (err) { return { kind: 'unread', why: oneLine(err) }; }
