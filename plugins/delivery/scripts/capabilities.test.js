@@ -572,6 +572,68 @@ test('a method of one class is not the method of that name of another, where the
   assert.deepEqual([deep(`${FROM}export function a(r: Rows) {\n  return r.rows('a');\n}\n`), deep(`${FROM}export function a(r: Rows) {\n  return r.see('a');\n}\n`)], [['user'], ['user']]);
 });
 
+test('an edit under one subcommand does not reach a caller that runs another', () => {
+  const TILL = `const USAGE = 'usage: till.js add <n> | state <n> paid | told [--gone <n>]';
+const VALUE = ['--by'];
+const refuse = (t) => ({ code: 1, out: t });
+function parse(argv) {
+  const out = { _: [] };
+  for (let i = 0; i < argv.length; i++) if (VALUE.includes(argv[i])) out.by = argv[++i]; else out._.push(argv[i]);
+  return out;
+}
+function added(id) {
+  return id + 1;
+}
+function told(id) {
+  return id + 2;
+}
+function main(argv, opts) {
+  try { return run(argv, opts); } catch (err) { return refuse(err.message); }
+}
+function run(argv, { at } = {}) {
+  const a = parse(argv);
+  const [cmd, id, word] = a._;
+  const free = cmd === 'told' || cmd === 'line';
+  if (!cmd || (!id && !free)) return { code: 2, out: USAGE };
+  const line = (x) => {
+    return told(x);
+  };
+  if (cmd === 'told') {
+    return { code: 0, out: line(3) };
+  }
+  const both = 4;
+  if (cmd === 'state') {
+    if (word === 'paid') {
+      return { code: 0, out: both };
+    }
+    if (word === 'sent') {
+      return { code: 0, out: line(5) };
+    }
+    return refuse('6');
+  }
+  return { code: 0, out: added(7) };
+}
+module.exports = { main };
+if (require.main === module) console.log(main(process.argv.slice(2)));
+`;
+  const user = (call) => `const till = require('./till.js');\nfunction use(id, x, l) {\n  ${call}\n}\nmodule.exports = { use };\n`;
+  const go = (call, a, b, text = TILL) => { assert.ok(text.includes(a), a); const r = touch(repo({ ...FILES(), 'src/till.js': text, 'src/user.js': user(call), '.delivery/features.json': JSON.stringify({ capabilities: [{ id: 'till', name: 'T', anchors: ['src/till.js'] }, { id: 'user', name: 'U', anchors: ['src/user.js'] }], none: ['.delivery/**', 'elsewhere/**', 'shop/**'] }) }), { 'src/till.js': (t) => t.replace(a, b) }); assert.deepEqual(ids(r.changed), ['till']); return ids(r.restsOn).includes('user'); };
+  const PAID = "return till.main(['state', id, 'paid', '--by', x]);"; const ADD = "const l1 = ['add', id];\n  l1.push('--by', x);\n  return till.main(l1);";
+  for (const [what, call, a, b, want] of [
+    ['another subcommand', PAID, 'line(3)', 'line(33)', false], ['what only another one calls', PAID, 'id + 2', 'id + 22', false], ['another word of its own', PAID, 'line(5)', 'line(55)', false], ['after a branch that always returns', PAID, 'added(7)', 'added(77)', false], ['a helper only others call', PAID, 'return told(x)', 'return told(x + 1)', false],
+    ['the text of usage', PAID, 'state <n> paid |', 'state <n> paid | sent |', false], ['an option it does not give', PAID, "['--by']", "['--by', '--gone']", false], ['an option taken off', PAID, "['--by']", '[]', true],
+    ['its own branch', PAID, 'out: both', 'out: both + 1', true], ['what runs before it', PAID, 'both = 4', 'both = 44', true], ['the reader of the words', PAID, 'out._.push(argv[i])', 'out._.push(argv[i].trim())', true], ['a condition', PAID, "cmd === 'told') {", "cmd === 'told' || word) {", true], ['the way out of all', PAID, 'code: 1, out: t', 'code: 3, out: t', true],
+    ['a list kept under a name', ADD, 'added(7)', 'added(77)', true], ['a list kept under a name, another', ADD, 'both }', 'both + 1 }', false],
+    // where the words cannot be told, it is reached
+    ['a word made at run time', 'return till.main([x, id]);', 'line(3)', 'line(33)', true], ['a list from elsewhere', 'return till.main(l);', 'line(3)', 'line(33)', true], ['a list that is spread', 'return till.main([...l, id]);', 'line(3)', 'line(33)', true], ['handed on', "l.map(till.main);\n  return till.main(['add', id]);", 'line(3)', 'line(33)', true], ['two calls, one of it', "till.main(['told']);\n  return till.main(['add', id]);", 'line(3)', 'line(33)', true],
+    ['options made at run time', "return till.main(['add', id, ...l]);", "['--by']", "['--by', '--gone']", true],
+  ]) assert.equal(go(call, a, b), want, what);
+  // a program whose words are not followed: another value, no semicolon, a table of commands
+  assert.equal(go(PAID, 'line(3)', 'line(33)', TILL.replace('const a = parse(argv);', "argv = argv.length ? argv : ['told'];\n  const a = parse(argv);")), true);
+  assert.equal(go(PAID, 'line(3)', 'line(33)', TILL.replace('const [cmd, id, word] = a._;', 'let [cmd, id, word] = a._;\n  if (id) cmd = id;')), true);
+  assert.equal(go(PAID, 'both = 4', 'both = 44', TILL.replace("  const both = 4;\n", "  if (cmd === 'add') told(1)\n  const both = 4;\n")), true);
+});
+
 test('a file that declares or starts services names what runs in them, or says it cannot', () => {
   const compose = 'services:\n  db:\n    image: a-database\n  till:\n    command: ["node", "dist/pay/pay.js"]\n    volumes:\n      - ./x:/x\n  back:\n    command: node src/refund.js   # no more\nvolumes:\n  x: {}\n';
   const files = () => ({ ...FILES(), 'shop/src/report.sh': 'echo report\n', 'compose.yaml': compose, 'src/pay/pay.ts': 'export {};\n', 'src/refund.js': '',

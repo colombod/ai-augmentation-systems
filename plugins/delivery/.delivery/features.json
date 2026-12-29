@@ -606,6 +606,7 @@
         "plugins/delivery/scripts/lib/lane-grants.js",
         "plugins/delivery/scripts/lib/named-by.js",
         "plugins/delivery/scripts/lib/code-uses.js",
+        "plugins/delivery/scripts/lib/subcommands.js",
         "plugins/delivery/scripts/lib/data-names.js",
         "plugins/delivery/scripts/lib/owner-map.js",
         "plugins/delivery/scripts/lib/feature-checks.js",

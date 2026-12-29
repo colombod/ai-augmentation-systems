@@ -28,6 +28,7 @@ const S = require('./services.js');
 const T = require('./capability-ties.js');
 const W = require('./named-by.js');
 const J = require('./lane-grants.js');
+const B = require('./subcommands.js');
 
 // a test by its place or its name, in the languages the map reads
 const isTest = (f) => /(^|\/)(tests?|__tests__)\//.test(f) || /(^|\/)(test_[^/]*\.py|[^/]*_test\.(?:py|go)|conftest\.py)$|\.(test|spec)\.[cm]?[jt]sx?$/.test(f);
@@ -341,7 +342,8 @@ function impact({ repo, head, base = null, changes, at, ambiguous = [], every = 
         // a script run by its path is run through main, where it has one
         if (run) { if (!cu.main || cu.reached.some((x) => !x.names.length || x.names[0].split(':')[0] === 'main')) hit(unit, null); continue; }
         if (names === null) { if (cu.exported.size) hit(unit, null); continue; }
-        const l = [...names].filter((n) => cu.exported.has(n) || (!cu.known.has(n) && cu.exported.size)); if (l.length) hit(unit, l);
+        // where the caller names the subcommand it runs, an edit under another one is none of its
+        const l = [...names].filter((n) => cu.exported.has(n) || (!cu.known.has(n) && cu.exported.size)).filter((n) => !unit || through || !both(p) || cu !== unitsOf(p) || B.reached({ A: lookBase(p), B: lookHead(p), lines: linesOf(p), name: n, from: look(e.from), unit })); if (l.length) hit(unit, l);
       }
       if (cu && cu.load && !hits.size) hit(null, null);
       // a method, called on an object that came from the file

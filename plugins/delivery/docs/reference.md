@@ -1035,6 +1035,9 @@ is one knot, every change then reaches the same features. The map by capability 
        who listens for it. A page, a prompt or a data file reaches the code that opens it by a path that says which. An index file of the same capability that only passes a function on is looked through.
        A method called on an object is told by its name, and by its class only where the file that calls it says which class
        the object is of (`store: DayStore`, `new DayStore()`); where it does not, every class with a method of that name counts.
+       A caller that names the subcommand it runs (`till.main(['state', id, 'paid'])`) is not named for an edit that only another
+       subcommand runs. This is read where the program compares its first words with `===` and returns; wherever the words
+       or the branch cannot be told, the caller is named.
     7. **Uses it through shared ground**: a shared function uses what changed, and the capability uses that function. Not
        followed further.
     8. **Shares data with it**, with no call between them: a changed function writes what a function of the capability
@@ -1073,6 +1076,13 @@ is one knot, every change then reaches the same features. The map by capability 
       before): the field is not told as written.
     - A write made by a helper in another file: when only the helper changed, or only the value handed to it, the write
       may not be told.
+
+    Three things that it does not tell apart, so a capability it names under **possible** may well not be affected:
+    - An edit that leaves the behaviour as it was: a function written in another way counts as changed.
+    - A shared object: where one object (a `store`) is handed on to many, whoever is handed it counts for all it can do, not
+      only for the methods they call.
+    - The fields of a result: where a function returns one more field, or one of them differently, each caller counts,
+      also one that never reads that field.
 
   **A story or a list of files names files, not lines**, so nothing in the answer is certain, and it says so: each
   capability with a part in one of the files is listed as "may be changed", and who uses any part of them as "at most",
