@@ -1089,7 +1089,7 @@ is one knot, every change then reaches the same features. The map by capability 
   | Names given one step away that are real | 36 of 84 | 25 of 51 | 61 of 135 |
 
   So it misses little, and more than half of what it names one step away does not rest on the change. "Uses it, one step"
-  is a list to look at: tell nobody from it that something is affected, and no gate rests on it. Most of the names that
+  is a list to look at: tell nobody from it that something is affected, and no gate rests on it. About half of the names that
   are not real come from code that is reached and behaves the same after the edit, which no rule can tell. An answer that
   names nothing never means that nothing is affected. The command ends with these numbers.
 
