@@ -244,9 +244,11 @@ function namedIn(text, map, where) {
   return out;
 }
 
+// the two kinds of tie that are known to be missed, said with every answer about a change
+const NOT_FOUND = 'not found by the tool: a tie through data or settings that no code names, and a tie through a file that is loaded while none of the edited functions is used';
 const STANDING = 'never read: sessions, hooks and programs started by a command in a text or a string; what a changed prompt makes an agent do; data one part writes and another reads where the name is made at run time or the language is not JavaScript or TypeScript; programs started by a path made at run time; other repositories';
 // how often it was right, on merges it was not tuned on (docs/reference.md, The map by capability)
-const MEASURED = ['measured on merges of two products it was not tuned on, against a careful reading by hand: it found about 97 in 100 of what a change altered (34 of 35) and about 4 in 5 of what it could break one step away (59 of 73); about 4 in 10 of the names it gave for the delivery plugin were beyond what the reader found (44 of 117), 2 in 10 for the other product (9 of 46)',
+const MEASURED = ['these numbers were read before the last two fixes of this version, which is not yet measured itself. On twenty merges of two products it had not been tried on, read by hand in two steps: it named all 68 capabilities whose code a change edited on purpose, and 35 more that were only touched or not changed; of the 92 real ties one step away it named 89, 28 of them under "Changed"; of the 135 names it gave one step away 61 were real (36 of 84 for the delivery plugin, 25 of 51 for the other product). So "uses it, one step" is a list to look at: tell nobody from it that something is affected',
   'an answer that names nothing never means that nothing is affected'];
 
 // What a change touches. The register is read at the base for what stood there, so that a change cannot take a file out
@@ -273,7 +275,7 @@ function impact({ repo, head, base = null, changes, at, ambiguous = [], every = 
   const caps = new Map([...(at.base ? at.base.caps : []), ...(at.head ? at.head.caps : [])].map((c) => [c.id, c]));
   const put = (m, id, x) => { if (!m.has(id)) m.set(id, []); m.get(id).push(x); };
   const changed = new Map(); const tested = new Map(); const named = new Map(); const rests = new Map(); const shares = new Map(); const sames = new Map();
-  const r = { shared: [], sharedTests: [], proving: [], unclaimed: [], briefs: [], whole: [], none: [], outside: [], planned: [], comments: [], services: [], sharedUsers: new Set(), wide: new Set() };
+  const r = { shared: [], sharedTests: [], proving: [], unclaimed: [], briefs: [], whole: [], none: [], outside: [], planned: [], comments: [], names: [], services: [], sharedUsers: new Set(), wide: new Set() };
   const lookHead = U.reader(head); const lookBase = base ? U.reader(base) : null;
   // a page, a prompt or a data file is also used by the code that opens it by a path put together in it
   const texts = changes.filter((x) => !isCode(x.path) && ['own', 'shared'].includes(where(x.path).kind) && x.st !== 'planned').map((x) => x.path);
@@ -293,8 +295,10 @@ function impact({ repo, head, base = null, changes, at, ambiguous = [], every = 
   // the changed functions of a file, or null where the whole file must count: it is no JavaScript, it can be run where it
   // could not, another program runs it, or git shows no line of a change it reports
   const shebang = (t) => (t.startsWith('#!') ? t.split('\n', 1)[0] : '');
+  // who goes through all that a file gives out runs a name that is only added to it
+  const walked = (p) => [[head, users, lookHead], [base, usersBefore, lookBase]].some(([map, by, look]) => (by.get(p) || []).some((e) => look(e.from) && N.walksAll(look(e.from), (spec) => map.resolve(e.from, { spec, kind: 'require' }).includes(p))));
   const told = new Map();
-  const unitsOf = (p) => { if (!told.has(p)) told.set(p, plan.has(p) ? (plan.get(p).fns || []).length ? N.namedUnits(lookHead(p), (n) => plan.get(p).fns.some((g) => nameRe(g).test(n))) : null : both(p) && C.langOf(p) === 'js' && !modes.has(p) && shebang(base.texts[p]) === shebang(head.texts[p]) && changedLines(patches.get(p)) ? N.changedUnits(lookBase(p), lookHead(p), linesOf(p)) : null); return told.get(p); };
+  const unitsOf = (p) => { if (!told.has(p)) told.set(p, plan.has(p) ? (plan.get(p).fns || []).length ? N.namedUnits(lookHead(p), (n) => plan.get(p).fns.some((g) => nameRe(g).test(n))) : null : both(p) && C.langOf(p) === 'js' && !modes.has(p) && shebang(base.texts[p]) === shebang(head.texts[p]) && changedLines(patches.get(p)) ? N.changedUnits(lookBase(p), lookHead(p), linesOf(p), !walked(p)) : null); return told.get(p); };
   const nothing = (cu) => cu && !cu.units.length && !cu.exported.size && !cu.load;
   const briefs = base ? patchesOf(repo, base.sha, head.sha, changes.filter((x) => where(x.path).kind === 'shared' && isProse(x.path)).map((x) => x.path), WORDS) : new Map();
 
@@ -312,11 +316,19 @@ function impact({ repo, head, base = null, changes, at, ambiguous = [], every = 
   };
 
   // The list of the commands a role may run: what the change gives or takes, in words, and whose program each row names,
-  // Map(id -> [words]). null for any other file, and for one that came or went whole
+  // Map(id -> [words]); leave: the commands this change makes and gives, which alone change nothing of the rule. null for
+  // any other file, and for one that came or went whole
+  const leave = []; const onlyLeave = new Map();
   const grantsOf = (p, pl) => {
     if (!J.isGrants(p) || !both(p) || !pl.whole.length) return null;
-    const l = J.grants(base.texts[p], head.texts[p]); const by = namedIn(l.map((x) => x.row).join('\n'), head, where);
-    return { says: l.map((x) => x.says), by };
+    const mask = (map, f) => { if (C.langOf(f) !== 'js') return null; const m = (map === base ? lookBase : lookHead).mask(f); return m.ok ? m.code : null; };
+    const l = J.grants(base.texts[p], head.texts[p], J.newCommands({ list: p, base, head, mask, changed: (f) => ['A', 'M'].includes(st.get(f)), loads: (f) => (base.edges.get(f) || []).filter((e) => e.kind !== 'mention').map((e) => e.to) }));
+    for (const x of l.filter((y) => y.subs)) {
+      const same = leave.find((y) => y.file === p && y.given === x.given);
+      if (same) same.groups.push(x.group); else leave.push({ file: p, program: x.program, subs: x.subs, conditions: x.conditions, groups: [x.group], given: x.given, of: [...namedIn(x.row, head, where).keys()] });
+    }
+    const rule = l.filter((x) => !x.subs);
+    return { says: rule.map((x) => x.says), by: namedIn(rule.map((x) => x.row).join('\n'), head, where) };
   };
 
   // everyone who uses what changed in a file, one step. cu: its changed functions, or null for the whole file
@@ -385,12 +397,14 @@ function impact({ repo, head, base = null, changes, at, ambiguous = [], every = 
       if (!hit.size) r.briefs.push(p);
       continue;
     }
-    // every change of that list changes what a role may run: its owner is changed, and the command a row names is wired anew
+    // a change of that list changes the rule: its owner is changed, and the command a row names is wired anew. New leave
+    // alone does not: it is told in a part of its own, and nothing that rests on the list is named for it
     const grants = s === 'M' ? grantsOf(p, pl) : null;
+    if (grants && !grants.says.length) { onlyLeave.set(p, pl.whole); continue; }
     if (grants) for (const [o, w] of grants.by) if (!pl.whole.includes(o)) put(named, o, { file: p, words: w, of: pl.whole });
     const map = s === 'D' ? base : head; const look = map === base ? lookBase : lookHead;
     const cu = unitsOf(p);
-    if (nothing(cu)) { r.comments.push(p); continue; }
+    if (nothing(cu)) { (cu.added ? r.names : r.comments).push(p); continue; }
     if (!cu && s !== 'A' && s !== 'planned' && !isProse(p)) r.whole.push(p);
     // whose the changed functions are. One the change adds, and the list at the base does not name, is the head's to claim
     const fresh = cu && at.head && at.base && !plan.has(p) ? new Set(cu.units.filter((u) => u.names.length && !lookBase(p).units.some((x) => x.name === u.name)).map((u) => u.name)) : new Set();
@@ -442,7 +456,7 @@ function impact({ repo, head, base = null, changes, at, ambiguous = [], every = 
   const mayUse = []; const mayLoad = new Map();
   const unsure = (map, l) => {
     if (!l.length) return;
-    const ask = map.files.filter((f) => !idle(f));
+    const ask = map.files.filter((f) => !idle(f) && !onlyLeave.has(f));
     const name = W.namers(map, l, ask); const reach = W.reachers(map, map === base ? lookBase : lookHead, ask.filter((f) => map.texts[f] !== undefined)); const before = map === base ? usersBefore : users;
     for (const p of l) {
       const seen = new Set([p, ...(before.get(p) || []).map((e) => e.from), ...[rests, shares, sames].flatMap((m) => [...m.values()].flat().filter((x) => x.file === p).map((x) => x.user))]);
@@ -472,38 +486,51 @@ function impact({ repo, head, base = null, changes, at, ambiguous = [], every = 
       if (by.length) mayUse.push({ path: k.paths[0], ...(k.paths.length > 1 ? { paths: k.paths } : {}), package: k.name, by: [...by.filter((x) => x.owners.length), ...by.filter((x) => !x.owners.length)] });
     }
   };
-  const live = changes.filter((x) => x.st !== 'planned' && !['none', 'outside', 'test', 'shared-test', 'proving-test'].includes(where(x.path).kind));
+  const live = changes.filter((x) => x.st !== 'planned' && !onlyLeave.has(x.path) && !['none', 'outside', 'test', 'shared-test', 'proving-test'].includes(where(x.path).kind));
   unsure(head, live.filter((x) => x.st !== 'D').map((x) => x.path)); if (base) unsure(base, live.filter((x) => x.st === 'D').map((x) => x.path));
+  // a list that only gave new leave is no data either that the change writes
+  const quiet = new Set([...onlyLeave.keys()].map((p) => `file ${path.posix.basename(p)}`));
+  if (quiet.size) for (const [id, l] of shares) { const left = l.filter((x) => !quiet.has(x.name)); if (left.length) shares.set(id, left); else shares.delete(id); }
   const one = (id, x) => ({ id, name: caps.get(id).name, ...x });
   const order = [...caps.keys()];
   const sorted = (m, f) => [...m].sort((a, b) => order.indexOf(a[0]) - order.indexOf(b[0])).map(([id, v]) => one(id, f(v)));
   const direct = new Set(changed.keys());
+  // data too widely used to tie anybody: what the change writes, and apart from it what else a capability it touches uses
+  const wide = ties.widely((x) => r.wide.has(x.name) || x.capabilities.some((id) => direct.has(id)))
+    .map((x) => ({ name: x.name, capabilities: order.filter((id) => x.capabilities.includes(id)) }));
+  const widelyShared = wide.filter((x) => r.wide.has(x.name)); const widelyUsed = wide.filter((x) => !r.wide.has(x.name));
+  const written = widelyShared.map((x) => `${x.name} (${x.capabilities.length} capabilities)`);
   // edited for certain where one file of it is in the diff; what only a story or a list of files names may be changed
   const edited = (l) => l.some((x) => !plan.has(x.file));
   const row = (l) => ({ files: l.map((x) => x.file), functions: Object.fromEntries(l.filter((x) => x.fns.length).map((x) => [x.file, x.fns])), unsure: l.filter((x) => x.unsure).map((x) => x.file), ...(l.some((x) => x.grants) ? { grants: l.flatMap((x) => x.grants || []) } : {}) });
   const those = (want) => sorted(new Map([...changed].filter(([, l]) => edited(l) === want)), (l) => ({ ...row(l), ...(edited(l) && l.some((x) => plan.has(x.file)) ? { onlyNamed: l.filter((x) => plan.has(x.file)).map((x) => x.file) } : {}), ...(want ? {} : { saidBy: { id: false, names: uniq(l.flatMap((x) => x.says)) } }) })).map((x) => ({ ...x, tests: tested.get(x.id) || [] }));
+  // the tests of the rule stand with the new leave, where nothing else of the rule changed
+  const holders = new Set([...onlyLeave.values()].flat().filter((id) => !direct.has(id)));
   const out = {
     changed: those(true),
+    ...(leave.length ? { mayRun: { leave: leave.map(({ given: _, of, ...x }) => ({ ...x, capabilities: of.map((id) => one(id, {})) })), tests: uniq([...holders].flatMap((id) => tested.get(id) || [])) } } : {}),
     ...(plan.size ? { mayBeChanged: those(false).map((x) => ({ ...x, saidBy: { ...x.saidBy, id: ids.includes(x.id) } })) } : {}),
-    testsChanged: sorted(new Map([...tested].filter(([id]) => !direct.has(id))), (files) => ({ files })),
+    testsChanged: sorted(new Map([...tested].filter(([id]) => !direct.has(id) && !holders.has(id))), (files) => ({ files })),
     named: sorted(named, (by) => ({ by })),
     shared: r.shared, sharedTests: r.sharedTests,
     proving: r.proving,
     restsOn: sorted(new Map([...rests].filter(([id]) => !direct.has(id))), (by) => ({ straight: by.some((x) => !x.through), by: [...by.filter((x) => !x.through), ...by.filter((x) => x.through)] })),
     sharesData: sorted(new Map([...shares].filter(([id]) => !direct.has(id) && !rests.has(id))), (by) => ({ by })),
     sameFile: sorted(new Map([...sames].filter(([id]) => !direct.has(id) && !rests.has(id) && !shares.has(id))), (by) => ({ by })),
+    widelyShared,
+    widelyUsed,
     capabilities: caps.size,
     atLeast: r.unclaimed.length > 0,
     notSeen: {
-      unclaimed: r.unclaimed, briefsNamingNothing: r.briefs, readWhole: r.whole, services: r.services, wideData: [...r.wide].sort(), mayUse, mayLoad: [...mayLoad.values()].sort((a, b) => a.blind - b.blind || (b.owners.length > 0) - (a.owners.length > 0)).map(({ blind, paths, ...x }) => ({ ...x, paths: every ? paths : paths.slice(0, 1), ...(every || paths.length < 2 ? {} : { others: paths.length - 1 }) })), unsearched: head.unread().left, tooLarge: [...lookHead.large].sort(), sharedUsers: [...r.sharedUsers].filter((f) => !r.shared.includes(f)).sort(),
-      commentsOnly: r.comments, documents: r.none, planned: r.planned, ambiguous, outside: r.outside,
+      unclaimed: r.unclaimed, briefsNamingNothing: r.briefs, readWhole: r.whole, services: r.services, wideData: written, mayUse, mayLoad: [...mayLoad.values()].sort((a, b) => a.blind - b.blind || (b.owners.length > 0) - (a.owners.length > 0)).map(({ blind, paths, ...x }) => ({ ...x, paths: every ? paths : paths.slice(0, 1), ...(every || paths.length < 2 ? {} : { others: paths.length - 1 }) })), unsearched: head.unread().left, tooLarge: [...lookHead.large].sort(), sharedUsers: [...r.sharedUsers].filter((f) => !r.shared.includes(f)).sort(),
+      commentsOnly: r.comments, exportsOnly: r.names, documents: r.none, planned: r.planned, ambiguous, outside: r.outside,
       problems: [...new Set(Object.values(at).filter(Boolean).flatMap((x) => x.problems))],
       registers: [...new Set(Object.values(at).filter(Boolean).flatMap((x) => x.others || []))],
-      always: STANDING, measured: MEASURED,
+      notFound: NOT_FOUND, always: STANDING, measured: MEASURED,
     },
   };
   // the tests of every tier; the proving tools changed: all of them
-  const tiers = new Set([...out.changed, ...(out.mayBeChanged || []), ...out.testsChanged, ...out.named, ...out.restsOn, ...out.sharesData, ...out.sameFile].map((x) => x.id));
+  const tiers = new Set([...out.changed, ...(out.mayBeChanged || []), ...out.testsChanged, ...out.named, ...out.restsOn, ...out.sharesData, ...out.sameFile].map((x) => x.id).concat([...holders], leave.flatMap((x) => x.of)));
   const kinds = head.files.map((f) => [f, where(f)]).filter(([f, x]) => x.testOf.length || x.kind.endsWith('test'));
   const all = out.proving.length > 0;
   const ground = out.shared.length + out.sharedTests.length > 0;
@@ -564,7 +591,10 @@ function relations(map, cmp) {
     }
   }
   const all = [...ties].map(([k, by]) => { const [id, on] = k.split('\0'); return { id, on, by }; });
+  const widelyShared = T.ties({ head: map, look, where: (f) => place.get(f), isTest, capabilities: cmp.caps.length }).widely()
+    .map((x) => ({ name: x.name, capabilities: cmp.caps.map((c) => c.id).filter((id) => x.capabilities.includes(id)) }));
   return {
+    widelyShared,
     sha: map.sha, draft: cmp.draft, capabilities: cmp.caps.map((c) => ({ id: c.id, name: c.name, restsOn: all.filter((t) => t.id === c.id).map((t) => t.on), under: all.filter((t) => t.on === c.id).map((t) => t.id) })),
     ties: all,
     mutual: all.filter((t) => t.id < t.on && ties.has(`${t.on}\0${t.id}`)).map((t) => [t.id, t.on]),
@@ -679,6 +709,17 @@ function idsIn(text, all) {
   return uniq(all).filter((id) => words.has(id));
 }
 
+// data too widely used to tie anybody, a line for each name
+const widelyLines = (l, all, pad) => l.map((x) => `${pad}${x.name}: used by ${x.capabilities.length} capabilities${all ? `: ${x.capabilities.join(', ')}` : ' (--all names them)'}\n`).join('');
+// of a change: what it writes, line by line; the rest in one closing line, which says no more than that no write of it was
+// found in what was looked at. only: a story or a list of files, where that is the files named
+function widelyOfChange(written, used, only, all) {
+  if (!written.length && !used.length) return '';
+  const k = used.length;
+  const rest = k ? `   ${written.length ? `and ${k} more` : k} that the ${only ? 'capabilities which may be changed' : 'changed capabilities'} use; no write of ${k === 1 ? 'it' : 'them'} was found in ${only ? 'the files named' : 'what changed'}${all ? `:\n${widelyLines(used, all, '      ')}` : ` (--all lists ${k === 1 ? 'it' : 'them'})\n`}` : '';
+  return `Widely shared data, which ties nobody and is in no count above (${written.length} written by ${only ? 'the files named' : 'the change'})\n${widelyLines(written, all, '   ')}${rest}`;
+}
+
 const listLine = (x) => `List: ${x.register || x.where}${x.draft ? `\nThe list is a DRAFT: ${x.draft}` : ''}\n${offMainText(x.offMain)}`;
 
 function surveyText(s, h, all) {
@@ -718,15 +759,20 @@ const beside = (b) => `${at(b.file, b.line, b.fn)} ${WHY[b.why]} ${at(b.user, b.
 function impactText(r, all) {
   const n = r.changed.length; const may = r.mayBeChanged || []; const plan = Boolean(r.mayBeChanged); const only = plan && !r.base;
   const many = `${r.files} file${r.files === 1 ? '' : 's'}`; const least = r.atLeast ? 'at least ' : '';
-  let t = plan ? `Impact by capability at ${r.sha}${r.base ? ` against ${r.base}` : ''}, of ${r.basis}: ${only ? '' : `${least}${n} of ${r.capabilities} capabilities changed, `}${only ? least : ''}${may.length}${only ? ` of ${r.capabilities} capabilities` : ' more'} may be changed, at most ${r.restsOn.length + r.sharesData.length + r.sameFile.length} more use one of these files or share data with it, by ${many}\n${listLine(r)}`
-    : `Impact by capability at ${r.sha}${r.base ? ` against ${r.base}` : ''}: ${least}${n} of ${r.capabilities} capabilities changed, ${r.restsOn.length} more may rest on it, ${r.sharesData.length + r.sameFile.length} more share data or a file with it, by ${many}\n${listLine(r)}`;
+  let t = plan ? `Impact by capability at ${r.sha}${r.base ? ` against ${r.base}` : ''}, of ${r.basis}: ${only ? '' : `${least}${n} of ${r.capabilities} capabilities changed, `}${only ? least : ''}${may.length}${only ? ` of ${r.capabilities} capabilities` : ' more'} may be changed, at most ${r.restsOn.length + r.sharesData.length} more use one of these files or share data with it, by ${many}\n${listLine(r)}`
+    : `Impact by capability at ${r.sha}${r.base ? ` against ${r.base}` : ''}: ${least}${n} of ${r.capabilities} capabilities changed, ${r.restsOn.length} more may rest on it, ${r.sharesData.length} more share data with it, by ${many}\n${listLine(r)}`;
   const tier = (title, l, each) => { t += `${title} (${l.length})${l.length ? '' : ': none'}\n`; for (const x of l) t += each(x); };
   const cap = (x, lines) => `   ${x.id}: ${x.name}\n${lines.map((y) => `      ${y}\n`).join('')}`;
   const cut = (l, k) => (all || l.length <= k ? l : [...l.slice(0, k), `and ${l.length - k} more (--all)`]);
   const file = (x, f) => `${f}${x.onlyNamed && x.onlyNamed.includes(f) ? ' (named, not in the diff)' : ''}${x.functions[f] ? ` (${few(x.functions[f], 4, all)})` : x.unsure.includes(f) ? (x.saidBy ? ' (a file of several, not told whose part will change)' : ' (a file of several, not told whose part changed)') : ''}`;
   const parts = (x) => cap(x, [...(x.saidBy && x.saidBy.id ? ['the story names it by its id'] : []), ...(x.saidBy && x.saidBy.names.length ? [`named there: ${few(x.saidBy.names, 6, all)}`] : []), ...cut(x.files.map((f) => file(x, f)), 6), ...(x.grants ? cut(x.grants.map((g) => `what a role may run changed: ${g}`), 6) : []), ...(x.tests.length ? [`and its tests: ${few(x.tests, 6, all)}`] : [])]);
   const word = only ? 'named' : 'changed';
-  if (!only) { t += 'CERTAIN: what the change itself edits\n'; tier('1. Changed', r.changed, parts); }
+  if (!only) { t += 'CERTAIN: what the change itself edits. "Changed" says that its own code was edited, whether that was meant for it or not, and not that it behaves differently\n'; tier('1. Changed', r.changed, parts); }
+  if (r.mayRun) {
+    t += `What a role may run: new leave, for a command this change makes (${r.mayRun.leave.length})\n`;
+    for (const x of r.mayRun.leave) t += `   ${x.program} ${x.subs.join(', ')}${x.conditions.length ? ` (with ${x.conditions.join(', ')})` : ''}, for ${x.groups.join(' and ')}: ${x.capabilities.length ? x.capabilities.map((c) => `${c.id} (${c.name})`).join(', ') : 'a program no capability claims'}\n      ${x.file}\n`;
+    if (r.mayRun.tests.length) t += `   and the tests of the rule: ${few(r.mayRun.tests, 6, all)}\n`;
+  }
   if (plan) {
     const said = may.filter((x) => x.saidBy.id || x.saidBy.names.length); const rest = may.filter((x) => !said.includes(x));
     t += 'NOT CERTAIN: a plan names files, not lines, so which part of a file will change is not known. Each capability with a part in one of these files is listed; once there is a change, --diff says which it was\n';
@@ -742,7 +788,9 @@ function impactText(r, all) {
   tier('6. Uses it, one step', r.restsOn.filter((x) => x.straight), (x) => cap(x, cut(x.by.map(tie), 3)));
   tier('7. Uses it through shared ground, not followed further', r.restsOn.filter((x) => !x.straight), (x) => cap(x, cut(x.by.map(tie), 3)));
   tier('8. Shares data with it, no call between them', r.sharesData, (x) => cap(x, cut(x.by.map(shared), 3)));
-  tier('9. In the same file, not changed itself', r.sameFile, (x) => cap(x, cut(x.by.map(beside), 3)));
+  t += 'NO ANSWER: in no count above. It only stands in a file with what changed; nothing says that it is affected\n';
+  tier('9. In the same file, no tie found', r.sameFile, (x) => cap(x, cut(x.by.map(beside), 3)));
+  t += widelyOfChange(r.widelyShared, r.widelyUsed, only, all);
   t += `Tests of all these: ${r.tests.whole ? `the whole suite (${r.tests.of} test files), as the proving tools ${only ? 'are named' : 'changed'}` : `${r.tests.files.length} of ${r.tests.of} test files`}\n`;
   const s = r.notSeen;
   t += '10. Not seen\n';
@@ -751,9 +799,11 @@ function impactText(r, all) {
   line('changed shared briefs that name no command, so what they change is not known', s.briefsNamingNothing);
   line('files whose changed functions cannot be told, taken whole', s.readWhole);
   line('what runs in the services a changed file declares or starts', s.services);
-  line('data the change writes that too many capabilities name to tell who reads it', s.wideData);
+  // where there is such data, it has its own lines above
+  if (!s.wideData.length) line('data the change writes that too many capabilities name to tell who reads it', s.wideData);
   line('shared files that use what changed, followed one step', s.sharedUsers);
   line('files where only comments or layout changed', s.commentsOnly);
+  line('files whose exports only gained names, which by itself changes no capability', s.exportsOnly);
   line('files that cannot be searched for a name', s.unsearched);
   const says = (x) => `${x.file}:${x.line}${x.owners.length ? ` of ${few(x.owners, 3, all)}` : ''} ${x.how}${x.others ? `, and so do ${x.others} more` : ''}`;
   t += `   names it or may load it; not told whether it uses it (tests and documents left out): ${new Set(s.mayUse.flatMap((m) => m.paths || [m.path])).size} of the changed files\n${cut(s.mayUse.map((m) => `${m.path}${m.paths ? ` and ${m.paths.length - 1} more of its package` : ''} <- ${few(m.by.map(says), 5, all)}`), 12).map((x) => `      ${x}\n`).join('')}`;
@@ -766,7 +816,7 @@ function impactText(r, all) {
   if (s.problems.length) line('wrong in the list itself', s.problems);
   if (s.registers.length) line('other registers in this repository, not read', s.registers);
   if (plan) t += '   an answer for a plan was not measured: what follows is of merges, by their changed lines\n';
-  t += [s.always, ...s.measured].map((x) => `   ${x}\n`).join('');
+  t += [s.notFound, s.always, ...s.measured].map((x) => `   ${x}\n`).join('');
   return t;
 }
 
@@ -780,6 +830,7 @@ function relationsText(r, h, all) {
   t += `On each other: ${r.mutual.map((m) => m.join(' and ')).join('; ') || 'none'}\n`;
   t += `No tie either way: ${r.capabilities.filter((c) => !c.restsOn.length && !c.under.length).map((c) => c.id).join(', ') || 'none'}\n`;
   t += `Shared ground, by how many capabilities use it directly: ${r.shared.map((x) => `${x.file} (${x.capabilities.length})`).join(', ') || 'none'}\n`;
+  if (r.widelyShared.length) t += `Widely shared data, which ties nobody (${r.widelyShared.length})\n${widelyLines(r.widelyShared, all, '   ')}`;
   t += `Not seen: ${STANDING}\n`;
   return t;
 }

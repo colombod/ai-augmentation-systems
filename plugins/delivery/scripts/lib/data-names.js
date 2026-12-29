@@ -47,7 +47,7 @@ function scan(an) {
     else if (/\bPoint\(\s*$/.test(before)) put('table', s, m.index, 'write');
     else put('table', s, m.index, 'by unit', true);
   }
-  for (const m of code.matchAll(/(?<![\w$])([a-z][a-z0-9]*(?:_[a-z0-9]+)+)(?![\w$])(\s*(?::|=(?![=>])))?/g)) put('field', m[1], m.index, m[2] ? 'write' : 'read');
+  for (const m of code.matchAll(/(?<![\w$])([a-z][a-z0-9]*(?:_[a-z0-9]+)+)(?![\w$])(\s*(?::|(?:\*\*|\|\||&&|\?\?|<<|>>>?|[-+*/%&|^])?=(?![=>])|\+\+|--))?/g)) put('field', m[1], m.index, m[2] || /(?:\+\+|--)[\w$.]*$/.test(code.slice(Math.max(0, m.index - 60), m.index)) ? 'write' : 'read'); // += and ++ write too
   return out;
 }
 

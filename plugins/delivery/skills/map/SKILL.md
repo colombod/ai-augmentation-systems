@@ -107,28 +107,36 @@ accounts for, when that is not the folder that holds `.delivery/`.
   we can read names the file or its folder today, with the limits of the search. With `--check` it exits 1 on a file nobody
   claims, a pattern that matches nothing or a mistake in the list.
 - `node ${CLAUDE_PLUGIN_ROOT}/scripts/map.js impact --by-capability <path>...` (or `--story`, `--diff`) — first what is
-  **certain**, because the change edits it: capabilities changed (with the functions), only their tests changed, named by
+  **certain**, because the change edits it: capabilities changed (with the functions; their own code was edited, meant or
+  not, which does not say that they behave differently), what a role may run (leave for a
+  command this change makes; any other change of that list is a change of the lane rule), only their tests changed, named by
   the changed words of a shared brief, shared ground, the proving tools. Then what is **possible**, because it uses what
-  was edited: straight, or through shared ground; because it reads data that the change writes, with the shared name; or
-  because it stands in the same file as a changed dispatcher. Then what was not seen. Of a story or a list of files
+  was edited: straight, or through shared ground; or because it reads data that the change writes, with the shared name.
+  Then, as **no answer** and in no count, what only stands in the same file as a changed dispatcher. Then widely shared data, which too many capabilities use for
+  it to tie anybody: a line for each name the change writes, and one closing line for the others that the changed
+  capabilities use, of which no write was found in what changed; `--all` lists all with who uses them. Then what was not seen. Of a story or a list of files
   nothing is certain, as it names files and not lines: read "may be changed" and "at most" as they stand, and never tell
   them as what will change. `capabilities: <id>, ...` at a story's head, or `file.js#fn` for a path, says it more closely.
-- `node ${CLAUDE_PLUGIN_ROOT}/scripts/map.js relations` — which capability rests on which.
+- `node ${CLAUDE_PLUGIN_ROOT}/scripts/map.js relations` — which capability rests on which, and the widely shared data.
 - `node ${CLAUDE_PLUGIN_ROOT}/scripts/map.js retire --by-capability <capability-id>` — what taking it out comes to. Only
   running code of something that stays holds a file. A: what goes. B: the lines to edit, by file and line, in texts, tests
   and lists that only name it; one that tells an agent to run it is marked so, as with it gone nobody is told to. Its tests
   of code that stays are apart there: keep them, with the edits shown. C: which capabilities break, and the files that stay until that code is changed. D: plans,
-  stories and reviews that name it, counted once, with a plan still open that changes it standing out. E: what was not
+  stories and reviews that name it, counted once, with a plan still open that changes it standing out, and every document
+  that names one of its commands. E: what was not
   seen. It deletes nothing and advises no deletion: any file may still be loaded in ways it cannot read.
 - `--all` prints every file, `--json` the whole answer, `--project <root>` names the project whose list beside the page
   is read, `--register <file>` reads the list from that file instead.
 
 Reading it: a **possible** one is a question, not a finding. Read the named line and say whether the change alters what
-that code relies on; many will not. **Shares data** and **in the same file** are weaker signs than a use. It is one step,
-by function where that can be told, else by the whole file. On merges it was not tuned on it found about 97 in 100 of
-what a change altered and about 4 in 5 of what it could break one step away, and about 4 in 10 of its names for this
-plugin were beyond what a careful reader found. So never say that nothing is affected because it names nothing. "At least" before the count means that some changed file
-belongs to nobody. Quote **Not seen** with the rest: it says what the answer does not cover, and who names a
+that code relies on; many will not. **Shares data** is a weaker sign than a use, and **in the same file** is none: tell nobody from it that something is affected. It is one step,
+by function where that can be told, else by the whole file. The numbers known were read before the last two fixes of this version.
+On twenty merges it had not been tried on, read by hand, it named every capability edited on purpose (68 of 68) and 89 of
+the 92 real ties one step away, but only 61 of the 135 names it gave one step away were real. So "uses it, one step" is a
+list to look at, not a finding. So never say that nothing is affected because it names nothing. "At least" before the count means that some changed file
+belongs to nobody. A line of **widely shared data** is no tie and no all-clear: check whether the change alters what that data holds.
+The tool does not find a tie through data or settings that no code names, nor one through a file that is loaded while
+none of the edited functions is used. Quote **Not seen** with the rest: it says what the answer does not cover, and who names a
 changed file or may load it without being told whether it uses it: look at those lines. "This product has no list
 of capabilities" means that nothing can be said, never that nothing is affected: write the list first.
 

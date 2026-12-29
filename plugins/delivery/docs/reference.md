@@ -993,17 +993,31 @@ is one knot, every change then reaches the same features. The map by capability 
 - **`map.js impact --by-capability`** takes paths, `--story <file>` or `--diff <base> [<head>]` and answers in this order,
   each with its files:
   - **Certain**, the change edits it:
-    1. **Changed**: a file or a function the capability owns, with the functions named. "A file of several, not told whose
+    1. **Changed**: a file or a function the capability owns, with the functions named. It says that the capability's own
+       code was edited, whether that was meant for it or not, and not that it behaves differently. An edit that only adds a
+       name to what a file gives out (`module.exports = {…}`, `exports.x = x`, `export { x }`), for something that stood in
+       the file before, or puts plain names in another order, changes no capability: the file is listed under 10. Not so
+       where somebody goes through all it gives out (`Object.values(x)`, `{ ...x }`, `for (const k in x)`). Any other
+       edit of the exports counts as one of the file: a name taken off, one that stands for something else, another source. Where the function behind the name is new or edited, that counts. "A file of several, not told whose
        part" is said where the function cannot be told. A change of comments or layout alone changes nothing, and is
        listed. Where git shows no line of a change, the file's mode or its first line (`#!`) changed, the whole file
        counts. The answer is read from the two commits: no attribute of the working tree and no git setting alters it.
+       A change of `hooks/lane-groups.json` is a change of the lane rule, so its owner is here, with each change in words:
+       "what a role may run changed: `<group>`: `<script>` `<subcommands>` added", "removed" or "moved here from" another
+       group. New leave is the one exception.
+    - **What a role may run**, only where there is new leave: a command, the groups that may now run it and the
+      capability whose command it is (`mayRun` in `--json`). It is new leave only when something is only added, the command
+      or subcommand did not exist before the change, and its program is among the files the change edits. It then puts the
+      lane rule under 1 only if something else of the rule changed, and names nothing that rests on the list. Where nothing
+      else of the rule changed, the changed tests of the rule stand here and not under 2. Leave taken away or moved, a
+      condition changed, every subcommand allowed, or leave for a command that already existed is a change of the rule,
+      and so is any doubt: a program that held the word before, one that does not hold it now, a new program that is an old
+      one renamed, or a word that stands in the program beside a command it had (`case 'record': case 'rec':`), as it may be
+      another name for that command.
     2. **Only its tests changed.**
     3. **Named by a brief, or by a row of what a role may run**: the changed words of a shared document name its script
-       or skill. A long line names only what changed in it. Every change of `hooks/lane-groups.json` changes what a role may
-       run, so its owner is always under 1, with each change in words: "what a role may run changed: `<group>`:
-       `<script>` `<subcommands>` added", "removed" or "moved here from" another group. The capability whose script the row
-       names is named here, as its wiring changed. So a grant for somebody's command reads apart from a change of the
-       code that holds the roles to it, where a file and its functions are named.
+       or skill. A long line names only what changed in it. The capability whose script a changed row of
+       `hooks/lane-groups.json` names is named here, as its wiring changed.
     4. **Shared ground changed.**
     5. **The proving tools changed**: the whole suite is asked.
   - **Possible**, it was not edited but uses what was, so it may behave differently; each has the file, the line and the
@@ -1023,18 +1037,38 @@ is one knot, every change then reaches the same features. The map by capability 
     8. **Shares data with it**, with no call between them: a changed function writes what a function of the capability
        reads, told by the name both hold, with file and line on each side. The names are tables and series of a query, the
        `kind` or `type` of a record, fields written with an underscore, data files, and folders under a dot folder. A
-       field and a kind count where their own line changed. A name that more than eight capabilities hold, or half of all,
-       ties nobody: it is counted under "not seen". JavaScript and TypeScript only.
-    9. **In the same file**, not changed itself and the weakest sign: what a changed `main` or dispatcher runs, what a
+       field and a kind count where their own line changed; `+=`, `||=`, `++` and the like write a field as `=` does. For a
+       statement outside any function, only the file, folder or table it writes counts, where one of its own lines changed. A name that more than eight capabilities hold, or half of all,
+       ties nobody: it is told apart, as widely shared data (below). JavaScript and TypeScript only.
+  - **No answer**, and in no count of the first line:
+    9. **In the same file, no tie found**: not changed itself, and nothing says that it is affected (`sameFile` in `--json`;
+       its tests are still among the tests named). What a changed `main` or dispatcher runs, what a
        program it starts by a path holds, the tools that share a server's changed part, and what `main` runs after the
-       changed function.
+       changed function. On 20 merges read by hand, 13 of the 14 given were not affected.
+  - **Widely shared data**, which is no tie: no capability is counted or listed for it. First the names that the change
+    writes, a line each with how many capabilities use it (`widelyShared` in `--json`). Then one closing line for the
+    other names that the changed capabilities use, of which no write was found in what changed (`widelyUsed`): a write
+    under a name built at run time is not seen, so this does not say that the change only reads them. `--all` lists both
+    groups, each name with its capabilities. A list that grows can push a name over the limit; it then stands here
+    where ties stood.
   - 10. **Not seen**, always: files nobody claims (the count above is then "at least"), briefs that name no command, files
     whose functions cannot be told, services whose program cannot be read, data too many capabilities name, who names a
     changed file or may load it and is no tie above (an import by an alias or by the name of the package it stands in, a page's
     script, a word, its folder), "not told whether it uses it", with file and line, and once for the answer who may load
     a changed file by a path made at run time, files too large to read by function
     (more than 3,000 parts), mistakes in the list, and what is never read: programs started by a string, what a changed prompt makes an agent do, and data under a name made at run
-    time.
+    time. The answer also says that it does not find a tie through data or settings that no code names, nor one through
+    a file that is loaded while none of the edited functions is used.
+
+    Four more cases that it does not find, so look for them by hand:
+    - A command that has a second name, where the names stand on several lines (`record: save,` and below it
+      `rec: save,`): the second name is not seen to be the same command, so a new one can be told as a new command.
+    - A record put together by a helper that only returns it, and kept by somebody else: the helper is not seen to write
+      its fields.
+    - A value that changed while the line that writes it did not (`const hash = …` changed, `rec.ready_hash = hash` as
+      before): the field is not told as written.
+    - A write made by a helper in another file: when only the helper changed, or only the value handed to it, the write
+      may not be told.
 
   **A story or a list of files names files, not lines**, so nothing in the answer is certain, and it says so: each
   capability with a part in one of the files is listed as "may be changed", and who uses any part of them as "at most",
@@ -1046,24 +1080,30 @@ is one knot, every change then reaches the same features. The map by capability 
   A proving tool that the product also loads, starts or names at run time names those users under 6 or 7, besides asking for
   the whole suite.
 
-  **How far to trust it.** Measured on merges of two products that it was not tuned on, against a careful reading by hand:
+  **How far to trust it.** These numbers were read before the last two fixes of this version (an edit that only adds a name to a file's exports; names in the same file), which is not yet measured itself. Twenty merges of two products that it had not been tried on were read by hand, in two steps: first without the tool's answer, then judging every answer that only one of the two gave.
 
   | | This plugin | A second product | Both |
   | :-- | :-- | :-- | :-- |
-  | What a change altered, found | 20 of 20 | 14 of 15 | 34 of 35, about 97 in 100 |
-  | What it could break one step away, found | 43 of 55 | 16 of 18 | 59 of 73, about 4 in 5 |
-  | Named, and beyond what the reader found | 44 of 117, about 4 in 10 | 9 of 46, about 2 in 10 | 53 of 163 |
+  | Edited on purpose, named | 50 of 50 | 18 of 18 | 68 of 68 |
+  | Named as changed beyond those (only touched, or not changed) | 19 | 16 | 35 |
+  | Real ties one step away, named anywhere in the answer | 54 of 55 | 35 of 37 | 89 of 92, 28 of them under "Changed" |
+  | Names given one step away that are real | 36 of 84 | 25 of 51 | 61 of 135 |
 
-  In this plugin, one step away, it found 29 of 36 ties by a call, 5 of 8 by shared data, 6 of 8 in the same file and 3 of
-  3 through a service. So about one in five of what a change could break is not named, and an answer that names nothing
-  never means that nothing is affected. The command ends with these numbers.
+  So it misses little, and more than half of what it names one step away does not rest on the change. "Uses it, one step"
+  is a list to look at: tell nobody from it that something is affected, and no gate rests on it. About half of the names that
+  are not real come from code that is reached and behaves the same after the edit, which no rule can tell. An answer that
+  names nothing never means that nothing is affected. The command ends with these numbers.
 
   A diff is read with the list at its base, so that a change cannot take a file out of its own answer; what the change adds
   is read with the list at its head. The answer names both commits.
-- **`map.js relations`** says which capability rests on which, one step, and how many use each shared file.
+- **`map.js relations`** says which capability rests on which, one step, and how many use each shared file. It names the
+  widely shared data too, a line each, with all who use it under `--all`.
 - **`map.js retire --by-capability <id>`** says what taking a capability out comes to, at a named commit. One rule: a file
   is held only by **running code of something that stays**. Its own files and tests do not hold it, and neither does a
-  text, a test or a list that only names it: each of those is a line to edit. The head of a role, an agent or a skill is
+  text, a test or a list that only names it: each of those is a line to edit. In a file of settings (JSON, YAML, TOML)
+  what is told to people is no use: a keyword, a tag, a name, a title, a description. A name under any other key is one, a
+  bare word too (`"handler": "bake_bread"`), as a program may open the file by it. A `.txt` that builds or installs (`CMakeLists.txt`, `requirements.txt`) counts as
+  code, and so does a file without an ending that starts with `#!`, whatever it is called (`INSTALL`). In any other `.txt` a path or a name with its ending is a use unless it stands in a sentence. The head of a role, an agent or a skill is
   read by a program, so a file it names there (`composes: agents/x.md`) is held. It answers in five parts:
   - **A. Goes.** Its files and tests that no such code is seen to use, and functions on shared ground that only they use.
     Beside each file stands what to look at before deleting: that something loads it by its place, that somebody may start
@@ -1077,7 +1117,10 @@ is one knot, every change then reaches the same features. The map by capability 
   - **C. Breaks if it goes.** The capabilities whose code uses it, with file and line, one step; then its files and
     functions that stay until that code is changed, with the lines to edit should they go too.
   - **D. Told once, not as users.** Plans, stories, reviews and the glossary that name it, counted. A plan that still has
-    unfinished stories and says in a table of files that it changes one of these stands out by name.
+    unfinished stories and says in a table of files that it changes one of these stands out by name. Then every document
+    that names one of its commands, by file and line, also where the file the command starts stays: `/<plugin>:<skill>`, or
+    a program of its own (`x.js`; `x.js <word>` where only that part of the program is its). The texts people and agents
+    work from come first (the README, the reference, roles, skills), then the plans, stories and reviews.
   - **E. Not seen.** What the search does not cover, and lines that tell of the capability with no name to find.
 
   A name counts as this file's where its path says so, where no other file has that name, or where it stands in a list of
