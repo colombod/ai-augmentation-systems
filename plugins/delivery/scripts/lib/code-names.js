@@ -284,6 +284,21 @@ function inFile(an) {
   }
   return an.names;
 }
+// Whether `this` at an index of a member's code is that of its class. A method or a getter of an object written inside it, or
+// a function, has its own; an arrow function, a block and the object itself do not. In doubt, false
+function thisIsOwn(code, index) {
+  if (/\bfunction\b/.test(code)) return false;
+  const open = []; for (let i = 0; i < index; i++) if ('([{'.includes(code[i])) open.push(i); else if (')]}'.includes(code[i])) open.pop();
+  return open.every((i, n) => {
+    if (code[i] !== '{' || !n) return true; // the first is the member's own body
+    const before = code.slice(0, i).trimEnd();
+    if (/(?:=>|[(=:,[?|&;{}]|\b(?:return|default|else|try|do|finally))$/.test(before)) return true;
+    if (!before.endsWith(')')) return false;
+    let d = 0; let k = before.length - 1; for (; k >= 0; k--) if (before[k] === ')') d++; else if (before[k] === '(' && !--d) break;
+    return /(?:^|[^\w$.])(?:if|for|for\s+await|while|switch|catch)\s*$/.test(before.slice(0, k));
+  });
+}
+
 function callsInFile(an, u) {
   if (u.calls) return u.calls;
   const names = inFile(an); const out = new Set();
@@ -295,7 +310,12 @@ function callsInFile(an, u) {
     if (!an.given) { an.given = new Map(); for (const x of an.units) if (x.kind === 'other') { const w = (/^([\w$]+)\s*[.[]/.exec(x.code) || [])[1]; if (w) { if (!an.given.has(w)) an.given.set(w, []); an.given.get(w).push(x); } } }
     for (const n of u.names) for (const s of an.given.get(n) || []) for (const w of s.words) for (const x of names.get(w) || []) if (x !== u && !x.imports) out.add(x);
   }
-  for (const m of u.code.matchAll(/(?:\bthis\s*\.\s*(#?[\w$]+)|(#[A-Za-z_$][\w$]*))/g)) for (const x of an.members.get(m[1] || m[2]) || []) if (x !== u) out.add(x);
+  for (const m of u.code.matchAll(/(?:\bthis\s*\.\s*(#?[\w$]+)|(#[A-Za-z_$][\w$]*))/g)) {
+    // `this` in a class is that class: its own member, or that of a class that extends another. Where it has none of that
+    // name, or the function holds another that may have a `this` of its own, anybody's
+    const l = an.members.get(m[1] || m[2]) || []; const cls = u.kind === 'member' ? u.parent.name : u.names[0]; const own = m[1] && !m[1].startsWith('#') && (/\.\s*(?:call|apply|bind)\b/.test(u.code) || !thisIsOwn(u.code, m.index)) ? [] : l.filter((x) => x.parent.name === cls);
+    for (const x of own.length ? l.filter((y) => own.includes(y) || /\bextends\b/.test(y.parent.code)) : l) if (x !== u) out.add(x);
+  }
   u.calls = out;
   return out;
 }
@@ -354,11 +374,56 @@ function growth(an, from) {
 // what each local name of a file stands for, over all its import statements
 const importsIn = (an) => new Map(an.units.flatMap((u) => (u.imports ? [...u.imports] : [])));
 
+// What the exports of a file say, in order: [{ id, key, to }]; key and to only for a plain name, x or k: x or exports.k = x
+// or x as k, given out from the file itself. id tells an entry from every other, with how it stands there
+function given(an) {
+  const out = []; const plain = (how, key, to) => out.push({ id: `${how} ${key}: ${to}`, how, key, to });
+  for (const r of an.regions) if (r.kind === 'exports') {
+    const a = an.at[r.start - 1]; const code = an.code.slice(a, an.at[r.end]); const tidy = (x, y) => an.text.slice(x, y).replace(/\s+/g, ' ').trim(); let x;
+    const list = /^module\.exports\s*=\s*\{/.exec(code) || /^export\s*\{(?=[^}]*\}\s*;?\s*$)/.exec(code);
+    if (list) {
+      const how = list[0].replace(/\s+/g, ''); out.push({ id: how });
+      for (const [p, q] of parts(an.code, a + list[0].length, a + code.lastIndexOf('}'))) {
+        const c = an.code.slice(p, q).trim(); const m = how[0] === 'm' ? /^([\w$]+)(?:\s*:\s*([\w$]+))?$/.exec(c) : /^([\w$]+)(?:\s+as\s+([\w$]+))?$/.exec(c);
+        if (!m) out.push({ id: `${how} ${tidy(p, q)}` }); else if (how[0] === 'm') plain(how, m[1], m[2] || m[1]); else plain(how, m[2] || m[1], m[1]);
+      }
+    } else if ((x = /^(?:module\.)?exports\.([\w$]+)\s*=\s*([\w$]+)\s*;?\s*$/.exec(code))) plain('.', x[1], x[2]);
+    else out.push({ id: tidy(a, an.at[r.end]) });
+  }
+  return out;
+}
+// The names a change only adds to what a file gives out: a Set, empty where it says the same or the same in another order.
+// null where the change is any other: a name taken off or standing for something else, another source, a type for a
+// value, a list that takes in another whole (...x), a name it gave out before in any form, a name for something that did not stand in the file before
+const ODD = /^(?:__proto__|__esModule|default|then)$/;
+function onlyAdded(A, B) {
+  const [a, b] = [given(A), given(B)]; const ids = (l) => l.map((x) => x.id);
+  if (ids(a).join('\n') === ids(b).join('\n')) return new Set();
+  const was = new Set(ids(a)); const is = new Set(ids(b)); const all = [...a, ...b];
+  if (was.size !== a.length || is.size !== b.length || all.some((x) => /^\S+ \.\.\./.test(x.id)) || a.some((x) => !is.has(x.id))) return null;
+  const added = b.filter((x) => !was.has(x.id)); const keys = b.filter((x) => x.key).map((x) => x.key);
+  const stands = (an, n) => (inFile(an).get(n) || []).some((u) => u.kind === 'decl');
+  if (new Set(keys).size !== keys.length || added.some((x) => !x.key || A.exports.has(x.key) || ODD.test(x.key) || !stands(A, x.to) || !stands(B, x.to))) return null;
+  // in another order only where every entry is a plain name, all given out in one way
+  const kept = ids(b).filter((x) => was.has(x)).join('\n') === ids(a).join('\n');
+  return kept || (all.every((x) => x.key || x.id === all[0].id) && new Set(all.filter((x) => x.key).map((x) => x.how)).size === 1) ? new Set(added.map((x) => x.key)) : null;
+}
+
+// whether the exports changed in a way that no name of them tells: what they pass on from another file, or the place of a
+// whole one (...x) among them
+function hidden(A, B) {
+  const [a, b] = [A, B].map((an) => given(an).map((x) => x.id)); const pass = (l) => l.filter((x) => /^export\s*(?:type\s*)?[{*].*\bfrom\b/.test(x)).join('\n');
+  const both = (l, m) => l.filter((x) => m.includes(x)).join('\n');
+  return pass(a) !== pass(b) || (a.some((x) => /^\S+ \.\.\./.test(x)) && both(a, b) !== both(b, a));
+}
+
 // What a change of one file changed: { units (those whose own code changed), reached (they and the units of the file
 // that use them), exported (the exported names that stand for any of these), known (all exported names), load (something
-// that runs when the file is loaded changed: whoever loads it) }; null when it cannot be told. No unit: only comments changed. A name brought in from elsewhere than before counts as changed; one
+// that runs when the file is loaded changed: whoever loads it), added (its exports gained names, and nothing else of them
+// changed) }; null when it cannot be told. No unit: only comments changed. A name brought in from elsewhere than before counts as changed; one
 // that only came or went does not, as the code that uses it is changed itself.
-function changedUnits(A, B, ranges) {
+// adds: whether a name that is only added may count as no change
+function changedUnits(A, B, ranges, adds = true) {
   if (!A || !B) return null;
   const units = new Map(); const reached = new Map(); const exported = new Set(); const side = new Map(); let load = false;
   const from = [importsIn(A), importsIn(B)];
@@ -374,14 +439,26 @@ function changedUnits(A, B, ranges) {
     for (const u of all) if (u.kind !== 'exports') { reached.set(u.name, u); side.set(u, an); }
     for (const n of exportsOf(an, all)) exported.add(n);
   }
-  // an entry of the export list that came, went or stands for something else
+  // an entry of the export list that came, went or stands for something else. A name that is only added for what stood in
+  // the file before changes nothing. Any other change of the list that no entry tells is one of the whole file
+  const more = onlyAdded(A, B); const plus = more && more.size && !adds ? null : more; let told = false;
   for (const n of new Set([...A.exports.keys(), ...B.exports.keys()])) {
     const x = A.exports.get(n); const y = B.exports.get(n);
     if (n === null && (!x || !y || x.raw !== y.raw)) return null; // what is passed on whole (...x, export *)
-    if (n !== null && (!x || !y)) exported.add(n);
-    else if (n !== null && x.raw !== y.raw && !(x.decl && y.decl)) exported.add(n);
+    if (n === null || (plus && plus.has(n)) || (x && y && (x.raw === y.raw || (x.decl && y.decl)))) continue;
+    exported.add(n); told = true;
   }
-  return { units: [...units.values()], reached: [...reached.values()], side, exported, load, known: new Set([...A.exports.keys(), ...B.exports.keys()].filter((n) => n !== null)) };
+  if (!plus && (!told || hidden(A, B))) return null;
+  return { units: [...units.values()], reached: [...reached.values()], side, exported, load, added: plus && plus.size > 0, known: new Set([...A.exports.keys(), ...B.exports.keys()].filter((n) => n !== null)) };
+}
+
+// The same for functions that are only named, with no diff: what a change of these would be, or null where the file has
+// none of them
+function namedUnits(an, isIt) {
+  const hit = new Set(an ? an.units.filter((u) => u.kind !== 'exports' && !u.imports && u.names.some(isIt)) : []);
+  if (!hit.size) return null;
+  const all = growth(an, hit); const reached = [...all].filter((u) => u.kind !== 'exports');
+  return { units: [...hit], reached, side: new Map(reached.map((u) => [u, an])), exported: new Set(exportsOf(an, all)), load: changesLoad(an, hit), known: new Set([...an.exports.keys()].filter((n) => n !== null)) };
 }
 
 // the exported names that stand for any of these units. A member of a class is reached through whoever holds the object,
@@ -414,6 +491,16 @@ function loadsOf(an) {
   if (!an.loads) an.loads = [/\b(require|import)\s*\(\s*['"]([^'"]+)['"]\s*\)/g, IMPORTS].map((re) => [...an.text.matchAll(re)].filter((x) => real(x.index)));
   return an.loads;
 }
+// whether a file goes through all that the module gives out: Object.values(M), { ...M }, for (const k in M)
+function walksAll(an, isIt) {
+  const names = []; const all = String.raw`(?:\bObject\s*\.\s*(?:keys|values|entries|assign|getOwnPropertyNames)\s*\((?:[^()]*,)?|\bReflect\s*\.\s*ownKeys\s*\(|\.\.\.|\bin)\s*`;
+  for (const x of loadsOf(an).flat()) if (isIt(x[3] || x[2])) {
+    const before = an.code.slice(Math.max(0, x.index - 200), x.index); if (new RegExp(`${all}$`).test(before)) return true;
+    const n = /\b(?:const|let|var)\s+([\w$]+)\s*=\s*$/.exec(before) || (x[3] && /(?:\*\s*as\s+)?([\w$]+)\s*$/.exec(x[2].replace(/\bfrom\s*$/, ''))); if (n) names.push(n[1]);
+  }
+  return names.some((n) => new RegExp(`${all}${n.replace(/\$/g, '\\$')}(?![\\w$]|\\s*\\??[.([])`).test(an.code));
+}
+
 // Which units of a file use which names of the module that `isIt(spec)` recognises: Map(unit -> Set of names, or null
 // where it cannot be told). Null in place of the map: the file cannot be read at all, or is tied some other way.
 function usersIn(an, isIt) {
@@ -476,4 +563,4 @@ function usersIn(an, isIt) {
   return found ? out : null;
 }
 
-module.exports = { mask, analyse, changedUnits, usersIn, reachOf, callsInFile, standsFor, behind, unitAt, lineAt, readersOf };
+module.exports = { mask, analyse, changedUnits, namedUnits, usersIn, walksAll, reachOf, callsInFile, thisIsOwn, standsFor, behind, unitAt, lineAt, readersOf };

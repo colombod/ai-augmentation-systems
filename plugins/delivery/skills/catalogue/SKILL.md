@@ -34,7 +34,7 @@ them, and say that this is how they were found.
 2. Look for evidence of use in the product's own logs. The map shows structure, never use. With no
    logs, say use is unknown; do not read a quiet history as non-use.
 3. For a candidate to prune, run `node ${CLAUDE_PLUGIN_ROOT}/scripts/map.js retire --by-capability <id>` for what would
-   have no user left without it, what is still used and by whom, and what would break. Without a list of capabilities
+   go with it, the lines to edit, what would break and through which line, and any open plan that changes it. Without a list of capabilities
    (it says so), `map.js retire <feature-id>` answers by file.
 4. Put the candidates to the owner once, each with its evidence and a recommendation: keep, prune or
    find out. Pruning is the owner's decision, recorded (`/delivery:decision`), and never automatic.
