@@ -116,6 +116,12 @@ function reads(an, c, b) {
   const at = imported(c.on ? c.on.split('.')[0] : c.name); if (at ? !FROM_FS.test(at) : !c.on) return false;
   if (c.on && !/^(?:fs|fsp|fs\.promises)\.$/.test(c.on)) return false;
   const name = c.on ? c.name : at.slice(at.indexOf('#') + 1); if (!c.first || !ONLY_READS.test(name)) return false;
+  if (/^c/.test(name)) { // what it is asked for beside where to: a filter is called with the path
+    const end = closing(code, c.open); const cuts = []; let d = 0;
+    for (let k = b; k < end; k++) if ('([{'.includes(code[k])) d++; else if (')]}'.includes(code[k])) d--; else if (!d && code[k] === ',') cuts.push(k);
+    const more = cuts.length > 1 ? text.slice(cuts[1] + 1, end).trim().replace(/,$/, '') : '';
+    return !/^\s*\.\.\./.test(code.slice(cuts.length ? cuts[0] + 1 : end, end)) && /^(?:\d*|\{\s*(?:\w+\s*:\s*(?:true|false|\d+|(['"])[\w-]*\1)\s*(?:,\s*|(?=\})))*\})$/.test(more);
+  }
   if (!/^read/.test(name)) return true;
   const end = closing(code, c.open); const m = /^\s*,\s*/.exec(code.slice(b, end)); if (!m || b + m[0].length >= end) return true;
   const i = b + m[0].length; const more = code.slice(i, end);
@@ -139,6 +145,35 @@ function usesOnlyRead(an, name, from, to, depth = 0, declared = -1) {
     .filter((a) => !(declared >= 0 && a > declared && /^const\s+$/.test(an.code.slice(declared, a))));
   return uses.length > 0 && uses.every((a) => onlyRead(an, a, a + name.length, from, to, depth));
 }
+// Whether the code at i runs only when a function is called
+function inFunction(an, i) {
+  const { code } = an; const u = N.unitAt(an, N.lineAt(an, i)); if (!u) return false;
+  if (u.parent && ['local', 'command', 'entry'].includes(u.kind)) return true;
+  let past = false; // behind a comma or a semicolon an arrow before it is another one's
+  for (let k = i - 1, d = 0; k >= an.at[u.start - 1]; k--) {
+    if (')]}'.includes(code[k])) d++;
+    else if ('([{'.includes(code[k])) {
+      if (d) { d--; continue; }
+      past = false; if (code[k] !== '{') continue;
+      const before = code.slice(Math.max(0, k - 300), k).replace(/\)\s*:[^(){};=]*$/, ')').trimEnd(); if (before.endsWith('=>')) return true;
+      if (!before.endsWith(')')) continue;
+      let y = before.length - 1; for (let n = 0; y >= 0; y--) if (before[y] === ')') n++; else if (before[y] === '(' && !--n) break;
+      if (!/(?:^|[^\w$.])(?:if|for|while|switch|catch|with|await)\s*$/.test(before.slice(0, Math.max(0, y)))) return true;
+    } else if (!d && (code[k] === ',' || code[k] === ';')) past = true;
+    else if (!d && !past && code[k] === '>' && code[k - 1] === '=') return true;
+  }
+  return false;
+}
+// Whether a constant at the top of a file is used there outside any function, by more than its name in the exports: what is
+// made of it, LOG = path.join(DIR, 'log'), in a constant, a class, a record or a variable set later, carries its path too
+function handedOn(an, h) {
+  const n = h.name.replace(/\$/g, '\\$');
+  return [...an.code.matchAll(new RegExp(`(?<![\\w$.])${n}(?![\\w$])`, 'g'))].some(({ index: i }) => {
+    if ((i > h.start && /^const\s+$/.test(an.code.slice(h.start, i))) || inFunction(an, i)) return false;
+    const u = N.unitAt(an, N.lineAt(an, i));
+    return !(u && u.kind === 'exports' && /(?:[{,]|exports\s*\.\s*[\w$]+\s*=)\s*$/.test(an.code.slice(0, i).slice(-200)) && /^\s*[,};]/.test(an.code.slice(i + h.name.length, i + h.name.length + 50)));
+  });
+}
 // What a function does with a path: as dirOf, and 'read' where it writes, but is seen only to read this one. at: where
 // the path stands in the file, in the function or in a constant outside of it; none: it cannot be followed
 function dirAt(an, u, { at = null } = {}) {
@@ -147,9 +182,7 @@ function dirAt(an, u, { at = null } = {}) {
   const from = an.at[home.start - 1]; const to = an.at[home.end] ?? an.code.length;
   if (at[0] >= from && at[0] < to) return onlyRead(an, at[0], at[1], from, to) ? 'read' : dir;
   const h = holder(an, at[0], at[1], 0);
-  // another constant made of it, LOG = path.join(DIR, 'log'), carries it too
-  const made = h && an.units.some((w) => w.kind === 'decl' && !w.imports && !/\bfunction\b|=>|\bclass\b/.test(w.code) && !w.names.includes(h.name) && new RegExp(`(?<![\\w$.])${h.name.replace(/\$/g, '\\$')}(?![\\w$])`).test(w.code));
-  return h && !made && usesOnlyRead(an, h.name, from, to) ? 'read' : dir;
+  return h && !handedOn(an, h) && usesOnlyRead(an, h.name, from, to) ? 'read' : dir;
 }
 
 // The data each unit of a file names: Map(unit -> [{ key, line, dir }]). A constant's names are those of the functions
