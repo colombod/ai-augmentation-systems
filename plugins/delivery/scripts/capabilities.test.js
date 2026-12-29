@@ -682,14 +682,14 @@ const KEYS = (more = {}) => ({ '.claude-plugin/plugin.json': '{"name":"shop"}', 
 const taken = (more) => json(repo(KEYS(more)).dir, 'retire', '--by-capability', 'bread');
 const heldOf = (more) => Object.fromEntries(taken(more).held.map((x) => [x.file, x.users.map((u) => `${u.file}:${u.line}`)]));
 
-test('a word in a manifest holds no file: a keyword, a description or any bare word; a path, a command or a call by name does', () => {
+test('a word in a manifest that tells people of the product holds no file: a keyword, a description, a name; a word under any other key does', () => {
   const T = 'templates/bread.md'; const S = 'skills/bread/SKILL.md';
   const words = {
     keywords: { '.claude-plugin/plugin.json': '{\n "name": "shop",\n "keywords": [\n  "milk",\n  "bread",\n  "eggs"\n ]\n}' },
     'keywords of a market': { '.claude-plugin/marketplace.json': '{"plugins": [{"name": "shop", "tags": ["x"], "keywords": ["milk", "bread"]}]}' },
     'a description, with the ending and a path': { '.claude-plugin/plugin.json': '{"name": "shop", "description": "packs templates/bread.md, as bread.md says"}' },
     'a name': { 'package.json': '{"name": "bread"}' },
-    'a bare word in a list': { 'package.json': '{"config": {"sold": ["milk", "bread"]}}' },
+    'a list of categories': { 'package.json': '{"config": {"categories": ["milk", "bread"]}}' },
     'a manifest in TOML': { 'pyproject.toml': '[project]\nkeywords = [\n  "milk", "bread", "bread.md",\n]\ndescription = "bread.md"\n' },
     'a manifest in YAML': { 'plugin.yaml': 'keywords:\n  - "bread.md"\n  - milk\ndescription: >\n  bread.md\n' },
   };
@@ -699,9 +699,14 @@ test('a word in a manifest holds no file: a keyword, a description or any bare w
     'a path': [{ '.claude-plugin/plugin.json': '{"name": "shop",\n "skills": ["./skills/bread"]}' }, S, '.claude-plugin/plugin.json:2'],
     'a skill called by its name': [{ '.claude/settings.json': '{"hooks": {"Stop": [{"command": "claude -p /shop:bread"}]}}' }, S, '.claude/settings.json:1'],
     'a key that calls': [{ '.claude/settings.json': '{"skills": ["milk", "bread", "eggs"]}' }, S, '.claude/settings.json:1'],
+    'a bare word in a list': [{ 'package.json': '{"config":\n {"sold": ["milk", "bread"]}}' }, S, 'package.json:2'],
     'a step of a flow': [{ 'ci.yml': 'jobs:\n  a:\n    name: the till\n    run: node scripts/till.js\n' }, 'scripts/till.js', 'ci.yml:4'],
   };
   for (const [what, [more, file, by]] of Object.entries(uses)) assert.deepEqual(heldOf(more)[file], [by], what);
+  // a program that loads a handler by the name its settings give: the line of the settings holds it
+  const H = 'skills/bread/bake_bread.js'; const more = { [H]: 'module.exports = 1;\n', 'src/run.js': `const c = ${REQ}('./settings.js');\nmodule.exports = ${REQ}(\`../skills/bread/\${c.handler}.js\`);\n` };
+  for (const [f, text, line] of [['config.toml', '[oven]\nhandler = "bake_bread"\n', 2], ['package.json', '{"config":{"handler":"bake_bread"}}', 1], ['config.yaml', 'oven:\n  handler: "bake_bread"\n', 2]]) assert.ok((heldOf({ ...more, [f]: text })[H] || []).includes(`${f}:${line}`), f);
+  assert.ok(!(heldOf({ ...more, 'config.toml': 'description = "bake_bread"\n' })[H] || []).some((x) => x.startsWith('config.toml')));
 });
 
 test('a file that only a keyword, a text, a test or the capability itself names goes with it', () => {
