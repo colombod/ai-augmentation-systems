@@ -164,8 +164,8 @@ test('impact by capability: the certain, the possible and what was not seen, in 
   // it closes with what it never reads, how often it was right, and that an empty answer is no all-clear
   const [never, measured, nothing] = out.trimEnd().split('\n').slice(-3);
   assert.match(never, /never read: sessions, hooks and programs/);
-  assert.match(measured, /all 68 capabilities.*of the 92 real ties one step away it named 89, 28 of them under "Changed".*of the 135 names it gave one step away 61 were real/);
-  assert.match(measured, /^\s*these numbers were read before the last two fixes of this version, which is not yet measured itself\./);
+  assert.match(measured, /68 of 68, then 64 of 64.*33 of 103, then 16 of 80.*2 of the 103 were not changed.*62 of 65 real ties were found and 49 of 96 names were real.*15 of 17 and 7 of 21.*read with its capability list as it stood before 0\.65\.127/);
+  assert.doesNotMatch(measured, /not yet measured/);
   assert.match(measured, /a list to look at: tell nobody from it that something is affected/);
   assert.match(nothing, /names nothing never means that nothing is affected/);
   const r = json(fx.dir, ...args);
@@ -556,6 +556,158 @@ test('a class and a server of named tools: each method and each tool is its own'
   assert.deepEqual(go({ 'src/tools.ts': (t) => t.replace('return one()', 'return one() + 1') }), [['app'], []]);
 });
 
+test('a method of one class is not the method of that name of another, where the class can be told', () => {
+  const STORE = "export class Rows {\n  readonly #q: any;\n  all() {\n    return 1;\n  }\n  rows(x: string) {\n    return this.#q.all(x);\n  }\n}\nexport class Marks {\n  readonly #q: any;\n  rows(x: string) {\n    return this.#q.get(x);\n  }\n}\nexport class Old extends Rows {}\n";
+  const go = (user, change = (t) => t.replace('q.get(x)', 'q.get(x, 1)')) => { const r = touch(repo({ ...FILES(), 'src/store.ts': STORE, 'src/user.ts': user, '.delivery/features.json': JSON.stringify({ capabilities: [{ id: 'user', name: 'U', anchors: ['src/user.ts'] }], shared: { anchors: ['src/store.ts'] }, none: ['.delivery/**', 'elsewhere/**', 'shop/**'] }) }), { 'src/store.ts': change }); return ids(r.restsOn); };
+  const FROM = "import { Rows, Marks, Old } from './store.js';\n"; const inClass = (field, call) => `${FROM}export class Look {\n  ${field}\n  see() {\n    return ${call};\n  }\n}\n`;
+  const rows = (t) => t.replace('q.all(x)', 'q.all(x, 1)');
+  for (const [what, user] of [
+    ['made there', `${FROM}export function see() {\n  const r = new Rows();\n  return r.rows('a');\n}\n`], ['handed in', `${FROM}export function see(r: Rows) {\n  return r.rows('a');\n}\n`], ['handed in, by a type in the call', `${FROM}export const see = (x: string, r: Rows) => {\n  return r.rows<string>(x);\n};\n`],
+  ]) assert.deepEqual([go(user), go(user, rows)], [[], ['user']], what);
+  // a property of the class that declares its class, called on `this` in that class
+  const made = (list, body = "return this.r.rows('a');") => `${FROM}export class Look {\n  constructor(${list}) {}\n  see() {\n    ${body}\n  }\n}\n`;
+  for (const [what, user] of [
+    ['a private field', inClass('readonly #r: Rows;', "this.#r.rows('a')")], ['a field', inClass('private readonly r: Rows;', "this.r.rows<string>('a')")], ['a field with a value', inClass('#r: Rows = new Rows();', "this.#r.rows('a')")],
+    ['a parameter that is a property', made('private readonly r: Rows')], ['the same, among others', made('\n    x: string,\n    protected r: Rows,\n    readonly y = 1,\n  ')],
+  ]) assert.deepEqual([go(user), go(user, rows)], [[], ['user']], what);
+  for (const [what, user] of [
+    ['no type', inClass('readonly #r = make();', "this.#r.rows('a')")], ['no type, made there', inClass('readonly #r = new Rows();', "this.#r.rows('a')")], ['an interface', `${inClass('readonly #r: Shelf;', "this.#r.rows('a')")}interface Shelf {\n  rows(x: string): string;\n}\n`], ['a union', inClass('readonly #r: Rows | Marks;', "this.#r.rows('a')")], ['a union on two lines', inClass('readonly #r: Rows\n    | Marks;', "this.#r.rows('a')")], ['a part of it', inClass("readonly #r: Pick<Rows, 'rows'>;", "this.#r.rows('a')")],
+    ['a parameter that is no property', made('r: Rows')], ['a parameter that is a property, a union', made('private r: Rows | Marks')], ['a property of something else', inClass('r: Rows;', "this.other.r.rows('a')")], ['of another object', inClass('r: Rows;', "other.r.rows('a')")], ['a `this` of its own', made('private r: Rows', "return function () { return this.r.rows('a'); };")],
+    ['the type in another class', `${inClass('r;', "this.r.rows('a')")}export class Next {\n  r: Rows;\n}\n`], ['by both', `${FROM}export class Look {\n  r: Rows;\n  m;\n  see() {\n    return [this.r.rows('a'), this.m.rows('a')];\n  }\n}\n`],
+  ]) assert.deepEqual(go(user), ['user'], what);
+  // where it cannot be told, or could be either, whoever calls a method of that name uses it
+  for (const [what, user] of [
+    ['a constant of the file', `${FROM}const r = new Rows();\nexport function see() {\n  return r.rows('a');\n}\n`], ['a part of it', `${FROM}export function see(r: Pick<Rows, 'rows'>) {\n  return r?.rows('a');\n}\n`],
+    ['no type', `${FROM}export function see(r) {\n  return r.rows('a');\n}\n`], ['made by a call', `${FROM}export function see() {\n  return make().rows('a');\n}\n`], ['another type', `${FROM}export function see(r: Shelf) {\n  return r.rows('a');\n}\n`], ['one of two', `${FROM}export function see(r: Rows | Marks) {\n  return r.rows('a');\n}\n`],
+    ['the name twice', `${FROM}export function a(r: Rows) {\n  return r.x;\n}\nexport function see(r: Marks) {\n  return r.rows('a');\n}\n`], ['by both', `${FROM}export function see(r: Rows, m) {\n  return [r.rows('a'), m.rows('a')];\n}\n`], ['of a class that takes it over', `${FROM}export function see(r: Old) {\n  return r.rows('a');\n}\n`], ['by its name in quotes', `${FROM}export function see(r: Marks) {\n  return r.rows;\n}\n`],
+  ]) assert.deepEqual(go(user), ['user'], what);
+  // a long comment is read in no time: a pattern once took minutes on one
+  const [slow, t0] = [`${FROM}export function a(r: Rows) {\n  /* ${'x '.repeat(4000)}*/\n  return r.rows('a');\n}\n`, Date.now()];
+  assert.deepEqual([go(slow), go(slow, rows)], [[], ['user']]);
+  assert.ok(Date.now() - t0 < 20000);
+  // a class that extends another may stand under the other's type, and be what its `this` calls
+  const under = STORE.replace('class Old extends Rows {}', 'class Old extends Rows {\n  rows(x: string) {\n    return this.last(x);\n  }\n  last(x: string) {\n    return x;\n  }\n}').replace('  readonly #q: any;', '  readonly #q: any;\n  last(x: string) {\n    return x + 1;\n  }\n  see(x: string) {\n    return this.last(x);\n  }');
+  const deep = (user) => { const r = touch(repo({ ...FILES(), 'src/store.ts': under, 'src/user.ts': user, '.delivery/features.json': JSON.stringify({ capabilities: [{ id: 'user', name: 'U', anchors: ['src/user.ts'] }], shared: { anchors: ['src/store.ts'] }, none: ['.delivery/**', 'elsewhere/**', 'shop/**'] }) }), { 'src/store.ts': (t) => t.replace('return x;', 'return x + 2;') }); return ids(r.restsOn); };
+  assert.deepEqual([deep(`${FROM}export function a(r: Rows) {\n  return r.rows('a');\n}\n`), deep(`${FROM}export function a(r: Rows) {\n  return r.see('a');\n}\n`)], [['user'], ['user']]);
+});
+
+test('whose object a method is called on, in doubt: any class with a method of that name', () => {
+  const M = 'class LogReader {\n  rows() { return 1; }\n}\nclass DayStore {\n  rows() { return 2; }\n}\nmodule.exports = { LogReader, DayStore };\n';
+  const go = (user) => ids(touch(repo({ ...FILES(), 'src/marks.js': M, 'src/user.js': `const { LogReader, DayStore } = ${REQ}('./marks.js');\n${user}`, '.delivery/features.json': JSON.stringify({ capabilities: [{ id: 'm', name: 'M', anchors: ['src/marks.js'] }, { id: 'user', name: 'U', anchors: ['src/user.js'] }], none: ['.delivery/**', 'elsewhere/**', 'shop/**'] }) }), { 'src/marks.js': (t) => t.replace('return 1', 'return 9') }).restsOn).includes('user');
+  for (const [what, want, user] of [
+    ['made there', false, 'function use() {\n  const r = new DayStore();\n  return r.rows();\n}\n'], ['made there, the one changed', true, 'function use() {\n  const r = new LogReader();\n  return r.rows();\n}\n'],
+    ['an arrow function with a name of its own', true, 'const s = new DayStore();\nfunction all(list) {\n  return list.map(s => s.rows());\n}\n'], ['the same, both in one', true, 'function all(list) {\n  const s = new DayStore();\n  return list.map((s) => s.rows());\n}\n'],
+    ['a loop', true, 'const r = new DayStore();\nfunction all(list) {\n  for (const r of list) r.rows();\n}\n'], ['taken out of a record', true, 'const store = new DayStore();\nfunction all(deps) {\n  const { store } = deps;\n  return store.rows();\n}\n'],
+    ['a property of that name', true, 'function all(deps) {\n  const store = new DayStore();\n  store.rows();\n  return deps.store.rows();\n}\n'], ['a block further in', true, 'const r = new LogReader();\nfunction all(x) {\n  if (x) {\n    const r = new DayStore();\n    r.rows();\n  }\n  return r.rows();\n}\n'],
+    ['one of two', true, 'function all(x) {\n  const r = x || new DayStore();\n  return r.rows();\n}\n'], ['given another value', true, 'function all(x) {\n  let r = new DayStore();\n  if (x) r = x.reader;\n  return r.rows();\n}\n'], ['handed in', true, 'const r = new DayStore();\nfunction all(r) {\n  return r.rows();\n}\n'],
+    ['the class by another name', true, `const { LogReader: Day } = ${REQ}('./marks.js');\nfunction all() {\n  const DayStore = Day;\n  const r = new DayStore();\n  return r.rows();\n}\n`],
+  ]) assert.equal(go(user), want, what);
+});
+
+test('a declared class tells whose method is called only where no object of the changed class can stand there', () => {
+  const HEAD = "import { LogReader, DayStore } from './marks.js';\n"; const SAVE = '  save() {\n    return 3;\n  }\n';
+  // the changed class, LogReader, has no save, so that alone keeps it out
+  const go = (user, { head = '', more = '', save = SAVE, files = {} } = {}) => ids(touch(repo({ ...FILES(), 'src/marks.ts': `export class LogReader${head} {\n  rows() {\n    return 1;\n  }\n${more}}\nexport class DayStore {\n  rows() {\n    return 2;\n  }\n${save}}\n`, 'src/user.ts': HEAD + user, ...files, '.delivery/features.json': JSON.stringify({ capabilities: [{ id: 'm', name: 'M', anchors: ['src/marks.ts'] }, { id: 'user', name: 'U', anchors: ['src/user.ts'] }], none: ['.delivery/**', 'elsewhere/**', 'shop/**', 'src/sub.ts'] }) }), { 'src/marks.ts': (x) => x.replace('return 1', 'return 9') }).restsOn).includes('user');
+  const PROP = 'export class V {\n  constructor(private readonly store: DayStore) {}\n  total() {\n    return this.store.rows();\n  }\n}\n'; const PARAM = 'export function total(store: DayStore) {\n  return store.rows();\n}\n';
+  const MADE = 'export function total() {\n  const s = new DayStore();\n  return s.rows();\n}\n'; const field = (rest, first = 'private store: DayStore = new DayStore();') => `export class V {\n  ${first}\n${rest}\n  total() {\n    return this.store.rows();\n  }\n}\n`;
+  const view = (body, first = 'private store: DayStore = new DayStore();') => `export class V {\n  ${first}\n  view() {\n    ${body}\n  }\n}\n`;
+  for (const [what, user, o] of [
+    ['a property', PROP], ['a parameter', PARAM], ['made there, though of one shape', MADE, { save: '' }], ['a field, set again to one of the class', field('  reset() {\n    this.store = new DayStore();\n  }')], ['set from a parameter of the class', field('  constructor(x: number, s: DayStore) {\n    this.store = s;\n  }', '#x;\n  private store: DayStore;')],
+    ['in an arrow function', view('return [1].map(() => { if (this.store) { return this.store.rows(); } return { n: () => this.store.rows() }; });')], ['in an object', view('return { n: this.store.rows() };')],
+  ]) assert.equal(go(user, o), false, what);
+  for (const [what, user, o] of [
+    ['implements it', PROP, { head: ' implements DayStore', more: SAVE }], ['implements it, a parameter', PARAM, { head: ' implements DayStore' }], ['of one shape', PROP, { save: '' }], ['of one shape, a parameter', PARAM, { save: '' }], ['of one shape but for a static', PROP, { save: '  static empty() {\n    return new DayStore();\n  }\n' }], ['of one shape but for a static with more words', PARAM, { save: '  public static async empty() {\n    return 3;\n  }\n' }], ['of one shape but for a static on a line of its own', PROP, { save: '  static\n  empty() {\n    return 3;\n  }\n' }], ['of one shape but for one it may go without', PROP, { save: '  close?(): void;\n' }], ['of one shape and more', PROP, { more: `${SAVE}  load() {\n    return 4;\n  }\n` }],
+    ['a class under it', PARAM, { files: { 'src/sub.ts': "import { LogReader } from './marks.js';\nexport class Sub extends LogReader {\n  save() {\n    return 5;\n  }\n}\n" } }],
+    ['set again in a method', field('  use(r: any) {\n    this.store = r;\n  }')], ['set where nothing else is', field('  use(r: any) {\n    this.store ??= r;\n  }')], ['set from one of two', field('  use(r: any) {\n    this.store = r ?? new DayStore();\n  }')], ['set from a parameter given another value', field('  use(r: DayStore, x: any) {\n    r = x;\n    this.store = r;\n  }')], ['set from a name that shades it', field('  use(r: DayStore, l: any) {\n    l.map((r) => { this.store = r; });\n  }')],
+    ['set at first', field('', 'private store: DayStore = make();')], ['taken apart', field('  use(r: any) {\n    ({ a: this.store } = r);\n  }')], ['by its name in quotes', field("  use(r: any) {\n    this['store'] = r;\n  }")], ['by all at once', field('  use(r: any) {\n    Object.assign(this, r);\n  }')], ['by somebody else', `${field('', 'store: DayStore = new DayStore();')}export const set = (v: V, r: any) => { v.store = r; };\n`],
+    ['a getter of an object', view('return { store: new LogReader(), get n() { return this.store.rows(); } };')], ['a method of an object', view('return { store: new LogReader(), n() { return this.store.rows(); } };')], ['a method with a type', view('return { store: new LogReader(), n(): number { return this.store.rows(); } };')], ['on lines of its own', view('return {\n      store: new LogReader(),\n      n(\n        x: () => void,\n      ): number {\n        return this.store.rows();\n      },\n    };')],
+    ['a static method', 'export class V {\n  store: DayStore = new DayStore();\n  static total() {\n    return this.store.rows();\n  }\n}\n'], ['its method written over', 'export function total() {\n  const s = new DayStore();\n  const r = new LogReader();\n  s.rows = r.rows.bind(r);\n  return s.rows();\n}\n'],
+  ]) assert.equal(go(user, o), true, what);
+  assert.equal(go("export function total() {\n  const s = new DayStore();\n  DayStore.prototype.rows = other;\n  return s.rows();\n}\n"), true);
+  // each place that names it is on the object made there, and what is called is no longer its class's
+  for (const set of ['=', '??=']) assert.equal(go(`export function total() {\n  const s = new DayStore();\n  s.rows ${set} other;\n  return s.rows();\n}\n`), true, set);
+});
+
+test('an edit under one subcommand does not reach a caller that runs another', () => {
+  const TILL = `const USAGE = 'usage: till.js add <n> | state <n> paid | told [--gone <n>]';
+const VALUE = ['--by'];
+const refuse = (t) => ({ code: 1, out: t });
+function parse(argv) {
+  const out = { _: [] };
+  for (let i = 0; i < argv.length; i++) if (VALUE.includes(argv[i])) out.by = argv[++i]; else out._.push(argv[i]);
+  return out;
+}
+function added(id) {
+  return id + 1;
+}
+function told(id) {
+  return id + 2;
+}
+function main(argv, opts) {
+  try { return run(argv, opts); } catch (err) { return refuse(err.message); }
+}
+function run(argv, { at } = {}) {
+  const a = parse(argv);
+  const [cmd, id, word] = a._;
+  const free = cmd === 'told' || cmd === 'line';
+  if (!cmd || (!id && !free)) return { code: 2, out: USAGE };
+  const line = (x) => {
+    return told(x);
+  };
+  if (cmd === 'told') {
+    return { code: 0, out: line(3) };
+  }
+  const both = 4;
+  if (cmd === 'state') {
+    if (word === 'paid') {
+      return { code: 0, out: both };
+    }
+    if (word === 'sent') {
+      return { code: 0, out: line(5) };
+    }
+    return refuse('6');
+  }
+  return { code: 0, out: added(7) };
+}
+module.exports = { main };
+if (require.main === module) console.log(main(process.argv.slice(2)));
+`;
+  const user = (call) => `const till = ${REQ}('./till.js');\nfunction use(id, x, l) {\n  ${call}\n}\nmodule.exports = { use };\n`;
+  const go = (call, a, b, text = TILL) => { assert.ok(text.includes(a), a); const r = touch(repo({ ...FILES(), 'src/till.js': text, 'src/user.js': user(call), '.delivery/features.json': JSON.stringify({ capabilities: [{ id: 'till', name: 'T', anchors: ['src/till.js'] }, { id: 'user', name: 'U', anchors: ['src/user.js'] }], none: ['.delivery/**', 'elsewhere/**', 'shop/**'] }) }), { 'src/till.js': (t) => t.replace(a, b) }); assert.deepEqual(ids(r.changed), ['till']); return ids(r.restsOn).includes('user'); };
+  const PAID = "return till.main(['state', id, 'paid', '--by', x]);"; const ADD = "const l1 = ['add', id];\n  l1.push('--by', x);\n  return till.main(l1);";
+  for (const [what, call, a, b, want] of [
+    ['another subcommand', PAID, 'line(3)', 'line(33)', false], ['what only another one calls', PAID, 'id + 2', 'id + 22', false], ['another word of its own', PAID, 'line(5)', 'line(55)', false], ['after a branch that always returns', PAID, 'added(7)', 'added(77)', false], ['a helper only others call', PAID, 'return told(x)', 'return told(x + 1)', false],
+    ['the text of usage', PAID, 'state <n> paid |', 'state <n> paid | sent |', false], ['an option it does not give', PAID, "['--by']", "['--by', '--gone']", false], ['an option taken off', PAID, "['--by']", '[]', true],
+    ['its own branch', PAID, 'out: both', 'out: both + 1', true], ['what runs before it', PAID, 'both = 4', 'both = 44', true], ['the reader of the words', PAID, 'out._.push(argv[i])', 'out._.push(argv[i].trim())', true], ['a condition', PAID, "cmd === 'told') {", "cmd === 'told' || word) {", true], ['the way out of all', PAID, 'code: 1, out: t', 'code: 3, out: t', true],
+    ['a list kept under a name', ADD, 'added(7)', 'added(77)', true], ['a list kept under a name, another', ADD, 'both }', 'both + 1 }', false],
+    // where the words cannot be told, it is reached
+    ['a word made at run time', 'return till.main([x, id]);', 'line(3)', 'line(33)', true], ['a list from elsewhere', 'return till.main(l);', 'line(3)', 'line(33)', true], ['a list that is spread', 'return till.main([...l, id]);', 'line(3)', 'line(33)', true], ['handed on', "l.map(till.main);\n  return till.main(['add', id]);", 'line(3)', 'line(33)', true], ['two calls, one of it', "till.main(['told']);\n  return till.main(['add', id]);", 'line(3)', 'line(33)', true],
+    ['options made at run time', "return till.main(['add', id, ...l]);", "['--by']", "['--by', '--gone']", true],
+  ]) assert.equal(go(call, a, b), want, what);
+  // a program whose words are not followed: another value, no semicolon, a table of commands
+  assert.equal(go(PAID, 'line(3)', 'line(33)', TILL.replace('const a = parse(argv);', "argv = argv.length ? argv : ['told'];\n  const a = parse(argv);")), true);
+  assert.equal(go(PAID, 'line(3)', 'line(33)', TILL.replace('const [cmd, id, word] = a._;', 'let [cmd, id, word] = a._;\n  if (id) cmd = id;')), true);
+  assert.equal(go(PAID, 'both = 4', 'both = 44', TILL.replace("  const both = 4;\n", "  if (cmd === 'add') told(1)\n  const both = 4;\n")), true);
+});
+
+test('a caller that names a subcommand, where the program may write to the words or the call is another: in doubt it is named', () => {
+  const EV = (head, more = '') => `${more}function main(argv) {\n${head}  if (cmd === 'remove') {\n    return 1;\n  }\n  return 0;\n}\nmodule.exports = { main };\n`;
+  const PARSE = (body) => `function parse(argv) {\n  const out = { _: [] };\n  for (const x of argv) {\n    ${body}\n  }\n  return out;\n}\n`;
+  const USE = `const E = ${REQ}('./ev.js');\nfunction use() {\n  return E.main(['rm']);\n}\nmodule.exports = { use };\n`;
+  const go = (head, more, user = USE) => ids(touch(repo({ ...FILES(), 'src/ev.js': EV(head, more), 'src/other.js': 'module.exports = { main: () => 1 };\n', 'src/user.js': user, '.delivery/features.json': JSON.stringify({ capabilities: [{ id: 'e', name: 'E', anchors: ['src/ev.js'] }, { id: 'user', name: 'U', anchors: ['src/user.js'] }], none: ['.delivery/**', 'elsewhere/**', 'shop/**', 'src/other.js'] }) }), { 'src/ev.js': (t) => t.replace('return 1;', 'return 9;') }).restsOn).includes('user');
+  const FIRST = '  const cmd = argv[0];\n'; const WORDS = '  const a = parse(argv);\n'; const PLAIN = PARSE("if (x.startsWith('--')) out[x.slice(2)] = true; else out._.push(x);");
+  for (const [what, want, head, more, user] of [
+    ['read only', false, "  if (!argv.length || argv.includes('--help')) return 2;\n" + FIRST], ['read only, through a reader of the words', false, WORDS + '  const cmd = a._[0];\n', PLAIN], ['read only, by a helper', false, '  look(argv);\n' + FIRST, 'function look(l) {\n  return l.slice(1).join();\n}\n'],
+    ['a word written over', true, "  if (argv[0] === 'rm') argv[0] = 'remove';\n" + FIRST], ['by a table', true, "  const ALIAS = { rm: 'remove' };\n  argv[0] = ALIAS[argv[0]] || argv[0];\n  const [cmd] = argv;\n"], ['by a helper', true, '  normalise(argv);\n' + FIRST, "function normalise(l) {\n  l[0] = 'remove';\n}\n"], ['by a helper from elsewhere', true, '  normalise(argv);\n' + FIRST, `const { normalise } = ${REQ}('./other.js');\n`],
+    ['all of them', true, "  argv.fill('remove');\n" + FIRST], ['under another name', true, "  const w = argv;\n  w[0] = 'remove';\n" + FIRST],
+    ['after they are read', true, WORDS + "  if (a._[0] === 'rm') a._[0] = 'remove';\n  const cmd = a._[0];\n", PLAIN], ['after they are read, under another name', true, WORDS + "  const w = a._;\n  if (w[0] === 'rm') w[0] = 'remove';\n  const cmd = a._[0];\n", PLAIN], ['after they are read, by a helper', true, WORDS + '  fix(a);\n  const cmd = a._[0];\n', PLAIN + "function fix(a) {\n  a._ = ['remove'];\n}\n"],
+    ['as they are read', true, WORDS + '  const cmd = a._[0];\n', PARSE("out._.push(x === 'rm' ? 'remove' : x);")], ['as they are read, by a call', true, WORDS + '  const cmd = a._[0];\n', "const full = (x) => ({ rm: 'remove' })[x] || x;\n" + PARSE('out._.push(full(x));')], ['one is left out', true, WORDS + '  const cmd = a._[0];\n', PARSE("if (x === 'rm') out._.push('remove'); else out._.push(x);")],
+    ['the reader is from elsewhere', true, WORDS + '  const cmd = a._[0];\n', `const { parse } = ${REQ}('./other.js');\n`], ['the word is not compared itself', true, "  const cmd = argv[0] === 'rm' ? 'remove' : argv[0];\n"],
+    ['a call by another name', true, FIRST, '', `const { main: evidence } = ${REQ}('./ev.js');\nconst other = ${REQ}('./other.js');\nfunction use() {\n  other.main(['list']);\n  return evidence(['remove']);\n}\nmodule.exports = { use };\n`], ['a call by another name, of another word', false, FIRST, '', `const { main: evidence } = ${REQ}('./ev.js');\nconst other = ${REQ}('./other.js');\nfunction use() {\n  other.main(['remove']);\n  return evidence(['list']);\n}\nmodule.exports = { use };\n`],
+    ['the file under a second name', true, FIRST, '', `const E = ${REQ}('./ev.js');\nfunction use() {\n  const f = E;\n  E.main(['list']);\n  return f.main(['remove']);\n}\nmodule.exports = { use };\n`],
+  ]) assert.equal(go(head, more, user), want, what);
+});
+
 test('a file that declares or starts services names what runs in them, or says it cannot', () => {
   const compose = 'services:\n  db:\n    image: a-database\n  till:\n    command: ["node", "dist/pay/pay.js"]\n    volumes:\n      - ./x:/x\n  back:\n    command: node src/refund.js   # no more\nvolumes:\n  x: {}\n';
   const files = () => ({ ...FILES(), 'shop/src/report.sh': 'echo report\n', 'compose.yaml': compose, 'src/pay/pay.ts': 'export {};\n', 'src/refund.js': '',
@@ -567,6 +719,76 @@ test('a file that declares or starts services names what runs in them, or says i
   assert.deepEqual(go({ 'update.sh': 'docker compose restart\n' })[0].length, 2, 'no service named: all of them');
   assert.deepEqual(go({ 'compose.yaml': null, 'update.sh': 'docker compose up\n' })[1].filter((x) => x.startsWith('update.sh')), ['update.sh: starts services, and there is no compose file to tell which']);
   assert.deepEqual(go({ 'shop/src/report.sh': 'docker compose ps\n' }), [[], []]);
+});
+
+test('a setting of a service reaches that service only, and there the code that reads it', () => {
+  const compose = 'services:\n  db:\n    image: a-database\n    environment:\n      DB_SIZE: 1\n  till:\n    command: ["node", "dist/pay/pay.js"]\n    environment:\n      TILL_VAT: 20\n      TILL_INK: blue   # of the slip\n      TILL_OLD: 1\n      TILL_AREA: x\n    volumes:\n      - ./x:/x\n  back:\n    command: node src/refund.js\n    environment:\n      - BACK_DAYS=30\n';
+  const caps = { pay: ['src/pay/**'], refund: ['src/refund.js'], vat: ['src/vat.ts'], slip: ['src/slip.ts#ink'], area: ['src/slip.ts#area'], runs: ['compose.yaml'] };
+  const files = { ...FILES(), 'compose.yaml': compose, '.delivery/features.json': JSON.stringify({ capabilities: Object.entries(caps).map(([id, anchors]) => ({ id, name: id, anchors })), shared: { anchors: ['src/config.ts', 'src/slip.ts'] }, none: ['.delivery/**', 'elsewhere/**', 'shop/**'] }),
+    'src/pay/pay.ts': "import { load } from '../config.js';\nimport { vat } from '../vat.js';\nimport { ink } from '../slip.js';\nconst cfg = load();\nvat(cfg); ink(cfg);\n",
+    'src/config.ts': "export function load(env = process.env) {\n  return {\n    vatRate: Number(env.TILL_VAT ?? 20),\n    // TILL_OLD is no more\n    room: env.TILL_AREA,\n  };\n}\n",
+    'src/vat.ts': 'export function vat(cfg: any) {\n  return cfg.vatRate;\n}\nexport function out(cfg: any) {\n  const { lone, vatRate } = cfg;\n  return vatRate;\n}\n', 'src/slip.ts': "export function ink(cfg: any) {\n  return process.env.TILL_INK;\n}\nexport function area() {\n  return 1;\n}\n",
+    'src/refund.js': 'const DAYS = process.env.BACK_DAYS;\nfunction back(x) {\n  return x < DAYS;\n}\nmodule.exports = { back };\n' };
+  const go = (change) => { const r = touch(repo(files), { 'compose.yaml': change }); return [r.restsOn.map((x) => [x.id, x.by.map((b) => [b.service, b.setting, b.user, b.fn])]), r.notSeen.services]; };
+  assert.deepEqual(go((t) => t.replace('TILL_VAT: 20', 'TILL_VAT: 21')), [[['pay', [['till', 'TILL_VAT', 'src/pay/pay.ts', 'cfg']]], ['vat', [['till', 'TILL_VAT', 'src/vat.ts', 'vat'], ['till', 'TILL_VAT', 'src/vat.ts', 'out']]]], []], 'read by its name in the settings, on shared ground, and who uses that reader');
+  assert.deepEqual(go((t) => t.replace('blue', 'red')), [[['pay', [['till', 'TILL_INK', 'src/pay/pay.ts', null]]], ['slip', [['till', 'TILL_INK', 'src/slip.ts', 'ink']]]], []]);
+  assert.deepEqual(go((t) => t.replace('=30', '=31')), [[['refund', [['back', 'BACK_DAYS', 'src/refund.js', 'DAYS'], ['back', 'BACK_DAYS', 'src/refund.js', 'back']]]], []], 'as a list, and through a constant');
+  assert.deepEqual(go((t) => t.replace('      TILL_VAT: 20\n', ''))[0].map((x) => x[0]), ['pay', 'vat'], 'taken away');
+  assert.deepEqual(go((t) => t.replace('# of the slip', '# of the bill'))[0].map((x) => x[0]), ['pay', 'slip'], 'a remark on the line is not told from the value');
+  // no code names it: all that runs in the service, as for any other line of it
+  assert.deepEqual(go((t) => t.replace('TILL_OLD: 1', 'TILL_OLD: 2')), [[['pay', [['till', undefined, 'src/pay/pay.ts', null]]]], []]);
+  assert.deepEqual(go((t) => t.replace('TILL_AREA: x', 'TILL_AREA: y'))[0].map((x) => x[0]), ['pay']);
+  assert.deepEqual(go((t) => t.replace('DB_SIZE: 1', 'DB_SIZE: 2')), [[], ['compose.yaml: what runs in db']]);
+  assert.deepEqual(go((t) => t.replace('  db:', '  # the rows\n  db:')), [[], []], 'a remark');
+  // anything else of the file, also beside a setting, as before: all that it runs
+  for (const f of [(t) => t.replace('./x:/x', './y:/x'), (t) => t.replace('./x:/x', './y:/x').replace('20', '21'), (t) => t.replace('      TILL_VAT: 20', '      <<: *all')]) assert.deepEqual(go(f)[0].map((x) => x[0]), ['pay', 'refund']);
+  const fx = repo(files); const h = fx.commit({ 'compose.yaml': (t) => t.replace('TILL_VAT: 20', 'TILL_VAT: 21') });
+  assert.match(run(fx.dir, 'impact', '--by-capability', '--diff', fx.base, h).out, /\n {3}vat: vat\n {6}compose\.yaml: the setting TILL_VAT of the service till is read by src\/vat\.ts:1 \(vat\)\n/);
+});
+
+test('a setting of a service, in doubt: all that runs in it', () => {
+  const two = (env, more = '') => `services:\n  a:\n    command: node src/a.js\n    environment:\n      RATE: 20\n${env}${more}`; const B = '  b:\n    command: node src/b.js\n';
+  const go = (yaml, a, x = 'RATE: 20', y = 'RATE: 21', more = {}) => ids(touch(repo({ ...FILES(), 'compose.yaml': yaml, 'src/a.js': a, 'src/b.js': 'g(process.env.RATE);\n', 'src/cfg.js': 'module.exports = { rate: process.env.RATE };\n', 'src/fn.js': 'function rate() {\n  return Number(process.env.RATE);\n}\nmodule.exports = { rate };\n', 'src/read.js': 'function read() {\n  return process.env.RATE;\n}\nmodule.exports = { read };\n', ...more, '.delivery/features.json': JSON.stringify({ capabilities: [...['a', 'b', 'cfg', 'fn', 'read'].map((id) => ({ id, name: id, anchors: [`src/${id}.js`] })), { id: 'runs', name: 'R', anchors: ['compose.yaml'] }], none: ['.delivery/**', 'elsewhere/**', 'shop/**'] }) }), { 'compose.yaml': (t) => { assert.ok(t.includes(x)); return t.replace(x, y); } }).restsOn).sort();
+  const READS = 'f(process.env.RATE);\n'; const LOAD = `const { read } = ${REQ}('./read.js');\n`;
+  // the services of a file whose blocks stand for each other
+  for (const [what, yaml, x, y] of [
+    ['extends', two('', '  b:\n    extends:\n      service: a\n    command: node src/b.js\n')], ['an anchor', two('', `${B}    environment:\n      RATE: *rate\n`).replace('RATE: 20', 'RATE: &rate 20'), '&rate 20', '&rate 21'], ['a block of its own', `x-all: 1\n${two('', B)}`], ['a file of settings', two('', `${B}    env_file: .env\n`)],
+  ]) assert.deepEqual(go(yaml, READS, x, y), ['a', 'b'], what);
+  // who reads it, and who uses that reader; the program itself where it does neither
+  assert.deepEqual(go(two('', B), READS), ['a']);
+  assert.deepEqual(go(two('', B), `const cfg = ${REQ}('./cfg.js');\nfunction total(x) {\n  return x * cfg.rate;\n}\ntotal(1);\n`), ['a', 'cfg']);
+  assert.deepEqual(go(two('', B), `const { rate } = ${REQ}('./fn.js');\nfunction total(x) {\n  return x * rate();\n}\ntotal(1);\n`), ['a', 'fn']);
+  assert.deepEqual(go(two('', B), `${REQ}('./b.js');\n`, undefined, undefined, { 'src/b.js': `const { read } = ${REQ}('./read.js');\nfunction b() {\n  return read();\n}\nmodule.exports = { b };\n` }), ['a', 'b', 'read']);
+  // one compose file may take a service of another over
+  assert.deepEqual(go(two('', B), READS, undefined, undefined, { 'compose.more.yaml': 'services:\n  b:\n    extends:\n      file: compose.yaml\n      service: a\n    command: node src/b.js\n' }), ['a', 'b'], 'extends, in another file');
+  // read by the runtime, by a name made at run time, by another program, or out of all of them: the service
+  assert.deepEqual(go(two('      TZ: a\n', B), `${LOAD}f(new Date());\n`, 'TZ: a', 'TZ: b'), ['a']);
+  for (const a of [`${LOAD}const k = 'RA';\nf(process.env[k + 'TE']);\n`, `${LOAD}f(process.env[\`RA\${x}\`]);\n`, `${LOAD}${REQ}('child_process').spawn('node', [x]);\n`, `${LOAD}f({ ...process.env });\n`, `${LOAD}f(process.env);\n`]) assert.deepEqual(go(two('', B), a), ['a'], a);
+});
+
+// what a changed setting of the one service names, the program src/a.js; own: a function of it that is another capability's
+const HEALTH_JS = 'function health() {\n  return `at ${process.env.RATE}`;\n}\nmodule.exports = { health };\n';
+const setIn = (a, { command = 'node src/a.js', name = 'RATE', own = null } = {}) => ids(touch(repo({ ...FILES(), 'compose.yaml': `services:\n  a:\n    command: ${command}\n    environment:\n      ${name}: 20\n`, 'src/a.js': a, 'src/health.js': HEALTH_JS.replaceAll('RATE', name), 'src/jobs/daily.js': `f(process.env.${name});\n`,
+  '.delivery/features.json': JSON.stringify({ capabilities: [{ id: 'a', name: 'A', anchors: own ? ['src/a.js#total'] : ['src/a.js'] }, ...(own ? [{ id: 'own', name: 'Own', anchors: [`src/a.js#${own}`] }] : []), { id: 'health', name: 'H', anchors: ['src/health.js'] }, { id: 'jobs', name: 'J', anchors: ['src/jobs/**'] }, { id: 'runs', name: 'R', anchors: ['compose.yaml'] }], none: ['.delivery/**', 'elsewhere/**', 'shop/**'] }) }), { 'compose.yaml': (t) => t.replace(': 20', ': 21') }).restsOn).sort();
+const TO_HEALTH = `const { health } = ${REQ}('./health.js');\n`;
+const partOf = (x) => `function show() {\n  return ${x};\n}\nfunction total() {\n  return new Date();\n}\nmodule.exports = { show, total };\n`;
+// the program is not seen to read it, and other code of it names it: whose the program is stays named
+for (const [what, a, o] of [
+  ['a library reads it', `const { Pool } = ${REQ}('pg');\n${TO_HEALTH}new Pool();\n`, { name: 'PGHOST' }],
+  ['a file loaded by a name made at run time reads it', `${TO_HEALTH}${REQ}('./jobs/' + process.argv[2]);\n`],
+  ['the command hands it over', `${TO_HEALTH}f(process.argv[2]);\n`, { command: 'node src/a.js $$RATE' }],
+]) test(`a setting of a service that other code names too: ${what}`, () => assert.deepEqual(setIn(a, o), ['a', 'health']));
+
+test('a setting of a service takes its program away only where the program itself is seen to read it', () => {
+  // only named there, or only set: not seen to read it
+  for (const x of ["'RATE'", 'RATE', "(process.env.RATE = '3')", "(process.env['RATE'] ??= '3')", "'env.RATE'", '{ RATE: 1 }']) assert.deepEqual(setIn(partOf(x), { own: 'show' }), ['a', 'own'], x);
+  // the program's own file reads it: who does, and no other part of that file
+  for (const x of ['process.env.RATE', "process.env['RATE']", 'process.env?.RATE', 'process.env.RATE === 3']) assert.deepEqual(setIn(partOf(x), { own: 'show' }), ['own'], x);
+  assert.deepEqual(setIn(partOf('1').replace('return 1;', 'const { X, RATE } = process.env;\n  return RATE;'), { own: 'show' }), ['own']);
+  // the part that reads it is nobody's: whose the program is, as nobody left to name is no answer
+  assert.deepEqual(setIn(partOf('process.env.RATE').replace('module.exports', 'function other() {\n  return 2;\n}\nmodule.exports'), { own: 'other' }), ['a', 'own']);
+  // but the runtime reads some by itself, for all of the program
+  assert.deepEqual(setIn(partOf('process.env.TZ'), { own: 'show', name: 'TZ' }), ['a', 'own']);
 });
 
 test('taking a capability out: what is left without a user, what is still used and by whom, and who breaks', () => {
@@ -826,6 +1048,10 @@ test('shares data: who reads what the changed functions write, by the name and b
   for (const op of ['+= x;', '-= x;', '*= x;', '/= x;', '%= x;', '**= x;', '||= x;', '&&= x;', '??= x;', '|= x;', '&= x;', '^= x;', '<<= x;', '>>= x;', '>>>= x;', '++;', '--;']) assert.deepEqual(sets(op), [['when', [['field sent_at', 'add', 'when']]]], op);
   assert.deepEqual(sets('++r.sent_at;'), [['when', [['field sent_at', 'add', 'when']]]]);
   for (const op of ['== x;', '=== x;', '!= x;', '!== x;', '<= x;', '>= x;', '&& x;', '|| x;', '+ x;']) assert.deepEqual(sets(op), [], op);
+  // taken out of a record by name it is read, whatever it is called from there on, and no write
+  const takes = (line) => go((t) => t.replace('  x;', `  ${line}`), { [NOTE]: 'function add(r, x) {\n  x;\n  return JSON.stringify(r);\n}\nmodule.exports = { add };\n' }).s;
+  for (const line of ['const { sent_at: at } = r;', 'const { b, sent_at: at = 1 } = r;', 'const { meta: { sent_at: at } } = r;', '({ sent_at: x } = r);', 'for (const { sent_at: at } of r) x(at);', 'x(({ sent_at: at }) => at);', 'x(({ sent_at: at }, k) => at + k);', 'function f({ sent_at: at }) { return at; }']) assert.deepEqual(takes(line), [], line);
+  for (const line of ['x = { sent_at: 1 };', 'x = { meta: { sent_at: 1 } };', 'x({ sent_at: 1 });', 'if (x({ sent_at: 1 })) { x(); }', 'const y = ({ sent_at: 1 });', 'function f(o = { sent_at: 1 }) { return o; }', 'const { b = { sent_at: 1 } } = r;']) assert.deepEqual(takes(line), [['when', [['field sent_at', 'add', 'when']]]], line);
   // a statement outside any function writes too, where its own lines changed
   const loose = { [NOTE]: `const fs = ${REQ}('fs');\nconst path = ${REQ}('path');\nconst BOOK = path.join('.shop', 'book');\nfs.appendFileSync(BOOK, 'a');\nconsole.log('b');\n` };
   assert.deepEqual([go((t) => t.replace("'a'", "'c'"), loose).s, go((t) => t.replace("'b'", "'c'"), loose).s], [[['look', [['folder .shop/book', null, 'look', 'open']]]], []]);
@@ -840,6 +1066,69 @@ test('shares data: who reads what the changed functions write, by the name and b
   // printed with the name and both places, after what uses it and before the rest of the file
   const fx = repo(DATA()); const head = fx.commit({ [NOTE]: (t) => t.replace('VALUES (1)', 'VALUES (2)') });
   assert.match(run(fx.dir, 'impact', '--by-capability', '--diff', fx.base, head).out, /7\. Uses it through[^\n]*\n8\. Shares data with it, no call between them \(1\)\n {3}count: count\n {6}table baskets: shop\/src\/pay\/note\.js:23 \(row\) writes, shop\/src\/count\.js:2 \(count\) reads\nNO ANSWER: [^\n]*\n9\. /);
+});
+
+// note() is changed; it writes the folder .shop/till and does with .shop/book what the lines say. look reads the book, tills the till
+test('shares data: what a function does with a path is told by the call it goes to, not by what else the function does', () => {
+  const HEAD = `const fs = ${REQ}('fs');\nconst path = ${REQ}('path');\nconst H = ${REQ}('./help.js');\nconst BOOK = path.join('.shop', 'book');\nconst put = (f, x) => fs.writeFileSync(f, x);\nconst fileOf = (root) => path.join(root, '.shop', 'book');\n`;
+  const TILL = "  fs.writeFileSync(path.join(root, '.shop', 'till'), x);\n"; const B = "path.join(root, '.shop', 'book')";
+  const tills = { 'shop/src/count.js': `const fs = ${REQ}('fs');\nconst path = ${REQ}('path');\nfunction count(root) {\n  return fs.readFileSync(path.join(root, '.shop', 'till'));\n}\nmodule.exports = { count };\n` };
+  const go = (lines, more = {}) => { const r = touch(repo(DATA({ ...tills, ...more, 'shop/src/pay/help.js': 'exports.keep = () => 1;\n', [NOTE]: `${HEAD}function note(root, x) {\n  x += 1;\n${TILL}${lines}\n}\nmodule.exports = { note };\n` })), { [NOTE]: (t) => t.replace('x += 1', 'x += 2') }); return r.sharesData.map((x) => [x.id, x.by.map((b) => b.name).join()]); };
+  const TILLS = ['count', 'folder .shop/till']; const BOTH = [['look', 'folder .shop/book'], TILLS];
+  // reads one, writes the other
+  for (const l of [`  return fs.readFileSync(${B}, 'utf8');`, `  if (fs.existsSync(${B})) x = 1;`, `  const f = ${B};\n  return fs.existsSync(f) ? fs.readFileSync(f) : x;`, `  const d = ${B};\n  for (const n of fs.readdirSync(d)) { const f = path.join(d, n); x += fs.readFileSync(f); }`, `  fs.copyFileSync(${B}, x);`, '  return fs.readFileSync(BOOK);', '  return fs.readFileSync(path.join(root, BOOK));'])
+    assert.deepEqual(go(l), [TILLS], l);
+  // reads and writes the same, or writes it by a helper
+  for (const l of [`  const f = ${B};\n  fs.writeFileSync(f, fs.readFileSync(f) + x);`, `  fs.readFileSync(${B});\n  fs.appendFileSync(${B}, x);`, '  fs.readFileSync(BOOK);\n  fs.writeFileSync(BOOK, x);', `  put(${B}, x);`, `  const f = ${B};\n  fs.readFileSync(f);\n  H.keep(f);`, `  fs.copyFileSync(x, ${B});`, '  fs.readFileSync(BOOK);\n  put(BOOK, x);'])
+    assert.deepEqual(go(l), BOTH, l);
+  // where the path goes cannot be told: a variable set again, one put on an object or in a list, returned, cut or printed, or a call that only has the name of one that reads
+  for (const l of [`  let f = ${B};\n  fs.readFileSync(f);\n  f = x;`, `  const o = { f: ${B} };\n  return fs.readFileSync(o.f);`, `  const f = ${B};\n  x = { f };`, `  return ${B};`, `  const f = ${B};\n  fs.readFileSync(f);\n  return [f];`, `  const f = ${B};\n  x = \`\${f}\`;`, `  const d = path.dirname(${B});\n  fs.readFileSync(d);`, `  H.readFileSync(${B});`, `  readFileSync(${B});`, `  const f = x || ${B};\n  fs.readFileSync(f);`, `  H.of(x).readFileSync(${B});`, '  fs.readFileSync(fileOf(root));'])
+    assert.deepEqual(go(l), BOTH, l);
+  // what a call gives back may carry the path, and be written to: the real path, the entries of a folder, an open folder, a stream
+  for (const l of [`  const p = ${B};\n  const real = fs.realpathSync(p);\n  fs.writeFileSync(real, x);`, `  fs.writeFileSync(fs.realpathSync(${B}), x);`, `  fs.writeFileSync(fs.realpathSync.native(${B}), x);`, `  const d = ${B};\n  for (const e of fs.readdirSync(d, { withFileTypes: true })) fs.writeFileSync(path.join(e.parentPath, e.name), x);`,
+    `  for (const e of fs.readdirSync(${B}, x)) fs.writeFileSync(e.path, x);`, `  const h = fs.opendirSync(${B});\n  fs.writeFileSync(path.join(h.path, 'n'), x);`, `  const s = fs.createReadStream(${B});\n  fs.writeFileSync(s.path, x);`]) assert.deepEqual(go(l), BOTH, l);
+  // so does what is made of a constant outside any function: another constant, a part of a class or of a record, a variable set later
+  const made = (top, to) => ids(touch(repo(DATA({ ...tills, 'shop/src/pay/help.js': '', [NOTE]: `${HEAD}${top}\nfunction note(root, x) {\n  x += 1;\n  if (fs.existsSync(BOOK)) fs.appendFileSync(${to}, x);\n}\nmodule.exports = { note, BOOK };\n` })), { [NOTE]: (t) => t.replace('x += 1', 'x += 2') }).sharesData);
+  for (const [top, to] of [["const LEAF = path.join(BOOK, 'leaf');", 'LEAF'], ["class Paths { static leaf = path.join(BOOK, 'leaf'); }", 'Paths.leaf'], ["class Paths {\n  static at = (x) => x\n  static leaf = path.join(BOOK, 'leaf');\n  static of(x) {\n    return x;\n  }\n}", 'Paths.leaf'],
+    ["let LEAF;\nLEAF = path.join(BOOK, 'leaf');", 'LEAF'], ["let LEAF;\nif (process.argv[2]) {\n  LEAF = path.join(BOOK, 'leaf');\n}", 'LEAF'], ["const P = { of: (x) => x, leaf: path.join(BOOK, 'leaf') };", 'P.leaf']]) assert.deepEqual(made(top, to), ['look'], top);
+  // used in another function, or only given to other files by its name, it is not
+  for (const top of ['function other() {\n  return BOOK;\n}', 'const other = () => path.join(BOOK);', 'class Paths {\n  leaf(x) {\n    if (x) return BOOK;\n  }\n}']) assert.deepEqual(made(top, "'out.txt'"), [], top);
+  // a copy reads what it copies, but what it is asked for may be handed the path
+  for (const o of ['', ', { recursive: true, force: false }', ', 1']) assert.deepEqual(go(`  fs.cpSync(${B}, x${o});`), [TILLS], o);
+  for (const o of [', { recursive: true, filter: (f) => fs.writeFileSync(f, x) }', ', { filter(f) { H.keep(f); } }', ', { filter }', ', { ...x }', ', x', ', (f) => H.keep(f)']) assert.deepEqual(go(`  fs.cpSync(${B}, x${o});`), BOTH, o);
+  assert.deepEqual(go(`  fs.cpSync(${B}, ...x);`), BOTH);
+  // its names alone do not: joined to another folder that one is written, joined back to this one this one is
+  assert.deepEqual(go(`  for (const n of fs.readdirSync(${B})) fs.writeFileSync(path.join(root, 'out', n), x);`), [TILLS]);
+  assert.deepEqual(go(`  const d = ${B};\n  for (const n of fs.readdirSync(d)) fs.writeFileSync(path.join(d, n), x);`), BOTH);
+  // a call that reads, and may write by what it is asked for
+  for (const o of ["{ flag: 'w+' }", "{ encoding: 'utf8', flag: 'a+' }", "{ 'flag': 'r+' }", '{ flag: x }', '{ flag }', '{ ...x }', 'x']) assert.deepEqual(go(`  fs.readFileSync(${B}, ${o});`), BOTH, o);
+  for (const o of ["'utf8'", 'null', '{ encoding: \'utf8\' }', "{ encoding: 'utf8', flag: 'r' }", '(err, t) => x(t)', "'utf8', (err, t) => x(t)"]) assert.deepEqual(go(`  fs.readFile(${B}, ${o});`), [TILLS], o);
+  // a long function, whose own constants are parts of their own
+  const long = `${'  x += 0;\n'.repeat(70)}`;
+  assert.deepEqual(go(`  const f = ${B};\n${long}  fs.readFileSync(f);`), [TILLS], 'a long function that reads it');
+  assert.deepEqual(go(`  const f = ${B};\n${long}  fs.readFileSync(f);\n  H.keep(f);`), BOTH, 'a long function, handed on');
+  assert.deepEqual(go(`  const f = ${B}; put(x, fs.readFileSync(f), fs.writeFileSync(x, x));\n${long}  H.keep(f);`), BOTH, 'a long function, handed on further down');
+  assert.deepEqual(go(`  const f = H.keep(${B});\n${long}  fs.readFileSync(f);`), BOTH, 'what a helper gives back for it');
+  // called by its own name, brought in from fs or from elsewhere
+  const bare = (from, name = 'readFileSync') => ({ 'shop/src/pay/help.js': 'exports.readFileSync = () => 1;\n', [NOTE]: `${HEAD}const { ${name} } = ${REQ}('${from}');\nfunction note(root, x) {\n  x += 1;\n${TILL}  return readFileSync(${B});\n}\nmodule.exports = { note };\n` });
+  const named = (...a) => ids(touch(repo(DATA({ ...tills, ...bare(...a) })), { [NOTE]: (t) => t.replace('x += 1', 'x += 2') }).sharesData);
+  assert.deepEqual([named('fs'), named('node:fs'), named('./help.js')], [['count'], ['count'], ['look', 'count']]);
+  assert.deepEqual([named('fs', 'writeFileSync: readFileSync'), named('fs', 'realpathSync: readFileSync'), named('fs', 'statSync: readFileSync')], [['look', 'count'], ['look', 'count'], ['count']], 'by the name it has in fs');
+  // and who reads it, though it writes something else, is one that reads what the change writes
+  const reader = { 'shop/src/graph.js': `const fs = ${REQ}('fs');\nconst path = ${REQ}('path');\nfunction graph(root, x) {\n  fs.writeFileSync(path.join(root, 'out.txt'), x);\n  return fs.readFileSync(path.join(root, '.shop', 'till'));\n}\nmodule.exports = { graph };\n` };
+  assert.deepEqual(go('  return x;', reader).map((x) => x[0]).sort(), ['count', 'graph']);
+});
+
+// book.js only says where the folder is; note() asks it and is changed
+test('shares data: a helper gives the path back, and who asks it reads or writes there', () => {
+  const go = (body, from = `const B = ${REQ}('./book.js');\n`, call = 'B.fileOf(root)') => touch(repo(DATA({ [NOTE]: `const fs = ${REQ}('fs');\nconst path = ${REQ}('path');\n${from}function note(root, x) {\n  x += 1;\n  ${body.replaceAll('AT', call)}\n}\nmodule.exports = { note };\n` })), { [NOTE]: (t) => t.replace('x += 1', 'x += 2') }).sharesData.map((x) => [x.id, x.by.map((b) => [b.name, b.fn, b.userFn])]);
+  const IN_FILE = [`const fileOf = (root) => path.join(root, '.shop', 'book');\n`, 'fileOf(root)']; const look = [['look', [['folder .shop/book', 'note', 'look']]]];
+  for (const at of [[], IN_FILE]) {
+    assert.deepEqual(go('return fs.readFileSync(AT);', ...at), [], 'reads it');
+    assert.deepEqual(go('fs.writeFileSync(AT, x);', ...at), look, 'writes it');
+    // a path that comes back from a function is not followed: who writes anything writes it
+    assert.deepEqual(go("x += fs.readFileSync(AT); fs.writeFileSync('out.txt', x);", ...at), look, 'reads it, and writes something else');
+  }
 });
 
 // three more readers of the table of baskets: with a claim on each, five capabilities of nine use it, over the limit
@@ -981,6 +1270,12 @@ test('an edit that only adds a name to the exports changes nobody; any other of 
   assert.deepEqual(go(LIST('a'), LIST('a, c', BODY.replace('const K', 'function c(x) {\n  return x;\n}\nconst K'))).changed, ['pay']);
   assert.deepEqual(go(LIST('a'), LIST('a, b', BODY.replace('x + 1', 'x + 2'))).changed, ['refund']);
   assert.match(run(repo().dir, 'impact', '--by-capability', 'src/both.js').out, /files whose exports only gained names, which by itself changes no capability: 0\n/);
+});
+
+test('a proving tool whose name has no ending is the file, however the path to it is put together', () => {
+  const BIN = 'shop/test/bin/till';
+  const go = (line) => { const r = touch(repo({ ...FILES(), [BIN]: '#!/bin/sh\necho 1\n', 'shop/src/report.js': `const path = ${REQ}('path');\nconst BIN = path.join(__dirname, '..', 'test', 'bin');\nfunction start(run) {\n  return ${line};\n}\nmodule.exports = { start };\n`, [REG]: withReg((x) => { x.proving.anchors.push('shop/test/bin/**'); }) }), { [BIN]: '#!/bin/sh\necho 2\n' }); return [r.proving, r.tests.whole, ids(r.restsOn)]; };
+  for (const line of ["run('test/bin/till')", "run(path.join(__dirname, '..', 'test', 'bin', 'till'))", "run(path.join(BIN, 'till'))", 'run(`${BIN}/till`)', "run('till', { env: { PATH: BIN } })"]) assert.deepEqual(go(line), [[BIN], true, ['report']], line);
 });
 
 test('in the same file: what a changed dispatcher runs, and what a run goes on to', () => {

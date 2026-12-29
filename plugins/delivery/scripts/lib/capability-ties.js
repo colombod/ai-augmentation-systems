@@ -43,7 +43,7 @@ function ties({ head, look, where, isTest, capabilities }) {
       for (const [id, l] of now) for (const x of l) if (isStore(x.key)) for (const u of calls.get(id) || []) {
         const place = x.dir === null && !x.key.startsWith('table ');
         if (!place && x.through) continue;
-        const y = { key: x.key, dir: place ? D.dirOf(u.unit) : x.dir, line: u.line, ...(place ? {} : { through: id.split('\0')[1] }) };
+        const y = { key: x.key, dir: place ? D.dirAt(look(u.from), u.unit, u.from === u.to && !isFunction(u.target) ? x : {}) : x.dir, line: u.line, ...(place ? {} : { through: id.split('\0')[1] }) };
         if ((byUnit.get(idOf(u.from, u.unit)) || []).some((z) => z.key === y.key && z.dir === y.dir)) continue;
         add(u.from, u.unit, y); put(next, idOf(u.from, u.unit), y);
       }
