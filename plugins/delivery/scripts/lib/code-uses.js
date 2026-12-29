@@ -34,9 +34,20 @@ function usesOf(map, look, from, edge, to) {
   return (by.length ? by : [at]).map((unit) => ({ unit, names: null, run: true }));
 }
 
-// the functions of a file that call a method by its name; whose object it is is not told, so ask it only of a file that
-// loads the one the class stands in
-const callersOf = (an, method) => an.units.filter((u) => !u.imports && new RegExp(`\\.\\s*${method.replace(/\$/g, '\\$')}(?![\\w$])`).test(u.code));
+// The functions of a file that call a method, 'Marks.rows', by its name; ask it only of a file that loads the one the
+// class stands in, to. Whose object it is is mostly not told: a call is left out only where every type or `new` that the
+// file gives the object's name is another class of that file with a method of its own called so
+function callersOf(an, member, to) {
+  const cls = member.slice(0, member.indexOf('.')); const method = member.slice(cls.length + 1); const esc = (s) => s.replace(/\$/g, '\\$');
+  const extend = (c) => to.units.some((t) => t.names.includes(c) && /\bextends\b/.test(t.code)); // an object of it may be called by the other's type
+  const others = new Set(extend(cls) ? [] : to.units.filter((t) => t.kind === 'member' && t.name.endsWith(`.${method}`)).map((t) => t.name.slice(0, -method.length - 1)).filter((c) => c !== cls && !extend(c)));
+  const types = (name) => [...an.code.matchAll(new RegExp(`(?<![\\w$#])${esc(name)}\\s{0,8}[?!]?\\s{0,8}(?::\\s*([^=;,(){}\\n]+)|=\\s*(?:await\\s+)?new\\s+([\\w$.]+)|=(?![=>])()|(?=[,)])(?<=[(,]\\s*${esc(name)}\\s*)()(?=[^()]*\\)\\s*(?:=>|\\{)))`, 'g'))].map((x) => x[1] || x[2] || '');
+  const elsewhere = (name) => { const l = types(name); return l.length > 0 && l.every((t) => { const x = /^(?:(?:Pick|Readonly|Partial|Required)\s*<\s*)?([\w$]+)\s*(?:<[^|&]*|,.*|>)?\s*$/.exec(t.trim()); return x && others.has(x[1]); }); };
+  const calls = new RegExp(`\\.\\s*${esc(method)}(?![\\w$])`, 'g');
+  // read back from the point, a few characters: a pattern with the name before it takes minutes on a long blanked comment
+  const holder = (code, i) => (/([\w$#]+)$/.exec(code.slice(Math.max(0, i - 120), i).trimEnd().replace(/[?!]$/, '').trimEnd()) || [])[1];
+  return an.units.filter((u) => !u.imports && [...u.code.matchAll(calls)].some((m) => { const h = others.size && holder(u.code, m.index); return !(h && elsewhere(h)); }));
+}
 
 // Every use in the product: [{ from, unit, to, target, line, kind }]. unit: the function that uses; target: the function
 // used; null for either where it is the whole file. Inside one file from and to are the same.
@@ -56,7 +67,7 @@ function allUses(map, look, only = null) {
         const targets = run ? l : l.every((x) => x.length) ? l.flat() : [];
         if (targets.length) targets.forEach((t) => put(unit, t)); else put(unit, null);
       }
-      if (to) for (const t of to.units) if (t.kind === 'member' && !/\.(?:#|constructor$)/.test(t.name)) for (const u of callersOf(an, t.name.slice(t.name.indexOf('.') + 1))) put(u, t);
+      if (to) for (const t of to.units) if (t.kind === 'member' && !/\.(?:#|constructor$)/.test(t.name)) for (const u of callersOf(an, t.name, to)) put(u, t);
     }
   }
   return out;

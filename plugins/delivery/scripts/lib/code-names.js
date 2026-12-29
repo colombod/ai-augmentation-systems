@@ -295,7 +295,12 @@ function callsInFile(an, u) {
     if (!an.given) { an.given = new Map(); for (const x of an.units) if (x.kind === 'other') { const w = (/^([\w$]+)\s*[.[]/.exec(x.code) || [])[1]; if (w) { if (!an.given.has(w)) an.given.set(w, []); an.given.get(w).push(x); } } }
     for (const n of u.names) for (const s of an.given.get(n) || []) for (const w of s.words) for (const x of names.get(w) || []) if (x !== u && !x.imports) out.add(x);
   }
-  for (const m of u.code.matchAll(/(?:\bthis\s*\.\s*(#?[\w$]+)|(#[A-Za-z_$][\w$]*))/g)) for (const x of an.members.get(m[1] || m[2]) || []) if (x !== u) out.add(x);
+  for (const m of u.code.matchAll(/(?:\bthis\s*\.\s*(#?[\w$]+)|(#[A-Za-z_$][\w$]*))/g)) {
+    // `this` in a class is that class: its own member, or that of a class that extends another. Where it has none of that
+    // name, anybody's
+    const l = an.members.get(m[1] || m[2]) || []; const cls = u.kind === 'member' ? u.parent.name : u.names[0]; const own = l.filter((x) => x.parent.name === cls);
+    for (const x of own.length ? l.filter((y) => own.includes(y) || /\bextends\b/.test(y.parent.code)) : l) if (x !== u) out.add(x);
+  }
   u.calls = out;
   return out;
 }

@@ -548,6 +548,30 @@ test('a class and a server of named tools: each method and each tool is its own'
   assert.deepEqual(go({ 'src/tools.ts': (t) => t.replace('return one()', 'return one() + 1') }), [['app'], []]);
 });
 
+test('a method of one class is not the method of that name of another, where the class can be told', () => {
+  const STORE = "export class Rows {\n  readonly #q: any;\n  rows(x: string) {\n    return this.#q.all(x);\n  }\n}\nexport class Marks {\n  readonly #q: any;\n  rows(x: string) {\n    return this.#q.get(x);\n  }\n}\nexport class Old extends Rows {}\n";
+  const go = (user, change = (t) => t.replace('q.get(x)', 'q.get(x, 1)')) => { const r = touch(repo({ ...FILES(), 'src/store.ts': STORE, 'src/user.ts': user, '.delivery/features.json': JSON.stringify({ capabilities: [{ id: 'user', name: 'U', anchors: ['src/user.ts'] }], shared: { anchors: ['src/store.ts'] }, none: ['.delivery/**', 'elsewhere/**', 'shop/**'] }) }), { 'src/store.ts': change }); return ids(r.restsOn); };
+  const FROM = "import { Rows, Marks, Old } from './store.js';\n"; const inClass = (field, call, make = '') => `${FROM}export class Look {\n  ${field}\n  ${make}\n  see() {\n    return ${call};\n  }\n}\n`;
+  const rows = (t) => t.replace('q.all(x)', 'q.all(x, 1)');
+  for (const [what, user] of [
+    ['a private field with its type', inClass('readonly #r: Rows;', "this.#r.rows('a')")], ['made in the constructor', inClass('readonly #r;', "this.#r.rows('a')", 'constructor() {\n    this.#r = new Rows();\n  }')],
+    ['a constant', `${FROM}const r = new Rows();\nexport function see() {\n  return r.rows('a');\n}\n`], ['handed in', `${FROM}export function see(r: Rows) {\n  return r.rows('a');\n}\n`], ['a part of it', `${FROM}export function see(r: Pick<Rows, 'rows'>) {\n  return r?.rows('a');\n}\n`], ['by a type in the call', inClass('readonly r: Rows;', "this.r.rows<string>('a')")],
+  ]) assert.deepEqual([go(user), go(user, rows)], [[], ['user']], what);
+  // where it cannot be told, or could be either, whoever calls a method of that name uses it
+  for (const [what, user] of [
+    ['no type', `${FROM}export function see(r) {\n  return r.rows('a');\n}\n`], ['made by a call', `${FROM}export function see() {\n  return make().rows('a');\n}\n`], ['another type', `${FROM}export function see(r: Shelf) {\n  return r.rows('a');\n}\n`], ['one of two', `${FROM}export function see(r: Rows | Marks) {\n  return r.rows('a');\n}\n`],
+    ['the name twice', `${FROM}export function a(r: Rows) {\n  return r.x;\n}\nexport function see(r: Marks) {\n  return r.rows('a');\n}\n`], ['by both', `${FROM}export function see(r: Rows, m) {\n  return [r.rows('a'), m.rows('a')];\n}\n`], ['of a class that takes it over', `${FROM}export function see(r: Old) {\n  return r.rows('a');\n}\n`], ['by its name in quotes', `${FROM}export function see(r: Marks) {\n  return r.rows;\n}\n`],
+  ]) assert.deepEqual(go(user), ['user'], what);
+  // a long comment is read in no time: a pattern once took minutes on one
+  const [slow, t0] = [`${FROM}/* ${'x '.repeat(4000)}*/\nexport function a(r: Rows) {\n  return r.rows('a');\n}\n`, Date.now()];
+  assert.deepEqual(go(slow), ['user']);
+  assert.ok(Date.now() - t0 < 20000);
+  // a class that extends another may stand under the other's type, and be what its `this` calls
+  const under = STORE.replace('class Old extends Rows {}', 'class Old extends Rows {\n  rows(x: string) {\n    return this.last(x);\n  }\n  last(x: string) {\n    return x;\n  }\n}').replace('  readonly #q: any;', '  readonly #q: any;\n  last(x: string) {\n    return x + 1;\n  }\n  see(x: string) {\n    return this.last(x);\n  }');
+  const deep = (user) => { const r = touch(repo({ ...FILES(), 'src/store.ts': under, 'src/user.ts': user, '.delivery/features.json': JSON.stringify({ capabilities: [{ id: 'user', name: 'U', anchors: ['src/user.ts'] }], shared: { anchors: ['src/store.ts'] }, none: ['.delivery/**', 'elsewhere/**', 'shop/**'] }) }), { 'src/store.ts': (t) => t.replace('return x;', 'return x + 2;') }); return ids(r.restsOn); };
+  assert.deepEqual([deep(`${FROM}export function a(r: Rows) {\n  return r.rows('a');\n}\n`), deep(`${FROM}export function a(r: Rows) {\n  return r.see('a');\n}\n`)], [['user'], ['user']]);
+});
+
 test('a file that declares or starts services names what runs in them, or says it cannot', () => {
   const compose = 'services:\n  db:\n    image: a-database\n  till:\n    command: ["node", "dist/pay/pay.js"]\n    volumes:\n      - ./x:/x\n  back:\n    command: node src/refund.js   # no more\nvolumes:\n  x: {}\n';
   const files = () => ({ ...FILES(), 'shop/src/report.sh': 'echo report\n', 'compose.yaml': compose, 'src/pay/pay.ts': 'export {};\n', 'src/refund.js': '',

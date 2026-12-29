@@ -1033,6 +1033,8 @@ is one knot, every change then reaches the same features. The map by capability 
        calls in turn is not followed. `X.y = f` and `X.on(…, f)` at the top of a file count as X using f. Not seen: that an
        exported object or array is filled by a changed function, and that an event passed by a name in a string reaches
        who listens for it. A page, a prompt or a data file reaches the code that opens it by a path that says which. An index file of the same capability that only passes a function on is looked through.
+       A method called on an object is told by its name, and by its class only where the file that calls it says which class
+       the object is of (`store: DayStore`, `new DayStore()`); where it does not, every class with a method of that name counts.
     7. **Uses it through shared ground**: a shared function uses what changed, and the capability uses that function. Not
        followed further.
     8. **Shares data with it**, with no call between them: a changed function writes what a function of the capability
