@@ -1039,7 +1039,7 @@ is one knot, every change then reaches the same features. The map by capability 
        A method called on an object is told by its name, and by its class only where the function that calls it makes the object
        itself (`const store = new DayStore();`) or takes it as a parameter with its class (`store: DayStore`), or calls it on `this.store` where its class
        declares that property with a class (`readonly #store: DayStore`) and sets it to nothing else. A declared class tells it only
-       where the changed class lacks one of its methods and no class extends or implements another there. Anywhere else, as a property with no type, a loop or an arrow function's own name, every class with a method of that name counts.
+       where the changed class lacks one of its methods and no class extends or implements another there. A value passed or set through a cast or `any` is taken at the declared class. Anywhere else, as a property with no type, a loop or an arrow function's own name, every class with a method of that name counts.
        A caller that names the subcommand it runs (`till.main(['state', id, 'paid'])`) is not named for an edit that only another
        subcommand runs. This is read where the program compares its first words with `===` and returns, and nothing writes to the
        words before; wherever the call, the words or the branch cannot be told, the caller is named.

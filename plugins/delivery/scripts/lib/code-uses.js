@@ -62,7 +62,9 @@ function callersOf(map, an, member, to) {
   const cls = member.slice(0, member.indexOf('.')); const method = member.slice(cls.length + 1); const esc = (s) => s.replace(/\$/g, '\\$');
   const extend = (c) => to.units.some((t) => t.names.includes(c) && /\b(?:extends|implements)\b/.test(t.code)); // an object of it may be called by the other's type
   const its = (c) => to.units.filter((t) => t.kind === 'member' && t.parent.name === c && !t.name.endsWith('.constructor')); const short = (t) => t.name.slice(t.name.indexOf('.') + 1);
-  const fits = (c) => { const l = new Set(its(cls).map(short)); return its(c).filter((t) => /^[^=;{]*?(?<![\w$#])#?[\w$]+\s*(?:<[^()]*>)?\s*\(/.test(t.code)).every((t) => l.has(short(t))); };
+  // a static method is the class's own, not one of its objects'
+  const fixed = (t) => { const i = to.at[t.start - 1]; return /^(?:[^=;{]*?\s)?static\s+[\w$#*[]/.test(t.code) || /(?<![\w$.#])static(?:\s+(?:async|get|set|override))*\s*$/.test(to.code.slice(Math.max(0, i - 80), i)); };
+  const fits = (c) => { const l = new Set(its(cls).map(short)); return its(c).filter((t) => !fixed(t) && /^[^=;{]*?(?<![\w$#])#?[\w$]+\s*(?:<[^()]*>)?\s*\(/.test(t.code)).every((t) => l.has(short(t))); };
   // under the name the class has there, brought in as it is and not declared again
   const plain = (c) => an.units.some((u) => u.imports && (u.imports.get(c) || '').endsWith(`#${c}`)) && !an.units.some((u) => !u.imports && new RegExp(`(?:\\b(?:const|let|var|class|function)\\s+|[{,(]\\s*)${esc(c)}(?![\\w$])\\s*[=,){]`).test(u.code));
   const others = new Set(extend(cls) ? [] : to.units.filter((t) => t.kind === 'member' && t.name.endsWith(`.${method}`)).map((t) => t.name.slice(0, -method.length - 1)).filter((c) => c !== cls && !extend(c) && plain(c)));
