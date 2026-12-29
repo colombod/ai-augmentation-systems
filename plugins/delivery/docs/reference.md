@@ -1036,8 +1036,8 @@ is one knot, every change then reaches the same features. The map by capability 
        exported object or array is filled by a changed function, and that an event passed by a name in a string reaches
        who listens for it. A page, a prompt or a data file reaches the code that opens it by a path that says which. An index file of the same capability that only passes a function on is looked through.
        A method called on an object is told by its name, and by its class only where the function that calls it makes the object
-       itself (`const store = new DayStore();`) or takes it as a parameter with its class (`store: DayStore`). Anywhere else, as
-       a property, a loop or an arrow function's own name, every class with a method of that name counts.
+       itself (`const store = new DayStore();`) or takes it as a parameter with its class (`store: DayStore`), or calls it on `this.store` where its class
+       declares that property with a class (`readonly #store: DayStore`). Anywhere else, as a property with no type, a loop or an arrow function's own name, every class with a method of that name counts.
        A caller that names the subcommand it runs (`till.main(['state', id, 'paid'])`) is not named for an edit that only another
        subcommand runs. This is read where the program compares its first words with `===` and returns, and nothing writes to the
        words before; wherever the call, the words or the branch cannot be told, the caller is named.

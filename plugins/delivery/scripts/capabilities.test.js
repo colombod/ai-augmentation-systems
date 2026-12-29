@@ -557,9 +557,20 @@ test('a method of one class is not the method of that name of another, where the
   for (const [what, user] of [
     ['made there', `${FROM}export function see() {\n  const r = new Rows();\n  return r.rows('a');\n}\n`], ['handed in', `${FROM}export function see(r: Rows) {\n  return r.rows('a');\n}\n`], ['handed in, by a type in the call', `${FROM}export const see = (x: string, r: Rows) => {\n  return r.rows<string>(x);\n};\n`],
   ]) assert.deepEqual([go(user), go(user, rows)], [[], ['user']], what);
+  // a property of the class that declares its class, called on `this` in that class
+  const made = (list, body = "return this.r.rows('a');") => `${FROM}export class Look {\n  constructor(${list}) {}\n  see() {\n    ${body}\n  }\n}\n`;
+  for (const [what, user] of [
+    ['a private field', inClass('readonly #r: Rows;', "this.#r.rows('a')")], ['a field', inClass('private readonly r: Rows;', "this.r.rows<string>('a')")], ['a field with a value', inClass('#r: Rows = new Rows();', "this.#r.rows('a')")],
+    ['a parameter that is a property', made('private readonly r: Rows')], ['the same, among others', made('\n    x: string,\n    protected r: Rows,\n    readonly y = 1,\n  ')],
+  ]) assert.deepEqual([go(user), go(user, rows)], [[], ['user']], what);
+  for (const [what, user] of [
+    ['no type', inClass('readonly #r = make();', "this.#r.rows('a')")], ['no type, made there', inClass('readonly #r = new Rows();', "this.#r.rows('a')")], ['an interface', `${inClass('readonly #r: Shelf;', "this.#r.rows('a')")}interface Shelf {\n  rows(x: string): string;\n}\n`], ['a union', inClass('readonly #r: Rows | Marks;', "this.#r.rows('a')")], ['a union on two lines', inClass('readonly #r: Rows\n    | Marks;', "this.#r.rows('a')")], ['a part of it', inClass("readonly #r: Pick<Rows, 'rows'>;", "this.#r.rows('a')")],
+    ['a parameter that is no property', made('r: Rows')], ['a parameter that is a property, a union', made('private r: Rows | Marks')], ['a property of something else', inClass('r: Rows;', "this.other.r.rows('a')")], ['of another object', inClass('r: Rows;', "other.r.rows('a')")], ['a `this` of its own', made('private r: Rows', "return function () { return this.r.rows('a'); };")],
+    ['the type in another class', `${inClass('r;', "this.r.rows('a')")}export class Next {\n  r: Rows;\n}\n`], ['by both', `${FROM}export class Look {\n  r: Rows;\n  m;\n  see() {\n    return [this.r.rows('a'), this.m.rows('a')];\n  }\n}\n`],
+  ]) assert.deepEqual(go(user), ['user'], what);
   // where it cannot be told, or could be either, whoever calls a method of that name uses it
   for (const [what, user] of [
-    ['a private field with its type', inClass('readonly #r: Rows;', "this.#r.rows('a')")], ['a constant of the file', `${FROM}const r = new Rows();\nexport function see() {\n  return r.rows('a');\n}\n`], ['a part of it', `${FROM}export function see(r: Pick<Rows, 'rows'>) {\n  return r?.rows('a');\n}\n`],
+    ['a constant of the file', `${FROM}const r = new Rows();\nexport function see() {\n  return r.rows('a');\n}\n`], ['a part of it', `${FROM}export function see(r: Pick<Rows, 'rows'>) {\n  return r?.rows('a');\n}\n`],
     ['no type', `${FROM}export function see(r) {\n  return r.rows('a');\n}\n`], ['made by a call', `${FROM}export function see() {\n  return make().rows('a');\n}\n`], ['another type', `${FROM}export function see(r: Shelf) {\n  return r.rows('a');\n}\n`], ['one of two', `${FROM}export function see(r: Rows | Marks) {\n  return r.rows('a');\n}\n`],
     ['the name twice', `${FROM}export function a(r: Rows) {\n  return r.x;\n}\nexport function see(r: Marks) {\n  return r.rows('a');\n}\n`], ['by both', `${FROM}export function see(r: Rows, m) {\n  return [r.rows('a'), m.rows('a')];\n}\n`], ['of a class that takes it over', `${FROM}export function see(r: Old) {\n  return r.rows('a');\n}\n`], ['by its name in quotes', `${FROM}export function see(r: Marks) {\n  return r.rows;\n}\n`],
   ]) assert.deepEqual(go(user), ['user'], what);
