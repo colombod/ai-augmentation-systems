@@ -325,7 +325,12 @@ function facts(root, { bd, team, now, gh, ci, budget, budgetOpts, verifyRecord, 
   const unreadableStalls = watch && (watch.unreadable || (watch.unreadableParts || []).join('; '));
   // the free session places per host (team-runtime-27): a list, or read here; never throws
   const hostPlaces = Array.isArray(places) ? places : safe(() => require('./host-capacity.js').teamPlaces(team), []);
-  return { root, now, team, places: hostPlaces, stalls: (watch && watch.stalls) || [], stalls_paused: (watch && watch.paused) || null, stalls_unreadable: unreadableStalls || null, restarts, stories, fixes: fixBeads.filter((b) => !known.has(b.id)), titles, spikes: openSpikes, checks, andon, unknowns, queue, questions, map_failed: safe(() => require('./owner-map.js').failed(root), null), page: safe(() => require('./owner-map.js').pageRows(root, () => bd.list({ all: true }) || []), null), budget: ctx.budget, areas: W.areas(stories), next, known, prs, held, storyOf: ctx.storyOf, checked, newWork, switched };
+  return { root, now, team, places: hostPlaces, stalls: (watch && watch.stalls) || [], stalls_paused: (watch && watch.paused) || null, stalls_unreadable: unreadableStalls || null, restarts, stories, fixes: fixBeads.filter((b) => !known.has(b.id)), titles, spikes: openSpikes, checks, andon, unknowns, queue, questions, map_failed: safe(() => require('./owner-map.js').failed(root), null), asks: asksRead(root, { bd, team, verifyRecord, now }), page: safe(() => require('./owner-map.js').pageRows(root, () => bd.list({ all: true }) || []), null), budget: ctx.budget, areas: W.areas(stories), next, known, prs, held, storyOf: ctx.storyOf, checked, newWork, switched };
+}
+
+// what the owner asked for and does not have (lib/owner-map.js)
+function asksRead(root, { bd, team, verifyRecord, now }) {
+  try { return require('./owner-map.js').asksNow(root, () => bd.list({ all: true }) || [], { team, verifyRecord, now }); } catch (err) { return { unread: true }; }
 }
 
 // ---- the plan for the day ----
@@ -444,7 +449,7 @@ function previous(root, date) {
 function record(root, f, { by, now } = {}) {
   const at = now || new Date().toISOString();
   const page = f.page && pageNow(f.page, previous(root, today(at))).map((r) => ({ state: r.state, items: r.items }));
-  return append(root, today(at), { type: 'plan', at, by: by || null, items: items(f), states: snapshot(f.stories, f.fixes), tracks: ['story', 'fix'], ...(page ? { page } : {}) });
+  return append(root, today(at), { type: 'plan', at, by: by || null, items: items(f), states: snapshot(f.stories, f.fixes), tracks: ['story', 'fix'], ...(page ? { page } : {}), ...asksKept(root, f, at) });
 }
 
 // ---- routing: which plan items a message carries, and to whom ----
@@ -547,6 +552,74 @@ function shipped(f, prev) {
   return out.sort((a, b) => b.reached - a.reached);
 }
 
+// What a plan row holds of the asks: { asks: Map(id -> { state, words, items }), odd }. odd: it holds something that is not
+// what this writes, so that what changed since cannot be told.
+function asksIn(plan) {
+  const kept = plan && plan.asks;
+  if (kept === undefined || kept === null) return { asks: new Map(), odd: false, none: true };
+  const all = typeof kept === 'object' && !Array.isArray(kept) ? Object.entries(kept) : [];
+  const good = all.filter(([, x]) => x && typeof x.state === 'string' && typeof x.words === 'string' && Array.isArray(x.items) && x.items.length && x.items.every((i) => typeof i === 'string'));
+  return { asks: new Map(good), odd: typeof kept !== 'object' || Array.isArray(kept) || good.length < all.length };
+}
+
+// The asks against an earlier plan row: dropped (settled by the Product Manager as no ask), up (moved off the part, and their whole row works or was taken back by the owner) and gone (off the page without
+// that: those the page still knows of, and those only the plan row does).
+function asksSince(a, before) {
+  const { LEFT } = require('./owner-map.js');
+  const off = [...before].filter(([id, x]) => x.state !== 'works' && x.state !== LEFT && !a.rows.some((r) => r.id === id || r.was === id || r.words === x.words) && !a.removed.some((r) => r.id === id)).map(([id, x]) => ({ id, ...x, dropped: a.settled.includes(id), leaves: a.leaves(x.items, x.src) }));
+  return { dropped: off.filter((x) => x.dropped), up: off.filter((x) => !x.dropped && x.leaves), gone: [...a.removed.map((r) => ({ ...r, words: (before.get(r.id) || r).words })), ...off.filter((x) => !x.dropped && !x.leaves)] };
+}
+
+// What today's row keeps of them. One gone without proof is carried on, and so is the whole list while it cannot be read or
+// the page is gone, so that the next briefing still says it.
+const GONE = 'gone from the page';
+const source = (r) => (r.src && r.src.length ? { src: r.src } : {});
+function asksKept(root, f, at) {
+  const before = asksIn(latest(root, today(at)) || previous(root, today(at))).asks;
+  const kept = (list) => (list.length ? { asks: Object.fromEntries(list) } : {});
+  try {
+    if (!f.asks || f.asks.unread || !f.asks.page) return kept([...before]);
+    const { gone } = asksSince(f.asks, before);
+    return kept([...f.asks.rows.filter((r) => r.id).map((r) => [r.id, { state: r.state, words: r.words, items: r.items, ...source(r) }]), ...gone.map((r) => [r.id, { state: GONE, words: r.words, items: r.items, ...source(r) }])]);
+  } catch (err) { return kept([...before]); }
+}
+
+// What was asked and does not work yet, on one line: how many, the oldest three with their age, what is gone from the page
+// without proof, and what changed since the last plan. Said for as long as there is any, also when nothing changed.
+const OLDEST = 3;
+function asksLine(f, prev) {
+  const { ASKS } = require('./owner-map.js');
+  try { return asksText(f, asksIn(prev), ASKS); } catch (err) { return `${ASKS}: the list could not be read.`; }
+}
+function asksText(f, { asks: before, odd, none }, ASKS) {
+  const { LEFT } = require('./owner-map.js');
+  const a = f.asks;
+  const untold = odd ? ' What changed since the last briefing cannot be told: its record is damaged.' : '';
+  if (!a || a.unread) return a ? `${ASKS}: the list could not be read.` : null;
+  if (!a.page) {
+    const n = [...before.values()].filter((x) => x.state !== 'works' && x.state !== LEFT).length;
+    return n ? `${ASKS}: the page that says it is gone; it held ${n} at the last briefing.${untold}` : odd ? `${ASKS}: the page that says it is gone.${untold}` : null;
+  }
+  const open = a.rows.filter((r) => !r.works && !r.dropped);
+  const { up, gone, dropped } = asksSince(a, before);
+  const words = (r) => r.words.replace(/[*_`]/g, '').replace(/[.\s]+$/, '');
+  const few = (list) => `${list.slice(0, OLDEST).join('; ')}${list.length > OLDEST ? `; and ${list.length - OLDEST} more` : ''}`;
+  const how = (r) => r.state.replace(/; /g, ', ');
+  const age = (r) => { const n = Math.round((Date.parse(today(f.now)) - Date.parse(r.day)) / DAY); return `${n > 0 ? `asked ${plural(n, 'day')} ago` : 'asked today'}${r.written ? ', as written' : ''}`; };
+  const oldest = [...open].sort((x, y) => String(x.day || '9').localeCompare(String(y.day || '9'))).slice(0, OLDEST);
+  const old = (r) => before.get(r.id) || before.get(r.was);
+  const changed = a.rows.filter((r) => old(r) && old(r).state !== r.state).map((r) => `${words(r)} (${r.works ? 'works now' : `now ${how(r)}`})`);
+  // a row moved up since then, with its proof, is said once here
+  const moves = [...up.map((x) => `${words(x)} (${x.leaves === 'works' ? 'works now' : `now ${LEFT}`})`), ...changed, ...dropped.map((x) => `${words(x)} (taken off the list by the Product Manager)`)];
+  if (!a.rows.length && !gone.length && !moves.length && !odd) return null;
+  const parts = [`${ASKS}: ${open.length + gone.length || 'nothing'}.`];
+  if (oldest.length) parts.push(`${open.length > oldest.length ? 'The oldest: ' : ''}${oldest.map((r) => `${words(r)} (${[r.day ? age(r) : '', r.state === 'not known' ? 'where it stands is not known' : how(r)].filter(Boolean).join(', ')})`).join('; ')}.`);
+  if (gone.length) parts.push(`Gone from the page with no proof: ${few(gone.map(words))}.`);
+  if (moves.length) parts.push(`Changed: ${few(moves)}.`);
+  else if (!none && !odd && open.length) parts.push('None of them changed since the last briefing.');
+  return parts.join(' ') + untold;
+}
+
 // ---- what is new on the page of what the product does (lib/owner-map.js), in the page's words ----
 const RUNS = ['live', 'checked'];
 const BUILT = ['merged', ...RUNS];
@@ -599,8 +672,11 @@ function brief(f, { prev, limit = 12 } = {}) {
   lines.push(merged || live || done
     ? `${since}: ${plural(merged, 'change')} merged, ${live} live, ${done} checked on the customer's app.`
     : `${since}: nothing new merged, live or checked on the customer's app.`);
+  // then what was asked and does not work yet; with room for one or two lines its count goes on the first
+  const asked = asksLine(f, prev);
+  if (asked && limit <= 2) lines[0] += ` ${asked.split('. ')[0].replace(/\.$/, '')}.`;
   // then the open problems: the resume time and stalls lead them (R-43)
-  const problems = [];
+  const problems = asked && limit > 2 ? [asked] : [];
   const r = resumesAt(f);
   if (r) problems.push(`The team resumes at ${require('./watchdog.js').clock(Date.parse(r))}, when the usage limit resets (restart scheduled).`);
   problems.push(...[...new Set(stallItems(f).map((x) => x.plain))].slice(0, r ? 1 : 2));
@@ -629,6 +705,8 @@ function brief(f, { prev, limit = 12 } = {}) {
   // a served product's queue that cannot be read is said on the same line, so no limit on lines drops it
   const unread = served.unread.length ? `; whether ${served.unread.join(', ')} holds a step for you could not be read` : '';
   problems.push(waits.length ? `Waiting on you: ${waits.join('; ')}${unread}.` : `Nothing is waiting on you${unread ? ` here${unread}` : ''}.`);
+  // it never costs the line on what waits on the owner: on a full day it stands on the first line
+  if (asked && problems[0] === asked && problems.length > limit - 2) lines[0] += ` ${problems.shift()}`;
   const waitsAt = problems.length;
   const next = items(f).filter((x) => x.section === 4).map((x) => x.plain);
   if (next.length) problems.push(`Today the team works on: ${next.slice(0, 2).join('; ')}${next.length > 2 ? `, and ${next.length - 2} more` : ''}.`);

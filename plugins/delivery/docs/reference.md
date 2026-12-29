@@ -1145,8 +1145,71 @@ names the row's capability in the list beside the page (The map by capability). 
   the Note column, moves there what Proof holds beyond item and count, names items in the comments, and lists the rows
   whose state or day differs from the records. Such a row is kept until it is settled or page and records agree. A page
   `feature-map.md` in an initiative's folder is moved to `.delivery/product-map.md`.
+- **You asked, not working yet.** A part of the page under a heading with exactly these words, for what the owner asked
+  for and does not have: one row for each ask, in the owner's words. A page without the part is computed as before, but for one thing: where the product is a plugin installed on this machine, "a change waits to be installed" in Proof is told from the installed version (*A row is to leave*, below).
+
+  ```markdown
+  ## You asked, not working yet
+
+  | Area | What you asked for | Where it stands | Asked | Note |
+  |---|---|---|---|---|
+  | shelf | I can lend a title to a friend |  |  |  | <!-- items: shop-12, shop-14; src=dec-chief-of-staff-000012 -->
+  | shelf | I can take my shelf to another shop |  | 2026-08-08 | until lending works | <!-- items: ; src=issue-21; read=2026-12-28; later=issue-21 -->
+  ```
+
+  - *The heading* is to be exactly this one. One that says the same in other signs, capitals, level or emphasis, or with a
+    count, is read all the same, as is a table with the first two of these columns anywhere on the page, and `check` asks for the exact
+    heading. Every table up to the next heading is read; rows after an empty line are read too, and named.
+  - *The source.* A row belongs here only with the owner's own words behind it, named in its comment: `src=dec-...` (more than one
+    with `+`), or `src=issue-<n>` for a public issue the owner opened. `check` names a row with none and says that it belongs
+    under what is planned. A record is read as every gate reads one: in this project's store, else that of the project whose
+    Chief of Staff serves it. It counts only when it rests on the owner's own words and its scope names the ask's own item, or, as `src` and `later`, when that item's title or description holds the record's quote word for word (white space aside, and only a quote of at least six words with letters and thirty characters): `check` then says for which item it was recorded, and names one that does neither. Where the ask has no item
+    there is nothing to compare, and `check` says what the record is about. One in records that cannot be read here
+    is said to be not checked. For an issue somebody has to look that it exists and was opened from the owner's account, and write the day
+    they did: `; read=YYYY-MM-DD`. Until then the row stands and is counted, and `check` names it; after it the page still says "as written", since no record of the project tells of the issue.
+    Whether the words say what the row says is the Product Manager's to look at.
+  - *The ask's item* is the first one in the comment, and every ask has its own; items after it are pieces of its work. An ask with
+    none says "no item yet", and is counted like any other; the tool knows it by a mark it writes in the comment (`ask=`), so that it stays the same ask once it has its item.
+  - *The label `owner-ask`* goes on the ask's own item in the tracker, and on no piece. `check` names each item that carries it and has no
+    row, and one that is only a piece. It is not the label `owner`, which also marks steps that wait on the owner. An ask that never got
+    an item or a row is not found, and `check` says so.
+  - *Where it stands* is the tool's, for the row as a whole: not started, started, merged, live but not seen working, "in part" when some of
+    it is live or proven and some is not, closed, or works, and "a change waits to be installed" beside it. After it comes the reason, item by item: which criteria
+    passed, which passed only in a test run, which have no pass, and what names nothing to check it by. Where the row names the ask's item
+    alone and nothing is proven on that, the items under it in the tracker are told too. The row says where each item under one in the tracker stands (how many, where there are more than eight); an item is "started" once one of those is: not where they are all cut, put off or not started. Planned checks (label `reality-check`) are no work and are left out. Other words written there go to the Note.
+  - *Put off* says by whom. `; later=<x>` in the comment names the owner's record, the plan (its folder under `.delivery/initiatives/`), or an issue: "put off by you" only on a record of
+    the owner's that holds; "in the ask itself" when it is the row's own source; else, and for an item deferred with nothing named, "put off by the team". It is said beside whatever work there is. `check` looks whether that plan or record is there, not what it says.
+  - *Left out by you* is an ask the owner took back: its item was cut on their record (`evidence.js cut`), or the comment names the record as `; dropped=dec-...`. The record's scope has to name that item, whatever the item's text holds, and it is not one the ask came with, now or in any earlier run, nor another record of the same words (signs and capitals aside, a piece of a sentence of six words or more too; a short answer such as "yes" only when it was given to the same question), which holds for a piece that was cut too; an ask with no item cannot be taken back so. It
+    is no longer counted, and its row may go. A cut or a `dropped` on any other word leaves the ask where it was, and `check` names it.
+  - *Asked* is the day of the owner's words, from the source, the earliest where there are several (`check` names an item older than that, since there may be earlier words); with none that gives a day, the day the item was made. An earlier day written there by hand (YYYY-MM-DD) stands;
+    nothing checks it, so the page and the briefing say "as written". Anything else written there,
+    a later day too, goes to the Note as it was, and `check` names it until a day is written or `settle <item>`. Where there is no day to put instead
+    it stays where it is.
+  - *A row is to leave* only when three things hold. (a) Every criterion of the ask's item and of every piece has a pass that counts by the done gate's rules: on the installed version, by
+    someone who did not build it. A waiver is no pass, and an item with no criteria cannot leave. (b) The check looked at the product: a run of a test file does not count. (c) No change of it waits to be
+    installed: the change an item last merged is looked for in the version this machine has installed (its install record and the clone beside it). Where nothing here ties the two, as in a clone that does not reach back, the page says "this machine cannot tell whether the installed version holds the change", which keeps the row too. With no install of the product on record on this machine, as for every product that is no plugin, there is nothing to compare: a change waits where the item is merged and not deployed, or its deploy on record is older than its last merge. Passes from before that change do not count. Merged, live, closed, put off or a closed piece never takes a row out. The tool takes none out; it says "works", and `check` asks for the row to be moved up.
+  - *How a pass was checked* is not said on its evidence row, so it is read from the output that was kept, which begins with the command (`scripts/lib/how-checked.js`). It is a look only when that
+    command asks the surface the planned check declares: a script that the surface's `app` names, a program it gives as a command (after a colon, in backticks, after "run" or as a path; not any word of it), or an http address on its `host` or one that `app` gives, port included. Asking for a version or a help text, `command -v`, a
+    file address, a host that serves files, and a check whose output was thrown away, or says anywhere that something could not be run or reached (connection refused, command not found, no such file or directory, permission denied and the like), are none, nor is anything beside the look that the tool does not know. "Passed only in a test run" is said only of a command known to run tests, "passed only by
+    reading a file" only of one known to read a file; everything else says "nothing tells whether it looked at the product": also a pass recorded by hand, and a planned step without a command, whatever its words say. So a product that is only
+    looked at by eye, with no command in its planned check, never gets to "works". `check` says what is missing. Reading what the product printed in the same check is part of the look. Passes that only read a file, only ran tests, or of which nothing tells are the Product Manager's to settle once nothing else keeps the row; until then `check` does not ask for it, nor while the output of one is only not on this machine. Where a text is itself what was asked for, the row stays.
+    Whether a thing has still to be switched on is on no record: `check` asks the Product Manager to look before moving the row.
+  - *In one place only.* `check` names an ask that stands under a heading with "planned" or one below it as well, by its items or by the same words, and one not proven yet whose own item, or whose words, stand in what the owner has, also after a planned row moved up there.
+  - *A row taken out before that* is named by `check`, and the briefing goes on counting it. For this the tool keeps the asks
+    it has seen, each with all items of its row, in a hidden list on its own "True as of" line, and judges the row as last
+    seen. A row that came and went between two runs of the tool is not seen. One taken out of that list too is still named by
+    the briefing, from the last plan, but not by `check`.
+  - *A piece taken out of a row that stays* is named too, and the row is judged with it. It leaves only with its own proof, or cut on the owner's record (`evidence.js cut`); nothing settles it away.
+  - *Settled.* An ask whose row is gone may be settled for one mistake only, by the Product Manager: no words of the owner's were ever behind it. `settle <item>` is refused where any source it was ever seen with holds. That the same ask stands in another row is no
+    reason, since nothing on record shows it: the row is put back. The tool keeps the sources of each ask and what was settled on the same hidden line,
+    and an ask settled away with its words is said once in the briefing. Where the same item also has a row of
+    what the owner has to settle, that is settled first and the ask at the next `settle`.
+  - *The briefing* says it each time while the part has rows: how many, the oldest three with their age, those gone from the page
+    with no proof, and what changed since the last plan. When the page itself is gone it says so, and how many it held. It covers the project's own page, not those of the products it serves. Nothing here holds a merge, a
+    deploy or a check.
 - **Commands** (`node scripts/product-map.js`): `check` (reads main's page, writes nothing) names what the Product Manager
-  has to settle: a shipped item no row names, a row that differs or has an unmarked item, a row that says "cut", a Note
+  has to settle: an ask with no source or one that does not hold, one that also stands under what is planned, one that works
+  and is still among the asks, one whose row is gone, a piece taken out of a row, an item labelled `owner-ask` with no row; a shipped item no row names, a row that differs or has an unmarked item, a row that says "cut", a Note
   beside a changed state, the text around the tables after the first run. `apply` brings the page up to date by hand.
   `none <item> --why '<reason>'` records that an item changes nothing a customer sees, and `settle <item>` or
   `settle text` that a row or the text is settled; these two are the Product Manager's. With no page nothing is written.
@@ -1812,7 +1875,8 @@ judgement in between (`scripts/lib/daily-plan.js`).
   changes"), each marked from its `state-*` label as merged, live or checked on the customer's app,
   checked only on the done gate's own verdict: the file matches the recorded evidence head, and the
   latest counting row of every criterion on the deployed sha is a pass. The plan row records fix states
-  too (`tracks`); against an older row no fix counts as shipped. The open problems follow: the resume
+  too (`tracks`); against an older row no fix counts as shipped. Then, where the product map has the part, one line "You asked,
+  not working yet" (The product map); on a full day it stands on the first line, and with one or two lines only its count does. The open problems follow: the resume
   time and stalls, a stopped area ("The import area is stopped until we fix why ..."), up to two blocking unknowns in
   the owner's words (assumptions and open technical spikes), what waits on the owner (open owner steps,
   and open questions whose scoped beads are not all closed: answered, withdrawn and stale questions are
