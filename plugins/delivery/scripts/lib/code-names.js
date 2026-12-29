@@ -284,6 +284,21 @@ function inFile(an) {
   }
   return an.names;
 }
+// Whether `this` at an index of a member's code is that of its class. A method or a getter of an object written inside it, or
+// a function, has its own; an arrow function, a block and the object itself do not. In doubt, false
+function thisIsOwn(code, index) {
+  if (/\bfunction\b/.test(code)) return false;
+  const open = []; for (let i = 0; i < index; i++) if ('([{'.includes(code[i])) open.push(i); else if (')]}'.includes(code[i])) open.pop();
+  return open.every((i, n) => {
+    if (code[i] !== '{' || !n) return true; // the first is the member's own body
+    const before = code.slice(0, i).trimEnd();
+    if (/(?:=>|[(=:,[?|&;{}]|\b(?:return|default|else|try|do|finally))$/.test(before)) return true;
+    if (!before.endsWith(')')) return false;
+    let d = 0; let k = before.length - 1; for (; k >= 0; k--) if (before[k] === ')') d++; else if (before[k] === '(' && !--d) break;
+    return /(?:^|[^\w$.])(?:if|for|for\s+await|while|switch|catch)\s*$/.test(before.slice(0, k));
+  });
+}
+
 function callsInFile(an, u) {
   if (u.calls) return u.calls;
   const names = inFile(an); const out = new Set();
@@ -298,7 +313,7 @@ function callsInFile(an, u) {
   for (const m of u.code.matchAll(/(?:\bthis\s*\.\s*(#?[\w$]+)|(#[A-Za-z_$][\w$]*))/g)) {
     // `this` in a class is that class: its own member, or that of a class that extends another. Where it has none of that
     // name, or the function holds another that may have a `this` of its own, anybody's
-    const l = an.members.get(m[1] || m[2]) || []; const cls = u.kind === 'member' ? u.parent.name : u.names[0]; const own = m[1] && !m[1].startsWith('#') && /\bfunction\b|\.\s*(?:call|apply|bind)\b|[{,]\s*(?:async\s+)?[\w$]+\s*\([^()]*\)\s*\{/.test(u.code) ? [] : l.filter((x) => x.parent.name === cls);
+    const l = an.members.get(m[1] || m[2]) || []; const cls = u.kind === 'member' ? u.parent.name : u.names[0]; const own = m[1] && !m[1].startsWith('#') && (/\.\s*(?:call|apply|bind)\b/.test(u.code) || !thisIsOwn(u.code, m.index)) ? [] : l.filter((x) => x.parent.name === cls);
     for (const x of own.length ? l.filter((y) => own.includes(y) || /\bextends\b/.test(y.parent.code)) : l) if (x !== u) out.add(x);
   }
   u.calls = out;
@@ -548,4 +563,4 @@ function usersIn(an, isIt) {
   return found ? out : null;
 }
 
-module.exports = { mask, analyse, changedUnits, namedUnits, usersIn, walksAll, reachOf, callsInFile, standsFor, behind, unitAt, lineAt, readersOf };
+module.exports = { mask, analyse, changedUnits, namedUnits, usersIn, walksAll, reachOf, callsInFile, thisIsOwn, standsFor, behind, unitAt, lineAt, readersOf };

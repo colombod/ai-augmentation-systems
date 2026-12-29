@@ -557,7 +557,7 @@ test('a class and a server of named tools: each method and each tool is its own'
 });
 
 test('a method of one class is not the method of that name of another, where the class can be told', () => {
-  const STORE = "export class Rows {\n  readonly #q: any;\n  rows(x: string) {\n    return this.#q.all(x);\n  }\n}\nexport class Marks {\n  readonly #q: any;\n  rows(x: string) {\n    return this.#q.get(x);\n  }\n}\nexport class Old extends Rows {}\n";
+  const STORE = "export class Rows {\n  readonly #q: any;\n  all() {\n    return 1;\n  }\n  rows(x: string) {\n    return this.#q.all(x);\n  }\n}\nexport class Marks {\n  readonly #q: any;\n  rows(x: string) {\n    return this.#q.get(x);\n  }\n}\nexport class Old extends Rows {}\n";
   const go = (user, change = (t) => t.replace('q.get(x)', 'q.get(x, 1)')) => { const r = touch(repo({ ...FILES(), 'src/store.ts': STORE, 'src/user.ts': user, '.delivery/features.json': JSON.stringify({ capabilities: [{ id: 'user', name: 'U', anchors: ['src/user.ts'] }], shared: { anchors: ['src/store.ts'] }, none: ['.delivery/**', 'elsewhere/**', 'shop/**'] }) }), { 'src/store.ts': change }); return ids(r.restsOn); };
   const FROM = "import { Rows, Marks, Old } from './store.js';\n"; const inClass = (field, call) => `${FROM}export class Look {\n  ${field}\n  see() {\n    return ${call};\n  }\n}\n`;
   const rows = (t) => t.replace('q.all(x)', 'q.all(x, 1)');
@@ -602,6 +602,28 @@ test('whose object a method is called on, in doubt: any class with a method of t
     ['one of two', true, 'function all(x) {\n  const r = x || new DayStore();\n  return r.rows();\n}\n'], ['given another value', true, 'function all(x) {\n  let r = new DayStore();\n  if (x) r = x.reader;\n  return r.rows();\n}\n'], ['handed in', true, 'const r = new DayStore();\nfunction all(r) {\n  return r.rows();\n}\n'],
     ['the class by another name', true, `const { LogReader: Day } = ${REQ}('./marks.js');\nfunction all() {\n  const DayStore = Day;\n  const r = new DayStore();\n  return r.rows();\n}\n`],
   ]) assert.equal(go(user), want, what);
+});
+
+test('a declared class tells whose method is called only where no object of the changed class can stand there', () => {
+  const HEAD = "import { LogReader, DayStore } from './marks.js';\n"; const SAVE = '  save() {\n    return 3;\n  }\n';
+  // the changed class, LogReader, has no save, so that alone keeps it out
+  const go = (user, { head = '', more = '', save = SAVE, files = {} } = {}) => ids(touch(repo({ ...FILES(), 'src/marks.ts': `export class LogReader${head} {\n  rows() {\n    return 1;\n  }\n${more}}\nexport class DayStore {\n  rows() {\n    return 2;\n  }\n${save}}\n`, 'src/user.ts': HEAD + user, ...files, '.delivery/features.json': JSON.stringify({ capabilities: [{ id: 'm', name: 'M', anchors: ['src/marks.ts'] }, { id: 'user', name: 'U', anchors: ['src/user.ts'] }], none: ['.delivery/**', 'elsewhere/**', 'shop/**', 'src/sub.ts'] }) }), { 'src/marks.ts': (x) => x.replace('return 1', 'return 9') }).restsOn).includes('user');
+  const PROP = 'export class V {\n  constructor(private readonly store: DayStore) {}\n  total() {\n    return this.store.rows();\n  }\n}\n'; const PARAM = 'export function total(store: DayStore) {\n  return store.rows();\n}\n';
+  const MADE = 'export function total() {\n  const s = new DayStore();\n  return s.rows();\n}\n'; const field = (rest, first = 'private store: DayStore = new DayStore();') => `export class V {\n  ${first}\n${rest}\n  total() {\n    return this.store.rows();\n  }\n}\n`;
+  const view = (body, first = 'private store: DayStore = new DayStore();') => `export class V {\n  ${first}\n  view() {\n    ${body}\n  }\n}\n`;
+  for (const [what, user, o] of [
+    ['a property', PROP], ['a parameter', PARAM], ['made there, though of one shape', MADE, { save: '' }], ['a field, set again to one of the class', field('  reset() {\n    this.store = new DayStore();\n  }')], ['set from a parameter of the class', field('  constructor(x: number, s: DayStore) {\n    this.store = s;\n  }', '#x;\n  private store: DayStore;')],
+    ['in an arrow function', view('return [1].map(() => { if (this.store) { return this.store.rows(); } return { n: () => this.store.rows() }; });')], ['in an object', view('return { n: this.store.rows() };')],
+  ]) assert.equal(go(user, o), false, what);
+  for (const [what, user, o] of [
+    ['implements it', PROP, { head: ' implements DayStore', more: SAVE }], ['implements it, a parameter', PARAM, { head: ' implements DayStore' }], ['of one shape', PROP, { save: '' }], ['of one shape, a parameter', PARAM, { save: '' }], ['of one shape and more', PROP, { more: `${SAVE}  load() {\n    return 4;\n  }\n` }],
+    ['a class under it', PARAM, { files: { 'src/sub.ts': "import { LogReader } from './marks.js';\nexport class Sub extends LogReader {\n  save() {\n    return 5;\n  }\n}\n" } }],
+    ['set again in a method', field('  use(r: any) {\n    this.store = r;\n  }')], ['set where nothing else is', field('  use(r: any) {\n    this.store ??= r;\n  }')], ['set from one of two', field('  use(r: any) {\n    this.store = r ?? new DayStore();\n  }')], ['set from a parameter given another value', field('  use(r: DayStore, x: any) {\n    r = x;\n    this.store = r;\n  }')], ['set from a name that shades it', field('  use(r: DayStore, l: any) {\n    l.map((r) => { this.store = r; });\n  }')],
+    ['set at first', field('', 'private store: DayStore = make();')], ['taken apart', field('  use(r: any) {\n    ({ a: this.store } = r);\n  }')], ['by its name in quotes', field("  use(r: any) {\n    this['store'] = r;\n  }")], ['by all at once', field('  use(r: any) {\n    Object.assign(this, r);\n  }')], ['by somebody else', `${field('', 'store: DayStore = new DayStore();')}export const set = (v: V, r: any) => { v.store = r; };\n`],
+    ['a getter of an object', view('return { store: new LogReader(), get n() { return this.store.rows(); } };')], ['a method of an object', view('return { store: new LogReader(), n() { return this.store.rows(); } };')], ['a method with a type', view('return { store: new LogReader(), n(): number { return this.store.rows(); } };')], ['on lines of its own', view('return {\n      store: new LogReader(),\n      n(\n        x: () => void,\n      ): number {\n        return this.store.rows();\n      },\n    };')],
+    ['a static method', 'export class V {\n  store: DayStore = new DayStore();\n  static total() {\n    return this.store.rows();\n  }\n}\n'], ['its method written over', 'export function total() {\n  const s = new DayStore();\n  const r = new LogReader();\n  s.rows = r.rows.bind(r);\n  return s.rows();\n}\n'],
+  ]) assert.equal(go(user, o), true, what);
+  assert.equal(go("export function total() {\n  const s = new DayStore();\n  DayStore.prototype.rows = other;\n  return s.rows();\n}\n"), true);
 });
 
 test('an edit under one subcommand does not reach a caller that runs another', () => {

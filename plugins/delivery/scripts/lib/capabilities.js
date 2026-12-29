@@ -351,7 +351,7 @@ function impact({ repo, head, base = null, changes, at, ambiguous = [], every = 
       if (cu && cu.load && !hits.size) hit(null, null);
       // a method, called on an object that came from the file
       const an = cu && look(e.from);
-      if (an) for (const x of cu.exported) if (x.includes('.')) { const m = x.slice(x.indexOf('.') + 1); if (!m.startsWith('#')) for (const u of U.callersOf(an, x, look(p))) hit(u, [x]); }
+      if (an) for (const x of cu.exported) if (x.includes('.')) { const m = x.slice(x.indexOf('.') + 1); if (!m.startsWith('#')) for (const u of U.callersOf(map, an, x, look(p))) hit(u, [x]); }
       if (!hits.size) continue;
       const passed = new Map();
       for (const [unit, names] of hits) {
