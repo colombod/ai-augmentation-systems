@@ -528,8 +528,97 @@ test('a fix bead with no merge closes an A3 only when the pass is on the failed 
   h.refine();
   const done = h.close(h.pass('v1.4.2'));
   assert.equal(done.code, 0, done.out);
-  assert.match(done.out, /the check was at fault: same build, refined step, so no merge is needed/);
+  assert.match(done.out, /the check was at fault: its step was changed, so no merge is needed/);
   assert.equal(AN.a3s(h.root).find((x) => x.id === a3).closed.check_only, true);
+});
+
+// 459t.69: no product pull request is owed for a fault in the check or in a project's own records
+test('an A3 closes with no fix bead when the check step was changed, on a later build too', () => {
+  const h = intake();
+  const { a3 } = h.fail();
+  const close = (proof) => h.a3('delivery-lead', `close ${a3} --proof ${proof} ${SECTIONS}`);
+  const unchanged = close(evIdOf(h.run(1, 'pass', 'v1.4.2').out));
+  assert.equal(unchanged.code, 1, unchanged.out);
+  assert.match(unchanged.out, /no check step of the failed criterion changed/);
+  assert.equal(h.bash('delivery-lead', `${h.script('reality-check.js')} refine ${ID} --criterion 1 --step 1 --command 'node check-import.js' --match 'IMPORT-OK'`).code, 0);
+  h.deploy('e5550000', 'v1.4.3');
+  const done = close(evIdOf(h.run(1, 'pass', 'v1.4.3').out));
+  assert.equal(done.code, 0, done.out);
+  assert.match(done.out, /fixes the changed check step, proved by/);
+  assert.equal(AN.a3s(h.root).find((x) => x.id === a3).closed.check_only, true);
+});
+
+// a commit's time has whole seconds: the first one after the failed row, waited out so a later pass is after it
+function nextSecond(h) {
+  const t = (Math.floor(Date.parse(G.readEvidence(h.root, ID)[0].at) / 1000) + 1) * 1000;
+  while (Date.now() <= t) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
+  return new Date(t).toISOString();
+}
+
+// a project's own records: a repository with a main branch, one commit per call, dated as asked
+function recordsRepo() {
+  const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'records-'));
+  const git = (args, at) => require('child_process').execFileSync('git', ['-C', dir, ...args], { encoding: 'utf8', stdio: 'pipe', env: { ...process.env, ...(at ? { GIT_COMMITTER_DATE: at, GIT_AUTHOR_DATE: at } : {}) } }).trim();
+  git(['init', '-q', '-b', 'main']); git(['config', 'user.email', 't@t']); git(['config', 'user.name', 't']);
+  const commit = (file, at) => {
+    fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
+    fs.appendFileSync(path.join(dir, file), 'x\n');
+    git(['add', '--', file]); git(['commit', '-q', '-m', file], at);
+    return git(['rev-parse', 'HEAD']);
+  };
+  commit('README.md', '2001-01-01T00:00:00Z');
+  return { dir, git, commit };
+}
+
+test('an A3 closes on a commit of a project\'s records on main, later than the failed row, and names it', () => {
+  const h = intake();
+  const { a3 } = h.fail();
+  const r = recordsRepo();
+  const page = '.delivery/product-map.md';
+  const soon = nextSecond(h);
+  const later = '2099-01-01T00:00:00Z';
+  const old = r.commit(page, '2002-01-01T00:00:00Z');
+  const mixed = (() => { fs.writeFileSync(path.join(r.dir, 'app.js'), '1'); r.git(['add', 'app.js']); return r.commit(page, soon); })();
+  const book = r.commit('.delivery/reviews/a3-x.md', soon);
+  r.git(['checkout', '-q', '-b', 'side']);
+  const side = r.commit('.delivery/notes.md', soon);
+  r.git(['checkout', '-q', 'main']);
+  const good = r.commit(page, soon);
+  const early = evIdOf(h.run(1, 'pass', 'v1.4.2').out);
+  const after = r.commit(page, later);
+  const close = (commit, proof = early) => h.a3('delivery-lead', `close ${a3} --proof ${proof} --commit ${commit} --records '${r.dir}' ${SECTIONS}`);
+  for (const [commit, why] of [
+    [old, /is older than the failed row/],
+    [mixed, /changes more than a project's own records/],
+    [book, /changes only the records of the work itself/],
+    [side, /is not on the main branch/],
+    ['0000000', /is not a commit of/],
+    ['main', /is not a commit of/],
+    [after, /did not pass after/],
+  ]) {
+    const no = close(commit);
+    assert.equal(no.code, 1, `${why}: ${no.out}`);
+    assert.match(no.out, why);
+  }
+  const done = close(good);
+  assert.equal(done.code, 0, done.out);
+  const closed = AN.a3s(h.root).find((x) => x.id === a3).closed;
+  assert.equal(closed.commit, good);
+  assert.equal(closed.records, path.basename(r.dir));
+  assert.match(fs.readFileSync(path.join(h.root, AN.a3File(a3)), 'utf8'), new RegExp(`fixed_by_commit: ${good} `));
+  assert.match(h.a3('delivery-lead', 'list').out, new RegExp(`fixes commit ${good.slice(0, 12)} of records-`));
+});
+
+test('a fix bead with a pull request that is not merged holds its A3 open, commit or not', () => {
+  const h = intake();
+  const { a3 } = h.fail();
+  h.bash('delivery-lead', `bd create --id ex-open --title 'Files arrive' --labels bug --metadata '{"a3":"${a3}"}'`);
+  require('./lib/reviews.js').append(h.root, '77', { type: 'request', head: 'a'.repeat(40), beads: ['ex-open'], at: new Date().toISOString() }, 'delivery-lead');
+  const r = recordsRepo();
+  const good = r.commit('.delivery/product-map.md', nextSecond(h));
+  const no = h.a3('delivery-lead', `close ${a3} --fix ex-open --proof ${evIdOf(h.run(1, 'pass', 'v1.4.2').out)} --commit ${good} --records '${r.dir}' ${SECTIONS}`);
+  assert.equal(no.code, 1, no.out);
+  assert.match(no.out, /ex-open is not merged yet/);
 });
 
 test('one fix bead that names several A3s in a3: serves each of them', () => {

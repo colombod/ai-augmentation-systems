@@ -2,15 +2,17 @@
 // scripts/a3.js — the A3: a short root-cause record that lifts a stop (R-22).
 //   a3.js new --trigger andon:<failed ev row>|ci:main|flaky:<test> [--title ..] [--problem ..] [--evidence ..]
 //             [--expected ..] [--cause ..] [--class ..] [--countermeasure ..] [--check ..]
-//   a3.js close <a3> --fix <bead> [--fix <bead>]... --proof <ev row | run ref> [--cause ..] [--class ..] ...
+//   a3.js close <a3> [--fix <bead>]... --proof <ev row | run ref> [--commit <sha> [--records <dir>]] [--cause ..] ...
 //   a3.js show <a3> | a3.js list [--json]                                  read only
 // The record is .delivery/reviews/<a3>.md (templates/a3.md: problem as observed, the evidence row, what
 // was expected, the root cause, the class of defect, the fix across the class, the check that proves
 // it); its open and close are rows in the andon ledger (lib/andon.js). The Delivery Manager and the
 // Product Manager write and close it; the Reality Checker may open one and draft its problem, evidence
-// and expected sections from its own row. Close needs every section filled, the fix beads, and the
-// proof: for a failed check, a counting pass on the same criterion after the failure, on the deployed
-// version; otherwise the green run or the passing check. Exit codes: 0 done; 1 refused; 2 usage.
+// and expected sections from its own row. Close needs every section filled, the fix, and the proof: for
+// a failed check, a counting pass on the same criterion after the failure, on the deployed version;
+// otherwise the green run or the passing check. The fix is the fix beads, merged; or, for a failed check
+// that no change of the product answers, a check step changed after the failed row, or (--commit) a
+// commit of a project's own records on its main branch. Exit codes: 0 done; 1 refused; 2 usage.
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
@@ -19,9 +21,9 @@ const G = require('./lib/gates.js');
 const { whoAmI } = require('./lib/gate-context.js');
 const { withLock } = require('./lib/lock.js');
 
-const USAGE = 'usage: a3.js new --trigger andon:<ev row>|ci:main|flaky:<test> [--title t] [--problem t] [--evidence t] [--expected t] [--cause t] [--class t] [--countermeasure t] [--check t] | close <a3> --fix <bead>... --proof <ev row|run> [section flags] | show <a3> | list [--json]';
+const USAGE = 'usage: a3.js new --trigger andon:<ev row>|ci:main|flaky:<test> [--title t] [--problem t] [--evidence t] [--expected t] [--cause t] [--class t] [--countermeasure t] [--check t] | close <a3> [--fix <bead>]... --proof <ev row|run> [--commit <sha> [--records <project dir>]] [section flags] | show <a3> | list [--json]';
 const SECTION_FLAGS = A.SECTIONS.map(([k]) => `--${k}`);
-const VALUE = ['--trigger', '--title', '--proof', '--project', ...SECTION_FLAGS];
+const VALUE = ['--trigger', '--title', '--proof', '--commit', '--records', '--project', ...SECTION_FLAGS];
 const WRITERS = ['delivery-lead', 'product-manager'];
 const DRAFTERS = ['reality-checker'];
 const DRAFT = ['problem', 'evidence', 'expected'];
@@ -45,6 +47,13 @@ const sha12 = (s) => crypto.createHash('sha256').update(s).digest('hex').slice(0
 const fileOf = (root, id) => path.join(root, A.a3File(id));
 const readText = (root, id) => { try { return fs.readFileSync(fileOf(root, id), 'utf8'); } catch (err) { return null; } };
 const roleName = (r) => ({ 'delivery-lead': 'Delivery Manager', 'product-manager': 'Product Manager', 'reality-checker': 'Reality Checker' }[r] || r);
+
+const openPr = (root, bead) => {
+  const R = require('./lib/reviews.js');
+  return R.listPrs(root).some((p) => R.read(root, p).rows.some((r) => (r.beads || []).includes(bead)));
+};
+// what a closed A3 names as its fix: the beads, the records commit, or else the changed check
+const fixedBy = (c) => [...c.fixes, ...(c.commit ? [`commit ${c.commit.slice(0, 12)} of ${c.records}`] : [])].join(', ') || 'the changed check step';
 
 // fill the named sections of an A3 file that are still empty
 function fill(text, a) {
@@ -70,7 +79,7 @@ function failedRow(root, store, rowId) {
 
 // the proof of a failed check: a counting pass of the current wording of its criterion, on the sha
 // deployed now, which is a later build than the one that failed. [why, fix] or null
-function andonProof(who, store, f, proof) {
+function andonProof(who, store, f, proof, record) {
   const C = require('./lib/gate-context.js');
   const m = EV.exec(proof);
   const pass = m && m[1] === f.beadId ? G.readEvidence(who.root, m[1]).find((r) => r.id === proof) : null;
@@ -79,7 +88,8 @@ function andonProof(who, store, f, proof) {
   // a pass on the build that failed proves nothing was fixed in the product, unless the check itself was
   // at fault (a3-reality-checker-28): the failed criterion's own step changed between the fail and the
   // pass, so the fix is the script, the build is the same, and the row is the first honest reading
-  if (G.shaMatch(pass.sha, f.row.sha)) {
+  if (record && !(Date.parse(pass.at) > record.at)) return [`${pass.id} did not pass after ${record.sha.slice(0, 12)} was committed`, again];
+  if (!record && G.shaMatch(pass.sha, f.row.sha)) {
     const why = sameBuildProblem(who.root, f.row, pass, f.beadId);
     if (why) return [why, again];
   }
@@ -98,12 +108,36 @@ function andonProof(who, store, f, proof) {
 }
 
 // The proof shows the check, not the product, was at fault: a pass of the failed criterion after the
-// failure, on the build that failed, with what one of that criterion's steps runs or matches changed
-// (andonProof judges the rest)
+// failure, with what one of that criterion's steps runs or matches changed in between (andonProof judges
+// the rest). No product pull request is then owed, on whichever build the pass ran.
 function checkWasAtFault(root, f, proof) {
   const pass = G.readEvidence(root, f.beadId).find((r) => r.id === proof);
   return Boolean(pass && pass.type === 'row' && pass.result === 'pass' && Number(pass.criterion) === Number(f.row.criterion) && pass.seq > f.row.seq
-    && G.shaMatch(pass.sha, f.row.sha) && !sameBuildProblem(root, f.row, pass, f.beadId));
+    && Date.parse(pass.at) > Date.parse(f.row.at) && stepChange(root, f.row, pass).changed);
+}
+
+// What the plugin writes about the work itself: a commit of these alone changes nothing a check looks at
+const BOOKKEEPING = /(^|\/)\.delivery\/(andon|cache|evidence|invocations|reviews|runs|usage|warnings|watchdog)\//;
+
+// A fix that is a commit of a project's own records: { sha, at, records } or { why, fix }. It is on that
+// repository's main branch, later than the failed row, and changes records only: a change of the product
+// is merged through its pull request, and closes on its fix bead.
+function recordFix(dir, ref, fail) {
+  const git = (...args) => {
+    try { return require('child_process').execFileSync('git', ['-C', dir, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim(); } catch (err) { return null; }
+  };
+  const top = git('rev-parse', '--show-toplevel');
+  if (!top) return { why: `${dir} is not a git repository`, fix: 'Name the directory of the project whose records hold the fix: --records <project dir>' };
+  const sha = /^[0-9a-f]{7,40}$/i.test(String(ref)) ? git('rev-parse', '--verify', '-q', `${ref}^{commit}`) : null;
+  if (!sha) return { why: `${ref} is not a commit of ${path.basename(top)}`, fix: 'Name the commit by its sha, after a git fetch there' };
+  const main = ['refs/remotes/origin/HEAD', 'refs/remotes/origin/main', 'refs/remotes/origin/master', ...(git('remote') ? [] : ['refs/heads/main', 'refs/heads/master'])].find((b) => git('rev-parse', '--verify', '-q', b));
+  if (!main || git('merge-base', '--is-ancestor', sha, main) === null) return { why: `${sha.slice(0, 12)} is not on the main branch of ${path.basename(top)}`, fix: 'Get it merged there, then git fetch and close' };
+  const at = Number(git('show', '-s', '--format=%ct', sha)) * 1000;
+  if (!(at > Date.parse(fail.at))) return { why: `${sha.slice(0, 12)} is older than the failed row ${fail.id}, so it cannot be its fix`, fix: 'Name the commit that put the fault right' };
+  const files = (git('diff', '--name-only', `${sha}^1`, sha) || '').split('\n').filter(Boolean);
+  if (!files.length || !files.every((x) => /(^|\/)\.delivery\//.test(x))) return { why: `${sha.slice(0, 12)} changes ${files.length ? 'more than a project\'s own records (.delivery/)' : 'nothing that can be read'}`, fix: 'A change of the product closes on its merged fix bead: --fix <bead>' };
+  if (files.every((x) => BOOKKEEPING.test(x))) return { why: `${sha.slice(0, 12)} changes only the records of the work itself (evidence, reviews, stops), which fixes nothing`, fix: 'Name the commit that put the fault right' };
+  return { sha, at, records: path.basename(top) };
 }
 
 // Why a pass on the build that failed does not prove a fix, or null when what a step of the failed
@@ -227,7 +261,7 @@ function main(argv, { cwd = process.cwd(), env = process.env, bd, now, who: give
   if (sub === 'list') {
     if (a.json) return { code: 0, out: JSON.stringify(all) };
     if (!all.length) return { code: 0, out: 'No A3 records.' };
-    return { code: 0, out: all.map((x) => `${x.id} ${x.closed ? `closed ${String(x.closed.at).slice(0, 16)}` : 'open'} ${x.trigger}${x.area ? ` (area ${x.area})` : ''}${x.closed ? `; fixes ${x.closed.fixes.join(', ')}, proof ${x.closed.proof}` : `; missing: ${A.missingSections(readText(who.root, x.id) || '').join(', ') || 'nothing, close it'}`}`).join('\n') };
+    return { code: 0, out: all.map((x) => `${x.id} ${x.closed ? `closed ${String(x.closed.at).slice(0, 16)}` : 'open'} ${x.trigger}${x.area ? ` (area ${x.area})` : ''}${x.closed ? `; fixes ${fixedBy(x.closed)}, proof ${x.closed.proof}` : `; missing: ${A.missingSections(readText(who.root, x.id) || '').join(', ') || 'nothing, close it'}`}`).join('\n') };
   }
   if (sub === 'show') {
     const x = all.find((y) => y.id === id);
@@ -294,13 +328,25 @@ function main(argv, { cwd = process.cwd(), env = process.env, bd, now, who: give
     if (missing.length) return refuse(`${id} has no ${missing.join(', ')}`, `Fill it in (.delivery/reviews/${id}.md, or a3.js close ${id} --${A.SECTIONS.find(([, h]) => h === missing[0])[0]} '...'), then close it`);
     const weak = A.weakSections(text);
     if (weak.length) return refuse(`${id}: ${weak.join(', ')} ${weak.length > 1 ? 'are' : 'is'} placeholders or under ${A.MIN_WORDS} words`, 'Write what was found: the cause in a paragraph, the class of defect, the fix across it and the check that ran');
-    if (!a.fix.length || !a.proof) return refuse('a close links the fix bead(s) and the proving check', `a3.js close ${id} --fix <bead> --proof <ev row or run>`);
+    const usage = `a3.js close ${id} --fix <bead> --proof <ev row or run> (or, when the fix is in a project's records, --commit <sha> [--records <project dir>] in place of --fix)`;
+    if (!a.proof) return refuse('a close links the fix and the proving check', usage);
+    if (a.records !== undefined && a.commit === undefined) return refuse('--records names where --commit is: name the commit too', usage);
     const f = /^andon:/.test(x.trigger) ? failedRow(who.root, store, x.trigger.slice(6)) : null;
     if (f && f.why) return refuse(f.why);
     // the fix beads exist, are linked to this failure, and are merged
     const links = f ? [f.row.id, f.beadId, f.bead && String((f.bead.metadata || {}).story || '')].filter(Boolean) : [];
-    // a check that was at fault is put right by refining it: there is no pull request to merge
+    // a check that was at fault is put right by refining it, and a fault in a project's records by a
+    // commit there: neither has a product pull request to merge
     const checkOnly = Boolean(f) && checkWasAtFault(who.root, f, a.proof);
+    // a named fix bead on a later build may be a change of the product: the merge rule stays for it
+    const sameBuildCheck = checkOnly && G.shaMatch(G.readEvidence(who.root, f.beadId).find((r) => r.id === a.proof).sha, f.row.sha);
+    let record = null;
+    if (a.commit !== undefined) {
+      if (!f) return refuse(`--commit answers a failed check; ${x.trigger} closes on its fix bead and a green run`, usage);
+      record = recordFix(path.resolve(cwd, a.records || who.root), a.commit, f.row);
+      if (record.why) return refuse(record.why, record.fix);
+    }
+    if (!a.fix.length && !checkOnly && !record) return refuse('a close links the fix and the proving check, and no check step of the failed criterion changed between the failed row and this one', usage);
     for (const b of a.fix) {
       const found = require('./lib/bd.js').lookupBead(store(), b);
       if (found.error) return refuse(require('./lib/bd.js').lookupProblem(b, found));
@@ -310,13 +356,16 @@ function main(argv, { cwd = process.cwd(), env = process.env, bd, now, who: give
       const fixes = String(m.fixes || '').replace(/\s+#.*$/, '').trim();
       const named = A.a3sOf(bead);
       if (!links.includes(fixes) && !named.includes(id)) return refuse(`${b} is not linked to this failure (${links.length ? `fixes: ${[...new Set(links)].join(', ').replace(/, ([^,]*)$/, ' or $1')}, or ` : ''}a3: ${id})`, `The Delivery Manager links it: bd update ${b} --metadata '{"a3":"${[...named, id].join(', ')}"}'`);
-      if (!checkOnly && !A.mergedBead(who.root, bead)) return refuse(`${b} is not merged yet`, `Merge its pull request first (merge-gate.js merged <pr>), then close ${id}`);
+      const merged = A.mergedBead(who.root, bead);
+      // a fix with a pull request is a change of the product: it closes only once that is merged
+      if (!merged && (openPr(who.root, b) || !(sameBuildCheck || record))) return refuse(`${b} is not merged yet`, `Merge its pull request first (merge-gate.js merged <pr>), then close ${id}`);
     }
-    const proofWhy = f ? andonProof(who, store, f, a.proof) : x.trigger === 'ci:main' ? ciProof(who, rows, a.proof, gh) : flakyProof(who, rows, x.trigger.slice(6), a.proof, gh);
+    const proofWhy = f ? andonProof(who, store, f, a.proof, record) : x.trigger === 'ci:main' ? ciProof(who, rows, a.proof, gh) : flakyProof(who, rows, x.trigger.slice(6), a.proof, gh);
     if (proofWhy) return refuse(proofWhy[0], proofWhy[1]);
-    fs.writeFileSync(fileOf(who.root, id), text.replace(/^(---[\s\S]*?\n)(---)/, `$1closed: ${at}\n$2`));
-    const row = A.append(who.root, { type: 'a3-close', a3: id, fixes: a.fix, proof: a.proof, ...(checkOnly ? { check_only: true } : {}), hash: sha12(text), by: who.roleId, actor: who.actor || who.instance, at }, who.instance);
-    return { code: 0, row, out: `${id}: closed (${row.id}); fixes ${a.fix.join(', ')}, proved by ${a.proof}${checkOnly ? ' (the check was at fault: same build, refined step, so no merge is needed)' : ''}. The stop on ${x.trigger} lifts once nothing else holds it.` };
+    const commit = record ? { commit: record.sha, records: record.records } : {};
+    fs.writeFileSync(fileOf(who.root, id), text.replace(/^(---[\s\S]*?\n)(---)/, `$1closed: ${at}\n${record ? `fixed_by_commit: ${record.sha} (${record.records})\n` : ''}$2`));
+    const row = A.append(who.root, { type: 'a3-close', a3: id, fixes: a.fix, proof: a.proof, ...commit, ...(checkOnly ? { check_only: true } : {}), hash: sha12(text), by: who.roleId, actor: who.actor || who.instance, at }, who.instance);
+    return { code: 0, row, out: `${id}: closed (${row.id}); fixes ${fixedBy(row)}, proved by ${a.proof}${checkOnly ? ' (the check was at fault: its step was changed, so no merge is needed)' : ''}. The stop on ${x.trigger} lifts once nothing else holds it.` };
   }
   return { code: 2, out: USAGE };
 }
