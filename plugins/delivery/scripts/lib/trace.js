@@ -215,7 +215,7 @@ function pieceOf(root, bead, ctx) {
   const off = G.unrecorded(bead) ? ` (${G.unrecorded(bead)})` : '';
   if (!state && pr) return { ...p, far: 'no record', missing: `item ${bead.id} names pull request ${pr} and has no merge recorded${off}` };
   if (!state) return { ...p, far: 'started', missing: `item ${bead.id} has no merge recorded${off}` };
-  if (state === 'merged') return { ...p, far: 'merged', missing: `item ${bead.id} is merged and has no deploy recorded` };
+  if (state === 'merged') return { ...p, far: 'merged', missing: `item ${bead.id} is merged and has no deploy ${p.deploy ? 'of that merge ' : ''}recorded` };
   const c = proofOf(root, bead, ctx);
   p.proof = { rows: c.rows, waivers: c.waivers || [], passed: c.passed || 0, waived: c.waived || 0, total: c.total };
   if (state === 'deployed') return { ...p, far: 'live', missing: `item ${bead.id} is live and not marked checked${c.why ? ` (${c.why})` : ''}` };

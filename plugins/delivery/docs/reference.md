@@ -475,8 +475,9 @@ merged <pr>`, or `evidence.js state <bead> merged --pr <n> --sha <commit>` where
 `merged` with neither a recorded merge nor `--sha` is refused. A label that is simply wrong is taken off
 (`bd update <bead> --remove-label state-merged`).
 Taking it off does not undo a merge: where an item records one (`merged_pr` with `merged_at`), the
-capability map's requirements and asks and the products view still say merged, or live when its recorded
-deploy is not older, even with no state label. The gates, claims and counts read the labelled state only.
+capability map's requirements and asks, the products view and the briefing still say merged, or live when its recorded
+deploy is not older, even with no state label. Such an item also waits on evidence with the
+Delivery Manager, not with its holder. The gates, claims and counts read the labelled state only.
 
 **Reality checks (R-33).** A customer surface no test reaches is checked by an agent with browser
 control or computer use, by script, never by the owner. `node ${CLAUDE_PLUGIN_ROOT}/scripts/reality-check.js plan <bead> [--attempts <n>] [--minutes <n>]`

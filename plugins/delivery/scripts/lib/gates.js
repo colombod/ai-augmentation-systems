@@ -310,14 +310,14 @@ function stateOf(bead) {
   if (((bead && bead.labels) || []).includes(STATE.cut)) return 'cut';
   return claimed(bead).find((s) => RECORDED[s](bead, bead.metadata || {})) || null;
 }
-// How far a view says an item is: stateOf, and where no label stands, what the item itself records. A label taken off
+// How far a view says an item is: stateOf, and where no label says more than merged, what the item itself records. A label taken off
 // (more work waits under the item) does not undo the merge: merged_pr with merged_at is its record, and a deploy that is
 // not older than it says the change is live. For what a view prints only: no gate, claim or count reads it.
 function viewState(bead) {
   const s = stateOf(bead);
   const m = (bead && bead.metadata) || {};
-  if (s || !(m.merged_pr && m.merged_at)) return s;
-  return m.deployed_sha && !(Date.parse(m.merged_at) > Date.parse(m.deployed_at)) ? 'deployed' : 'merged';
+  if (s ? s !== 'merged' : !(m.merged_pr && m.merged_at)) return s;
+  return m.deployed_sha && Date.parse(m.deployed_at) >= Date.parse(m.merged_at) ? 'deployed' : 'merged';
 }
 // "labelled merged, no record": the highest state a label claims beyond what the record shows, or null. A verified label
 // with evidence written for the bead, though not enough of it, says that instead

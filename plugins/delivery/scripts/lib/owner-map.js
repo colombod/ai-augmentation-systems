@@ -294,7 +294,7 @@ function rowsOf(text) {
 // ---------- the records ----------
 
 // what the records hold of an item: a count written from these stands while they are the same
-const marksOf = (b) => { const m = b.metadata || {}; return hash([G.stateOf(b), m.merged_at, m.merged_sha, m.deployed_at, m.deployed_sha, m.evidence_head && m.evidence_head.hash].join(' ')); };
+const marksOf = (b) => { const m = b.metadata || {}; return hash([G.viewState(b), m.merged_at, m.merged_sha, m.deployed_at, m.deployed_sha, m.evidence_head && m.evidence_head.hash].join(' ')); };
 
 // How one item stands: its criteria, how many count, and the time of the last counted pass row. unknown: the rows that
 // would say are not on this machine (or do not match their record), so neither a count nor a waiver can be told. rows:

@@ -1671,8 +1671,19 @@ test('trace: the merge recorded on an item counts where its state label was take
   // merged again after that deploy: merged, and not called live
   b.metadata.merged_at = '2026-10-12T08:00:00Z';
   assert.equal(live().answer, 'merged');
-  assert.match(live().missing, /is merged and has no deploy recorded/);
+  assert.match(live().missing, /is merged and has no deploy of that merge recorded/);
   // no time of a merge is no record of one
   delete b.metadata.merged_at;
   assert.match(live().missing, /names pull request 12 and has no merge recorded/);
+});
+
+test('trace: live by its records where only the deployed label was taken off', () => {
+  const w = world({ stories: { 'vault-01': story('vault-01', '[FR-1]') }, items: [item('vault-01', 'merged', 'deployed')] });
+  const b = w.mem.beads.get('ex-vault-01');
+  b.labels = b.labels.filter((l) => l !== 'state-deployed');
+  Object.assign(b.metadata, { merged_pr: '12', merged_at: '2026-10-09T08:00:00Z', deployed_sha: 'abcdef1', deployed_at: '2026-10-11T08:00:00Z' });
+  assert.equal(req(w, 'vault/FR-1').answer, 'live');
+  assert.doesNotMatch(req(w, 'vault/FR-1').missing, /no deploy/);
+  b.metadata.merged_at = '2026-10-12T08:00:00Z';
+  assert.equal(req(w, 'vault/FR-1').answer, 'merged');
 });
