@@ -52,6 +52,10 @@ function settingsOf(text) {
   return out;
 }
 
+// Whether a block of a compose file may stand in another one: extends, an anchor or its alias, a merge, an x- block, or
+// settings kept in a file of their own. A line of it may then reach other services than the one it stands in
+const standsIn = (text) => text.split('\n').some((l) => !/^\s*#/.test(l) && (/^\s*(?:-\s*)?['"]?(?:x-[\w.-]+|extends|env_file|include|<<)['"]?\s*:/.test(l) || /(?:^|[\s:[{,-])[&*][A-Za-z_][\w.-]*(?=\s|$|[,\]}])/.test(l)));
+
 // the files a program path may stand for: itself, or the source it was built from (dist/x.js, build/x.js -> src/x.ts)
 const sourcesOf = (program) => {
   const p = path.posix.normalize(program).replace(/^(?:\.?\/)?(?:app\/)?/, '');
@@ -71,4 +75,4 @@ function startedBy(text, known) {
   return any ? { names, all } : null;
 }
 
-module.exports = { isCompose, servicesOf, settingsOf, sourcesOf, startedBy };
+module.exports = { isCompose, servicesOf, settingsOf, standsIn, sourcesOf, startedBy };

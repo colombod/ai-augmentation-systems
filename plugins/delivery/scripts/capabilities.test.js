@@ -552,14 +552,14 @@ test('a class and a server of named tools: each method and each tool is its own'
 test('a method of one class is not the method of that name of another, where the class can be told', () => {
   const STORE = "export class Rows {\n  readonly #q: any;\n  rows(x: string) {\n    return this.#q.all(x);\n  }\n}\nexport class Marks {\n  readonly #q: any;\n  rows(x: string) {\n    return this.#q.get(x);\n  }\n}\nexport class Old extends Rows {}\n";
   const go = (user, change = (t) => t.replace('q.get(x)', 'q.get(x, 1)')) => { const r = touch(repo({ ...FILES(), 'src/store.ts': STORE, 'src/user.ts': user, '.delivery/features.json': JSON.stringify({ capabilities: [{ id: 'user', name: 'U', anchors: ['src/user.ts'] }], shared: { anchors: ['src/store.ts'] }, none: ['.delivery/**', 'elsewhere/**', 'shop/**'] }) }), { 'src/store.ts': change }); return ids(r.restsOn); };
-  const FROM = "import { Rows, Marks, Old } from './store.js';\n"; const inClass = (field, call, make = '') => `${FROM}export class Look {\n  ${field}\n  ${make}\n  see() {\n    return ${call};\n  }\n}\n`;
+  const FROM = "import { Rows, Marks, Old } from './store.js';\n"; const inClass = (field, call) => `${FROM}export class Look {\n  ${field}\n  see() {\n    return ${call};\n  }\n}\n`;
   const rows = (t) => t.replace('q.all(x)', 'q.all(x, 1)');
   for (const [what, user] of [
-    ['a private field with its type', inClass('readonly #r: Rows;', "this.#r.rows('a')")], ['made in the constructor', inClass('readonly #r;', "this.#r.rows('a')", 'constructor() {\n    this.#r = new Rows();\n  }')],
-    ['a constant', `${FROM}const r = new Rows();\nexport function see() {\n  return r.rows('a');\n}\n`], ['handed in', `${FROM}export function see(r: Rows) {\n  return r.rows('a');\n}\n`], ['a part of it', `${FROM}export function see(r: Pick<Rows, 'rows'>) {\n  return r?.rows('a');\n}\n`], ['by a type in the call', inClass('readonly r: Rows;', "this.r.rows<string>('a')")],
+    ['made there', `${FROM}export function see() {\n  const r = new Rows();\n  return r.rows('a');\n}\n`], ['handed in', `${FROM}export function see(r: Rows) {\n  return r.rows('a');\n}\n`], ['handed in, by a type in the call', `${FROM}export const see = (x: string, r: Rows) => {\n  return r.rows<string>(x);\n};\n`],
   ]) assert.deepEqual([go(user), go(user, rows)], [[], ['user']], what);
   // where it cannot be told, or could be either, whoever calls a method of that name uses it
   for (const [what, user] of [
+    ['a private field with its type', inClass('readonly #r: Rows;', "this.#r.rows('a')")], ['a constant of the file', `${FROM}const r = new Rows();\nexport function see() {\n  return r.rows('a');\n}\n`], ['a part of it', `${FROM}export function see(r: Pick<Rows, 'rows'>) {\n  return r?.rows('a');\n}\n`],
     ['no type', `${FROM}export function see(r) {\n  return r.rows('a');\n}\n`], ['made by a call', `${FROM}export function see() {\n  return make().rows('a');\n}\n`], ['another type', `${FROM}export function see(r: Shelf) {\n  return r.rows('a');\n}\n`], ['one of two', `${FROM}export function see(r: Rows | Marks) {\n  return r.rows('a');\n}\n`],
     ['the name twice', `${FROM}export function a(r: Rows) {\n  return r.x;\n}\nexport function see(r: Marks) {\n  return r.rows('a');\n}\n`], ['by both', `${FROM}export function see(r: Rows, m) {\n  return [r.rows('a'), m.rows('a')];\n}\n`], ['of a class that takes it over', `${FROM}export function see(r: Old) {\n  return r.rows('a');\n}\n`], ['by its name in quotes', `${FROM}export function see(r: Marks) {\n  return r.rows;\n}\n`],
   ]) assert.deepEqual(go(user), ['user'], what);
@@ -571,6 +571,19 @@ test('a method of one class is not the method of that name of another, where the
   const under = STORE.replace('class Old extends Rows {}', 'class Old extends Rows {\n  rows(x: string) {\n    return this.last(x);\n  }\n  last(x: string) {\n    return x;\n  }\n}').replace('  readonly #q: any;', '  readonly #q: any;\n  last(x: string) {\n    return x + 1;\n  }\n  see(x: string) {\n    return this.last(x);\n  }');
   const deep = (user) => { const r = touch(repo({ ...FILES(), 'src/store.ts': under, 'src/user.ts': user, '.delivery/features.json': JSON.stringify({ capabilities: [{ id: 'user', name: 'U', anchors: ['src/user.ts'] }], shared: { anchors: ['src/store.ts'] }, none: ['.delivery/**', 'elsewhere/**', 'shop/**'] }) }), { 'src/store.ts': (t) => t.replace('return x;', 'return x + 2;') }); return ids(r.restsOn); };
   assert.deepEqual([deep(`${FROM}export function a(r: Rows) {\n  return r.rows('a');\n}\n`), deep(`${FROM}export function a(r: Rows) {\n  return r.see('a');\n}\n`)], [['user'], ['user']]);
+});
+
+test('whose object a method is called on, in doubt: any class with a method of that name', () => {
+  const M = 'class LogReader {\n  rows() { return 1; }\n}\nclass DayStore {\n  rows() { return 2; }\n}\nmodule.exports = { LogReader, DayStore };\n';
+  const go = (user) => ids(touch(repo({ ...FILES(), 'src/marks.js': M, 'src/user.js': `const { LogReader, DayStore } = ${REQ}('./marks.js');\n${user}`, '.delivery/features.json': JSON.stringify({ capabilities: [{ id: 'm', name: 'M', anchors: ['src/marks.js'] }, { id: 'user', name: 'U', anchors: ['src/user.js'] }], none: ['.delivery/**', 'elsewhere/**', 'shop/**'] }) }), { 'src/marks.js': (t) => t.replace('return 1', 'return 9') }).restsOn).includes('user');
+  for (const [what, want, user] of [
+    ['made there', false, 'function use() {\n  const r = new DayStore();\n  return r.rows();\n}\n'], ['made there, the one changed', true, 'function use() {\n  const r = new LogReader();\n  return r.rows();\n}\n'],
+    ['an arrow function with a name of its own', true, 'const s = new DayStore();\nfunction all(list) {\n  return list.map(s => s.rows());\n}\n'], ['the same, both in one', true, 'function all(list) {\n  const s = new DayStore();\n  return list.map((s) => s.rows());\n}\n'],
+    ['a loop', true, 'const r = new DayStore();\nfunction all(list) {\n  for (const r of list) r.rows();\n}\n'], ['taken out of a record', true, 'const store = new DayStore();\nfunction all(deps) {\n  const { store } = deps;\n  return store.rows();\n}\n'],
+    ['a property of that name', true, 'function all(deps) {\n  const store = new DayStore();\n  store.rows();\n  return deps.store.rows();\n}\n'], ['a block further in', true, 'const r = new LogReader();\nfunction all(x) {\n  if (x) {\n    const r = new DayStore();\n    r.rows();\n  }\n  return r.rows();\n}\n'],
+    ['one of two', true, 'function all(x) {\n  const r = x || new DayStore();\n  return r.rows();\n}\n'], ['given another value', true, 'function all(x) {\n  let r = new DayStore();\n  if (x) r = x.reader;\n  return r.rows();\n}\n'], ['handed in', true, 'const r = new DayStore();\nfunction all(r) {\n  return r.rows();\n}\n'],
+    ['the class by another name', true, `const { LogReader: Day } = ${REQ}('./marks.js');\nfunction all() {\n  const DayStore = Day;\n  const r = new DayStore();\n  return r.rows();\n}\n`],
+  ]) assert.equal(go(user), want, what);
 });
 
 test('an edit under one subcommand does not reach a caller that runs another', () => {
@@ -635,6 +648,24 @@ if (require.main === module) console.log(main(process.argv.slice(2)));
   assert.equal(go(PAID, 'both = 4', 'both = 44', TILL.replace("  const both = 4;\n", "  if (cmd === 'add') told(1)\n  const both = 4;\n")), true);
 });
 
+test('a caller that names a subcommand, where the program may write to the words or the call is another: in doubt it is named', () => {
+  const EV = (head, more = '') => `${more}function main(argv) {\n${head}  if (cmd === 'remove') {\n    return 1;\n  }\n  return 0;\n}\nmodule.exports = { main };\n`;
+  const PARSE = (body) => `function parse(argv) {\n  const out = { _: [] };\n  for (const x of argv) {\n    ${body}\n  }\n  return out;\n}\n`;
+  const USE = `const E = ${REQ}('./ev.js');\nfunction use() {\n  return E.main(['rm']);\n}\nmodule.exports = { use };\n`;
+  const go = (head, more, user = USE) => ids(touch(repo({ ...FILES(), 'src/ev.js': EV(head, more), 'src/other.js': 'module.exports = { main: () => 1 };\n', 'src/user.js': user, '.delivery/features.json': JSON.stringify({ capabilities: [{ id: 'e', name: 'E', anchors: ['src/ev.js'] }, { id: 'user', name: 'U', anchors: ['src/user.js'] }], none: ['.delivery/**', 'elsewhere/**', 'shop/**', 'src/other.js'] }) }), { 'src/ev.js': (t) => t.replace('return 1;', 'return 9;') }).restsOn).includes('user');
+  const FIRST = '  const cmd = argv[0];\n'; const WORDS = '  const a = parse(argv);\n'; const PLAIN = PARSE("if (x.startsWith('--')) out[x.slice(2)] = true; else out._.push(x);");
+  for (const [what, want, head, more, user] of [
+    ['read only', false, "  if (!argv.length || argv.includes('--help')) return 2;\n" + FIRST], ['read only, through a reader of the words', false, WORDS + '  const cmd = a._[0];\n', PLAIN], ['read only, by a helper', false, '  look(argv);\n' + FIRST, 'function look(l) {\n  return l.slice(1).join();\n}\n'],
+    ['a word written over', true, "  if (argv[0] === 'rm') argv[0] = 'remove';\n" + FIRST], ['by a table', true, "  const ALIAS = { rm: 'remove' };\n  argv[0] = ALIAS[argv[0]] || argv[0];\n  const [cmd] = argv;\n"], ['by a helper', true, '  normalise(argv);\n' + FIRST, "function normalise(l) {\n  l[0] = 'remove';\n}\n"], ['by a helper from elsewhere', true, '  normalise(argv);\n' + FIRST, `const { normalise } = ${REQ}('./other.js');\n`],
+    ['all of them', true, "  argv.fill('remove');\n" + FIRST], ['under another name', true, "  const w = argv;\n  w[0] = 'remove';\n" + FIRST],
+    ['after they are read', true, WORDS + "  if (a._[0] === 'rm') a._[0] = 'remove';\n  const cmd = a._[0];\n", PLAIN], ['after they are read, under another name', true, WORDS + "  const w = a._;\n  if (w[0] === 'rm') w[0] = 'remove';\n  const cmd = a._[0];\n", PLAIN], ['after they are read, by a helper', true, WORDS + '  fix(a);\n  const cmd = a._[0];\n', PLAIN + "function fix(a) {\n  a._ = ['remove'];\n}\n"],
+    ['as they are read', true, WORDS + '  const cmd = a._[0];\n', PARSE("out._.push(x === 'rm' ? 'remove' : x);")], ['as they are read, by a call', true, WORDS + '  const cmd = a._[0];\n', "const full = (x) => ({ rm: 'remove' })[x] || x;\n" + PARSE('out._.push(full(x));')], ['one is left out', true, WORDS + '  const cmd = a._[0];\n', PARSE("if (x === 'rm') out._.push('remove'); else out._.push(x);")],
+    ['the reader is from elsewhere', true, WORDS + '  const cmd = a._[0];\n', `const { parse } = ${REQ}('./other.js');\n`], ['the word is not compared itself', true, "  const cmd = argv[0] === 'rm' ? 'remove' : argv[0];\n"],
+    ['a call by another name', true, FIRST, '', `const { main: evidence } = ${REQ}('./ev.js');\nconst other = ${REQ}('./other.js');\nfunction use() {\n  other.main(['list']);\n  return evidence(['remove']);\n}\nmodule.exports = { use };\n`], ['a call by another name, of another word', false, FIRST, '', `const { main: evidence } = ${REQ}('./ev.js');\nconst other = ${REQ}('./other.js');\nfunction use() {\n  other.main(['remove']);\n  return evidence(['list']);\n}\nmodule.exports = { use };\n`],
+    ['the file under a second name', true, FIRST, '', `const E = ${REQ}('./ev.js');\nfunction use() {\n  const f = E;\n  E.main(['list']);\n  return f.main(['remove']);\n}\nmodule.exports = { use };\n`],
+  ]) assert.equal(go(head, more, user), want, what);
+});
+
 test('a file that declares or starts services names what runs in them, or says it cannot', () => {
   const compose = 'services:\n  db:\n    image: a-database\n  till:\n    command: ["node", "dist/pay/pay.js"]\n    volumes:\n      - ./x:/x\n  back:\n    command: node src/refund.js   # no more\nvolumes:\n  x: {}\n';
   const files = () => ({ ...FILES(), 'shop/src/report.sh': 'echo report\n', 'compose.yaml': compose, 'src/pay/pay.ts': 'export {};\n', 'src/refund.js': '',
@@ -657,20 +688,38 @@ test('a setting of a service reaches that service only, and there the code that 
     'src/vat.ts': 'export function vat(cfg: any) {\n  return cfg.vatRate;\n}\nexport function out(cfg: any) {\n  const { lone, vatRate } = cfg;\n  return vatRate;\n}\n', 'src/slip.ts': "export function ink(cfg: any) {\n  return process.env.TILL_INK;\n}\nexport function area() {\n  return 1;\n}\n",
     'src/refund.js': 'const DAYS = process.env.BACK_DAYS;\nfunction back(x) {\n  return x < DAYS;\n}\nmodule.exports = { back };\n' };
   const go = (change) => { const r = touch(repo(files), { 'compose.yaml': change }); return [r.restsOn.map((x) => [x.id, x.by.map((b) => [b.service, b.setting, b.user, b.fn])]), r.notSeen.services]; };
-  assert.deepEqual(go((t) => t.replace('TILL_VAT: 20', 'TILL_VAT: 21')), [[['vat', [['till', 'TILL_VAT', 'src/vat.ts', 'vat'], ['till', 'TILL_VAT', 'src/vat.ts', 'out']]]], []], 'read by its name in the settings, on shared ground');
-  assert.deepEqual(go((t) => t.replace('blue', 'red')), [[['slip', [['till', 'TILL_INK', 'src/slip.ts', 'ink']]]], []]);
-  assert.deepEqual(go((t) => t.replace('=30', '=31')), [[['refund', [['back', 'BACK_DAYS', 'src/refund.js', 'back']]]], []], 'as a list, and through a constant');
-  assert.deepEqual(go((t) => t.replace('      TILL_VAT: 20\n', ''))[0].map((x) => x[0]), ['vat'], 'taken away');
-  assert.deepEqual(go((t) => t.replace('# of the slip', '# of the bill'))[0].map((x) => x[0]), ['slip'], 'a remark on the line is not told from the value');
-  // nobody is named, and that is said
-  assert.deepEqual(go((t) => t.replace('TILL_OLD: 1', 'TILL_OLD: 2')), [[], ['compose.yaml: the setting TILL_OLD of till, which no code we can read there names']]);
-  assert.deepEqual(go((t) => t.replace('TILL_AREA: x', 'TILL_AREA: y')), [[], ['compose.yaml: the setting TILL_AREA of till, read only on shared ground (src/config.ts)']]);
+  assert.deepEqual(go((t) => t.replace('TILL_VAT: 20', 'TILL_VAT: 21')), [[['pay', [['till', 'TILL_VAT', 'src/pay/pay.ts', 'cfg']]], ['vat', [['till', 'TILL_VAT', 'src/vat.ts', 'vat'], ['till', 'TILL_VAT', 'src/vat.ts', 'out']]]], []], 'read by its name in the settings, on shared ground, and who uses that reader');
+  assert.deepEqual(go((t) => t.replace('blue', 'red')), [[['pay', [['till', 'TILL_INK', 'src/pay/pay.ts', null]]], ['slip', [['till', 'TILL_INK', 'src/slip.ts', 'ink']]]], []]);
+  assert.deepEqual(go((t) => t.replace('=30', '=31')), [[['refund', [['back', 'BACK_DAYS', 'src/refund.js', 'DAYS'], ['back', 'BACK_DAYS', 'src/refund.js', 'back']]]], []], 'as a list, and through a constant');
+  assert.deepEqual(go((t) => t.replace('      TILL_VAT: 20\n', ''))[0].map((x) => x[0]), ['pay', 'vat'], 'taken away');
+  assert.deepEqual(go((t) => t.replace('# of the slip', '# of the bill'))[0].map((x) => x[0]), ['pay', 'slip'], 'a remark on the line is not told from the value');
+  // no code names it: all that runs in the service, as for any other line of it
+  assert.deepEqual(go((t) => t.replace('TILL_OLD: 1', 'TILL_OLD: 2')), [[['pay', [['till', undefined, 'src/pay/pay.ts', null]]]], []]);
+  assert.deepEqual(go((t) => t.replace('TILL_AREA: x', 'TILL_AREA: y'))[0].map((x) => x[0]), ['pay']);
   assert.deepEqual(go((t) => t.replace('DB_SIZE: 1', 'DB_SIZE: 2')), [[], ['compose.yaml: what runs in db']]);
   assert.deepEqual(go((t) => t.replace('  db:', '  # the rows\n  db:')), [[], []], 'a remark');
   // anything else of the file, also beside a setting, as before: all that it runs
   for (const f of [(t) => t.replace('./x:/x', './y:/x'), (t) => t.replace('./x:/x', './y:/x').replace('20', '21'), (t) => t.replace('      TILL_VAT: 20', '      <<: *all')]) assert.deepEqual(go(f)[0].map((x) => x[0]), ['pay', 'refund']);
   const fx = repo(files); const h = fx.commit({ 'compose.yaml': (t) => t.replace('TILL_VAT: 20', 'TILL_VAT: 21') });
   assert.match(run(fx.dir, 'impact', '--by-capability', '--diff', fx.base, h).out, /\n {3}vat: vat\n {6}compose\.yaml: the setting TILL_VAT of the service till is read by src\/vat\.ts:1 \(vat\)\n/);
+});
+
+test('a setting of a service, in doubt: all that runs in it', () => {
+  const two = (env, more = '') => `services:\n  a:\n    command: node src/a.js\n    environment:\n      RATE: 20\n${env}${more}`; const B = '  b:\n    command: node src/b.js\n';
+  const go = (yaml, a, x = 'RATE: 20', y = 'RATE: 21', more = {}) => ids(touch(repo({ ...FILES(), 'compose.yaml': yaml, 'src/a.js': a, 'src/b.js': 'g(process.env.RATE);\n', 'src/cfg.js': 'module.exports = { rate: process.env.RATE };\n', 'src/fn.js': 'function rate() {\n  return Number(process.env.RATE);\n}\nmodule.exports = { rate };\n', 'src/read.js': 'function read() {\n  return process.env.RATE;\n}\nmodule.exports = { read };\n', ...more, '.delivery/features.json': JSON.stringify({ capabilities: [...['a', 'b', 'cfg', 'fn', 'read'].map((id) => ({ id, name: id, anchors: [`src/${id}.js`] })), { id: 'runs', name: 'R', anchors: ['compose.yaml'] }], none: ['.delivery/**', 'elsewhere/**', 'shop/**'] }) }), { 'compose.yaml': (t) => { assert.ok(t.includes(x)); return t.replace(x, y); } }).restsOn).sort();
+  const READS = 'f(process.env.RATE);\n'; const LOAD = `const { read } = ${REQ}('./read.js');\n`;
+  // the services of a file whose blocks stand for each other
+  for (const [what, yaml, x, y] of [
+    ['extends', two('', '  b:\n    extends:\n      service: a\n    command: node src/b.js\n')], ['an anchor', two('', `${B}    environment:\n      RATE: *rate\n`).replace('RATE: 20', 'RATE: &rate 20'), '&rate 20', '&rate 21'], ['a block of its own', `x-all: 1\n${two('', B)}`], ['a file of settings', two('', `${B}    env_file: .env\n`)],
+  ]) assert.deepEqual(go(yaml, READS, x, y), ['a', 'b'], what);
+  // who reads it, and who uses that reader; the program itself where it does neither
+  assert.deepEqual(go(two('', B), READS), ['a']);
+  assert.deepEqual(go(two('', B), `const cfg = ${REQ}('./cfg.js');\nfunction total(x) {\n  return x * cfg.rate;\n}\ntotal(1);\n`), ['a', 'cfg']);
+  assert.deepEqual(go(two('', B), `const { rate } = ${REQ}('./fn.js');\nfunction total(x) {\n  return x * rate();\n}\ntotal(1);\n`), ['a', 'fn']);
+  assert.deepEqual(go(two('', B), `${REQ}('./b.js');\n`, undefined, undefined, { 'src/b.js': `const { read } = ${REQ}('./read.js');\nfunction b() {\n  return read();\n}\nmodule.exports = { b };\n` }), ['b', 'read']);
+  // read by the runtime, by a name made at run time, by another program, or out of all of them: the service
+  assert.deepEqual(go(two('      TZ: a\n', B), `${LOAD}f(new Date());\n`, 'TZ: a', 'TZ: b'), ['a']);
+  for (const a of [`${LOAD}const k = 'RA';\nf(process.env[k + 'TE']);\n`, `${LOAD}f(process.env[\`RA\${x}\`]);\n`, `${LOAD}${REQ}('child_process').spawn('node', [x]);\n`, `${LOAD}f({ ...process.env });\n`, `${LOAD}f(process.env);\n`]) assert.deepEqual(go(two('', B), a), ['a'], a);
 });
 
 test('taking a capability out: what is left without a user, what is still used and by whom, and who breaks', () => {
@@ -1079,11 +1128,10 @@ test('an edit that only adds a name to the exports changes nobody; any other of 
   assert.match(run(repo().dir, 'impact', '--by-capability', 'src/both.js').out, /files whose exports only gained names, which by itself changes no capability: 0\n/);
 });
 
-test('a stand-in for a command, among the proving tools, is not that command', () => {
+test('a proving tool whose name has no ending is the file, however the path to it is put together', () => {
   const BIN = 'shop/test/bin/till';
-  const go = (line) => { const r = touch(repo({ ...FILES(), [BIN]: '#!/bin/sh\necho 1\n', 'shop/src/report.js': `const path = ${REQ}('path');\nfunction start(run) {\n  return ${line};\n}\nmodule.exports = { start };\n`, [REG]: withReg((x) => { x.proving.anchors.push('shop/test/bin/**'); }) }), { [BIN]: '#!/bin/sh\necho 2\n' }); return [r.proving, r.tests.whole, ids(r.restsOn)]; };
-  for (const line of ["run('till', ['--all'])", "['till', 'open'].join(' ')", "run('/usr/local/till')"]) assert.deepEqual(go(line), [[BIN], true, []], line);
-  for (const line of ["run('test/bin/till')", "run(path.join(__dirname, '..', 'test', 'bin', 'till'))"]) assert.deepEqual(go(line), [[BIN], true, ['report']], line);
+  const go = (line) => { const r = touch(repo({ ...FILES(), [BIN]: '#!/bin/sh\necho 1\n', 'shop/src/report.js': `const path = ${REQ}('path');\nconst BIN = path.join(__dirname, '..', 'test', 'bin');\nfunction start(run) {\n  return ${line};\n}\nmodule.exports = { start };\n`, [REG]: withReg((x) => { x.proving.anchors.push('shop/test/bin/**'); }) }), { [BIN]: '#!/bin/sh\necho 2\n' }); return [r.proving, r.tests.whole, ids(r.restsOn)]; };
+  for (const line of ["run('test/bin/till')", "run(path.join(__dirname, '..', 'test', 'bin', 'till'))", "run(path.join(BIN, 'till'))", 'run(`${BIN}/till`)', "run('till', { env: { PATH: BIN } })"]) assert.deepEqual(go(line), [[BIN], true, ['report']], line);
 });
 
 test('in the same file: what a changed dispatcher runs, and what a run goes on to', () => {

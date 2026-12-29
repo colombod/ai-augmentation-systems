@@ -1025,19 +1025,22 @@ is one knot, every change then reaches the same features. The map by capability 
        functions of its file that call it. In any language but JavaScript and TypeScript, and where the function cannot be
        told, the whole file counts. A changed compose file names what runs in each service, and a script that starts
        services what runs in those. Where only settings of a compose file changed (`environment`), it names the code of that
-       one service that reads them by name, also through one record of settings (`{ vatRate: env.TILL_VAT }`) or one
-       constant; a setting that no code we can read names is told under 10. Changed code that runs when its file is loaded reaches every file that is seen to
+       one service that reads them by name, also through one record of settings (`{ vatRate: env.TILL_VAT }`), and who uses
+       that code, one step. In any doubt it names what runs in the service, as for any other line: a setting that no code
+       names or that the runtime reads by itself (`TZ`), settings read by a name made at run time, handed on whole or left to
+       another program. A compose file whose blocks stand for each other (`extends`, `&x`, `*x`, `x-`, `env_file`) is not read by setting at all. Changed code that runs when its file is loaded reaches every file that is seen to
        load it: a statement outside any function, a function that such a statement calls or hands over, and one that
        is called, or handed over, where a variable at the top is given the result of a call (`const x = make()`), not
        where that call stands inside an object or an array. That is one call away and no further: what such a function
        calls in turn is not followed. `X.y = f` and `X.on(…, f)` at the top of a file count as X using f. Not seen: that an
        exported object or array is filled by a changed function, and that an event passed by a name in a string reaches
        who listens for it. A page, a prompt or a data file reaches the code that opens it by a path that says which. An index file of the same capability that only passes a function on is looked through.
-       A method called on an object is told by its name, and by its class only where the file that calls it says which class
-       the object is of (`store: DayStore`, `new DayStore()`); where it does not, every class with a method of that name counts.
+       A method called on an object is told by its name, and by its class only where the function that calls it makes the object
+       itself (`const store = new DayStore();`) or takes it as a parameter with its class (`store: DayStore`). Anywhere else, as
+       a property, a loop or an arrow function's own name, every class with a method of that name counts.
        A caller that names the subcommand it runs (`till.main(['state', id, 'paid'])`) is not named for an edit that only another
-       subcommand runs. This is read where the program compares its first words with `===` and returns; wherever the words
-       or the branch cannot be told, the caller is named.
+       subcommand runs. This is read where the program compares its first words with `===` and returns, and nothing writes to the
+       words before; wherever the call, the words or the branch cannot be told, the caller is named.
     7. **Uses it through shared ground**: a shared function uses what changed, and the capability uses that function. Not
        followed further.
     8. **Shares data with it**, with no call between them: a changed function writes what a function of the capability
@@ -1092,8 +1095,7 @@ is one knot, every change then reaches the same features. The map by capability 
   edits stays certain. How often such an answer is right was not measured.
 
   A proving tool that the product also loads, starts or names at run time names those users under 6 or 7, besides asking for
-  the whole suite. A tool whose name has no ending is often a stand-in for a command of that name: only a path with its
-  folder (`bin/claude`) names it, the word `claude` alone does not.
+  the whole suite. A tool that stands in for a command (a test's own `claude`) is named by whoever runs that command too.
 
   **How far to trust it.** These numbers were read before the last two fixes of this version (an edit that only adds a name to a file's exports; names in the same file), which is not yet measured itself. Twenty merges of two products that it had not been tried on were read by hand, in two steps: first without the tool's answer, then judging every answer that only one of the two gave.
 

@@ -1,6 +1,7 @@
 // scripts/lib/subcommands.js — whether a call of a program's function with a subcommand reaches what a change edited. For
 // lib/capabilities.js: main(['state', id, 'merged']) runs one branch of a long function, and an edit under another
-// subcommand is none of the caller's. Read by the shape of the code, never run; whatever cannot be told is reached.
+// subcommand is none of the caller's. Read by the shape of the code, never run. This takes names away, so it holds only
+// where the call, the words and that nothing writes to them are all seen; whatever cannot be told is reached.
 const N = require('./code-names.js');
 
 const esc = (s) => s.replace(/\$/g, '\\$');
@@ -19,11 +20,50 @@ function split(code, a, b, sep) {
 }
 const said = (t) => (/^(['"])([^'"\\]*)\1$/.exec(t.trim()) || [])[2];
 
-// What a function hands to `name`, for each call in it: [{ words, options }], or null where one of them cannot be told.
-// words: the first words, before any option, null for one that is known at run time only; options: a Set, or null where some are made at run time
-function handed(an, unit, name) {
+// The places in [a, b) where a name stands for itself, and is not a member of something else (...x is)
+const places = (code, name, a, b) => [...code.slice(a, b).matchAll(new RegExp(`(?<![\\w$])${esc(name)}(?![\\w$])`, 'g'))].map((m) => a + m.index).filter((i) => !/(?:^|[^.])\.\s*$/.test(code.slice(Math.max(0, i - 20), i)));
+
+// Where a file calls `name` of the module that isIt(spec) recognises, by what the call is bound to: { calls(from, to): the
+// places just after the callee in that stretch, or null where one of them cannot be told }, or null for all of it
+function bound(an, name, isIt) {
+  const spaces = new Set(); const locals = new Set(); const direct = [];
+  for (const m of an.text.matchAll(/\b(?:require|import)\s*\(\s*(['"])([^'"\n]+)\1\s*\)|\bimport\b([^'";()]*?)\bfrom\s*(['"])([^'"\n]+)\4/g)) {
+    if (an.code[m.index] !== an.text[m.index] || !isIt(m[2] || m[5])) continue;
+    const some = (l, as) => l.split(',').every((p) => { if (!p.trim()) return true; const k = as.exec(p); if (!k) return false; if (k[1] === name) locals.add(k[2] || k[1]); return true; });
+    if (m[5]) {
+      const c = m[3].trim(); const all = /^\*\s*as\s+([\w$]+)$/.exec(c); const l = /^\{([^{}]*)\}$/.exec(c);
+      if (all) spaces.add(all[1]); else if (!l || !some(l[1], /^\s*(?:type\s+)?([\w$]+)(?:\s+as\s+([\w$]+))?\s*$/)) return null;
+      continue;
+    }
+    const end = m.index + m[0].length; const before = an.code.slice(Math.max(0, m.index - 2000), m.index); const x = /^\s*\.\s*([\w$]+)/.exec(an.code.slice(end, end + 200));
+    const one = /\bconst\s+(?:([\w$]+)|\{([^{}]*)\})\s*=\s*$/.exec(before);
+    if (!m[0].startsWith('require')) return null;
+    if (x) { if (x[1] === name) { if (one) return null; direct.push(end + x[0].length); } continue; }
+    if (!one || !/^\s*(?:;|\n|$)/.test(an.code.slice(end, end + 200))) return null;
+    if (one[1]) spaces.add(one[1]); else if (!some(one[2], /^\s*([\w$]+)(?:\s*:\s*([\w$]+))?\s*$/)) return null;
+  }
+  const calls = (from, to) => {
+    const out = direct.filter((i) => i >= from && i < to);
+    for (const [l, whole] of [[spaces, true], [locals, false]]) for (const n of l) for (const i of places(an.code, n, from, to)) {
+      const after = an.code.slice(i + n.length, i + n.length + 300); const before = an.code.slice(Math.max(0, i - 2000), i);
+      if (/\bconst\s+$/.test(before) && /^\s*=\s*require\s*\(/.test(after)) continue; // where it is bound
+      if (!whole && /\bconst\s*\{[^{}]*$/.test(before) && /^[^{}]*\}\s*=\s*require\s*\(/.test(after)) continue;
+      const x = whole ? /^\s*\.\s*([\w$]+)/.exec(after) : [''];
+      if (!x) return null;
+      if (!whole || x[1] === name) out.push(i + n.length + x[0].length);
+    }
+    return out;
+  };
+  return { calls };
+}
+
+// What a function hands to `name` of that module, for each call in it: [{ words, options }], or null where one of them
+// cannot be told. words: the first words, before any option, null for one that is known at run time only; options: a Set,
+// or null where some are made at run time
+function handed(an, unit, name, isIt) {
   if (!unit) return null;
-  const out = []; const from = an.at[unit.start - 1]; const to = an.at[unit.end]; const own = an.units.some((u) => u.names.includes(name) && !u.imports);
+  const out = []; const from = an.at[unit.start - 1]; const to = an.at[unit.end]; const top = unit.parent || unit;
+  const l = bound(an, name, isIt); const calls = l && l.calls(an.at[top.start - 1], an.at[top.end]); if (!calls) return null;
   const list = (a, b, more) => {
     const words = []; const options = new Set(); let open = Boolean(more); let first = true; let option = false; // option: the entry before is one, so this is its value
     for (const [p, q] of split(an.code, a + 1, b, ',')) {
@@ -34,15 +74,14 @@ function handed(an, unit, name) {
     }
     return { words, options: open ? null : options };
   };
-  for (const m of an.code.slice(from, to).matchAll(new RegExp(`(?<![\\w$])${esc(name)}(?![\\w$])`, 'g'))) {
-    const i = from + m.index; if (N.unitAt(an, N.lineAt(an, i)) !== unit) continue;
-    if (own && !/\.\s*$/.test(an.code.slice(Math.max(0, i - 40), i))) continue; // the file's own function of that name
-    const open = /^\s*\(\s*/.exec(an.code.slice(i + name.length, i + name.length + 40)); if (!open) return null;
-    const at = i + name.length + open[0].length;
+  for (const i of calls) {
+    if (N.unitAt(an, N.lineAt(an, i)) !== unit) continue;
+    const open = /^\s*\(\s*/.exec(an.code.slice(i, i + 40)); if (!open) return null;
+    const at = i + open[0].length;
     if (an.code[at] === '[') { const end = close(an.code, at); if (end < 0 || !/^\s*[,)]/.test(an.code.slice(end + 1))) return null; out.push(list(at, end)); continue; }
     // a list kept under a name in the same function, to which options may be added
     const v = /^([\w$]+)\s*[,)]/.exec(an.code.slice(at, at + 80)); if (!v) return null;
-    const uses = [...an.code.slice(from, to).matchAll(new RegExp(`(?<![\\w$.])${esc(v[1])}(?![\\w$])`, 'g'))].map((x) => from + x.index).filter((k) => k !== at);
+    const uses = places(an.code, v[1], from, to).filter((k) => k !== at);
     const made = uses.filter((k) => /\bconst\s+$/.test(an.code.slice(Math.max(0, k - 12), k))); if (made.length !== 1) return null;
     const eq = /^\s*=\s*(?=\[)/.exec(an.code.slice(made[0] + v[1].length)); if (!eq) return null;
     const a = made[0] + v[1].length + eq[0].length; const end = close(an.code, a); if (end < 0 || !/^\s*;/.test(an.code.slice(end + 1))) return null;
@@ -51,6 +90,64 @@ function handed(an, unit, name) {
     out.push(list(a, end, more));
   }
   return out.length ? out : null;
+}
+
+// a function declared at the top: { a, b: its body, param: its first parameter, by a plain name }, or null
+function fn(an, name) {
+  const l = an.units.filter((u) => !u.parent && u.kind === 'decl' && u.names.includes(name)); if (l.length !== 1) return null;
+  const a = an.at[l[0].start - 1]; const b = an.at[l[0].end]; const x = /^(?:export\s+)?(?:async\s+)?function\s+[\w$]+\s*\(\s*([\w$]+)/.exec(an.code.slice(a, b)); if (!x) return null;
+  const open = an.code.indexOf('{', close(an.code, an.code.indexOf('(', a))); const end = close(an.code, open);
+  return open < 0 || end < 0 || places(an.code, name, 0, an.code.length).some((i) => /^\s*=(?![=>])/.test(an.code.slice(i + name.length, i + name.length + 20))) ? null : { a: open + 1, b: end, param: x[1] };
+}
+const READS = /^\s*(?:\?\s*)?\.\s*(?:length|slice|includes|indexOf|join)\b(?!\s*(?:=(?!=)|\+\+|--|[-+*/]=))/;
+// whether what stands at i, a list that ends at k, is only read there: an entry, its length, a copy, a loop over it
+function reads(an, i, k) {
+  const { code } = an; const after = code.slice(k, k + 60);
+  if (READS.test(after)) return true;
+  if (/^\s*\[/.test(after)) { const end = close(code, code.indexOf('[', k)); return end > 0 && !/^\s*(?:=(?![=>])|(?:[-+*/%&|^]|\*\*|&&|\|\||\?\?|<<|>>>?)=|\+\+|--)/.test(code.slice(end + 1, end + 40)) && !/(?:\+\+|--|\bdelete)\s*$/.test(code.slice(Math.max(0, i - 12), i)); }
+  return /\bof\s+$|\[\s*\.\.\.$/.test(code.slice(Math.max(0, i - 12), i)) && /^\s*[)\],]/.test(after);
+}
+// Whether a function never writes to the list it is handed, by its name, and hands it only to functions of the same file
+// that do not either
+function readOnly(an, name, seen = new Set()) {
+  if (seen.has(name)) return true;
+  seen.add(name);
+  const f = fn(an, name); if (!f || /\b(?:arguments|eval|with)\b|(?:^|[;{}])\s*\[[^;]*\]\s*=(?!=)/.test(an.code.slice(f.a, f.b))) return false;
+  return places(an.code, f.param, f.a, f.b).every((i) => {
+    if (reads(an, i, i + f.param.length)) return true;
+    const x = /(?:^|[^\w$.])([\w$]+)\s*\(\s*$/.exec(an.code.slice(Math.max(0, i - 80), i)); const after = an.code.slice(i + f.param.length, i + f.param.length + 40);
+    if (x && /^\s*[,)]/.test(after) && !/^(?:if|while|for|switch|return)$/.test(x[1])) return !new RegExp(`(?:const|let|var|function)\\s+${esc(x[1])}(?![\\w$])`).test(an.code.slice(f.a, f.b)) && readOnly(an, x[1], seen);
+    return /\bconst\s*\[[^\]]*\]\s*=\s*$/.test(an.code.slice(Math.max(0, i - 200), i)) && /^\s*;/.test(after);
+  });
+}
+// Whether a function that makes { _: [the words], …options } of a list keeps the words of a call as they are, each in its
+// place: it only pushes entries of the list, and nothing in it could tell one of these words from any other
+function keepsWords(an, name, words) {
+  const f = fn(an, name); if (!f || !readOnly(an, name)) return false;
+  const code = an.code.slice(f.a, f.b); const text = an.text.slice(f.a, f.b); const w = words.filter((x) => typeof x === 'string'); const P = esc(f.param);
+  const o = [...code.matchAll(/\bconst\s+([\w$]+)\s*=\s*\{\s*_\s*:\s*\[\s*\]/g)]; if (o.length !== 1) return false;
+  const O = o[0][1]; const v = [...code.matchAll(new RegExp(`\\bconst\\s+([\\w$]+)\\s*(?:=\\s*${P}\\s*\\[[^\\]]*\\]\\s*;|of\\s+${P}\\s*\\))`, 'g'))].map((x) => x[1]);
+  if (new Set(v).size !== v.length || v.some((n) => (code.match(new RegExp(`\\b(?:const|let|var)\\s+${esc(n)}(?![\\w$])`, 'g')) || []).length !== 1)) return false;
+  for (const m of code.matchAll(/(?<![\w$])_(?![\w$])/g)) if (!/^_\s*:\s*\[\s*\]/.test(code.slice(m.index)) && !(new RegExp(`(?<![\\w$.])${esc(O)}\\s*\\.\\s*$`).test(code.slice(0, m.index)) && new RegExp(`^_\\s*\\.\\s*push\\s*\\(\\s*(?:${P}\\s*\\[[^\\]]*\\]${v.map((n) => `|${esc(n)}`).join('')})\\s*\\)`).test(code.slice(m.index)))) return false;
+  for (const i of places(code, O, 0, code.length)) if (!/\bconst\s+$|\breturn\s+$/.test(code.slice(Math.max(0, i - 12), i)) && !/^\s*[.[]/.test(code.slice(i + O.length))) return false;
+  if (/\blet\s+(?!i\b)|\bvar\b|\?(?!\.)[^;]*:|\bfunction\b|=>|\bswitch\b|\.\s*(?:match|exec|search|length\s*[<>]=?\s*\d)/.test(code.replace(/`[^`]*`/g, ''))) return false;
+  // what it asks of an entry: whether it starts as an option does, or is in a list that names none of these words
+  for (const m of text.matchAll(/(['"`])((?:(?!\1)[^\\\n]|\\.)*)\1/g)) if (m[2] && !m[2].startsWith('-') && w.some((x) => x.includes(m[2]) || m[2] === x) && !/\bthrow\b[^\n;]*$/.test(text.slice(0, m.index))) return false;
+  for (const m of text.matchAll(/(\S{0,60})\.\s*test\s*\(/g)) if (!/\/\^-[^/]*\/\w*$/.test(m[1])) return false;
+  for (const m of code.matchAll(/([\w$]+)\s*\.\s*(?:includes|has)\s*\(\s*([\w$]+)\s*\)/g)) { if (v.includes(m[1])) continue; const l = optionsIn(an, m[1]); if (!l || w.some((x) => l.has(x))) return false; }
+  // an entry is handed to nobody but the list of the words, or an option's value
+  for (const n of v) for (const i of places(code, n, 0, code.length)) { const x = /([\w$.]+)\s*\(\s*$/.exec(code.slice(Math.max(0, i - 80), i)); if (x && !/^(?:if|of)$/.test(x[1]) && !/^\s*\./.test(code.slice(i + n.length)) && !/^\s*[!=]==/.test(code.slice(i + n.length)) && !/\.(?:includes|has|push|test)$/.test(x[1])) return false; if (/^\s*=(?![=>])/.test(code.slice(i + n.length)) && !/\bconst\s+$/.test(code.slice(0, i))) return false; }
+  return true;
+}
+// Whether what such a function made, held under n in [a, b), is only read before the words are taken out of it, and the
+// words themselves never written to
+function wordsKept(an, n, a, b) {
+  const { code } = an; const l = places(code, n, a, b); const own = l.map((i) => [i, /^\s*\.\s*_(?![\w$])/.exec(code.slice(i + n.length, i + n.length + 40))]);
+  const last = Math.max(-1, ...own.filter(([, x]) => x).map(([i]) => i)); const inner = /\bfunction\b/.test(code.slice(a, b));
+  return own.every(([i, x]) => {
+    if (x) { const k = i + n.length + x[0].length; return reads(an, i, k) || (/\bconst\s*\[[^\]]*\]\s*=\s*$/.test(code.slice(Math.max(a, i - 200), i)) && /^\s*;/.test(code.slice(k, k + 20))); }
+    return (i > last && !inner) || /\bconst\s+$/.test(code.slice(Math.max(0, i - 12), i)) || /^\s*\.\s*[\w$]/.test(code.slice(i + n.length, i + n.length + 20));
+  });
 }
 
 // true, false, or null for what is not told, of a condition at [a, b); known: Map(name -> a word, or true or false)
@@ -73,7 +170,7 @@ function holds(an, a, b, known) {
 }
 
 // Follows the statements of a block [a, b) that these words run. dead: what they do not, [[from, to]]; helpers: the
-// functions it declares, Map(name -> [from, to]); given: the names that hold the words, the parameter first. Returns
+// functions it declares, Map(name -> [from, to]); given: the names that hold the words, the parameter first, with the body they stand in. Returns
 // whether it always ends the function
 function follow(an, a, b, words, outer, dead, helpers, given) {
   const known = new Map(outer); // a name given in a block is that block's
@@ -108,7 +205,7 @@ function follow(an, a, b, words, outer, dead, helpers, given) {
     if (/^(?:return|throw)\b/.test(t)) return rest(end);
     if ((x = /^(?:const\s+([\w$]+)\s*=\s*(?:async\s*)?(?:\([^()]*(?:\([^()]*\)[^()]*)*\)|[\w$]+)\s*=>|(?:async\s+)?function\s*\*?\s*([\w$]+))/.exec(t))) { if (split(code, i, end, ',').length === 1) helpers.set(x[1] || x[2], [i, end]); }
     // what a function makes of the words, const a = parse(argv), holds them in a._
-    else if ((x = /^const\s+([\w$]+)\s*=\s*[\w$.]+\s*\(\s*([\w$]+)\s*[,)]/.exec(t)) && x[2] === given[0]) given.push(x[1]);
+    else if ((x = /^const\s+([\w$]+)\s*=\s*([\w$]+)\s*\(\s*([\w$]+)\s*[^()]*\)\s*;/.exec(t)) && x[3] === given[0]) { known.delete(x[1]); if (keepsWords(an, x[2], words) && wordsKept(an, x[1], given.from, given.to)) given.push(x[1]); }
     // the words by the names they are given: const [cmd, id] = a._, const cmd = argv[0]
     else if ((x = /^const\s*\[([^\]]*)\]\s*=\s*([\w$]+)\s*(\.\s*_\s*)?;/.exec(t)) && has(x[2], x[3])) x[1].split(',').forEach((n, k) => { const w = /^\s*([\w$]+)\s*$/.exec(n); if (w) { known.delete(w[1]); if (typeof words[k] === 'string') known.set(w[1], words[k]); } });
     else if ((x = /^const\s+([\w$]+)\s*=\s*([\w$]+)(\s*\.\s*_)?\s*\[(\d+)\]\s*;/.exec(t)) && has(x[2], x[3])) { known.delete(x[1]); if (typeof words[x[4]] === 'string') known.set(x[1], words[x[4]]); } else if ((x = /^const\s+([\w$]+)\s*=(?!=)/.exec(t))) { const r = holds(an, i + x[0].length, end - 1, known); known.delete(x[1]); if (r !== null) known.set(x[1], r); } else if (/^(?:const|let|var)\b/.test(t)) for (const w of code.slice(i, end).matchAll(/[\w$]+/g)) known.delete(w[0]); // a name taken over
@@ -137,9 +234,9 @@ function liveIn(an, name, words) {
     if (!head) { for (const w of wordsIn(a, b)) ask(w, false); continue; }
     const shut = close(an.code, an.code.indexOf('(', a)); const open = an.code.indexOf('{', shut); const end = close(an.code, open); if (open < 0 || end < 0) return null;
     const dead = []; const helpers = new Map();
-    // a word given another value is not followed
-    if (new RegExp(`(?<![\\w$.])(?:${esc(head[1])}|[\\w$]+\\s*\\.\\s*_)\\s*(?:=(?![=>])|\\.\\s*(?:shift|splice|unshift|pop|reverse|sort)\\b)`).test(an.code.slice(open, end))) return null;
-    follow(an, open + 1, end, words, new Map(), dead, helpers, [head[1]]);
+    // the words are followed only where nothing writes to them
+    if (!readOnly(an, u.names[0])) return null;
+    follow(an, open + 1, end, words, new Map(), dead, helpers, Object.assign([head[1]], { from: open + 1, to: end }));
     for (const [p, q] of dead) for (let k = p; k < q; k++) live[k] = 0;
     // a helper of the function runs where what runs names it
     const kept = new Map([...helpers].map(([n, [p, q]]) => [n, [p, q, live.slice(p, q)]])); for (const [p, q] of kept.values()) for (let k = p; k < q; k++) live[k] = 0;
@@ -162,9 +259,9 @@ function optionsIn(an, name) {
 }
 
 // Whether what a change edited of a file may be run by the calls of `name` in this function of another file. A and B: the
-// file before and after; lines: its changed lines on each side
-function reached({ A, B, lines, name, from, unit }) {
-  const calls = handed(from, unit, name); if (!calls || calls.some((c) => typeof c.words[0] !== 'string')) return true;
+// file before and after; lines: its changed lines on each side; isIt: whether a path in the other file is this one
+function reached({ A, B, lines, name, from, unit, isIt }) {
+  const calls = handed(from, unit, name, isIt); if (!calls || calls.some((c) => typeof c.words[0] !== 'string')) return true;
   const [x, y] = [A.exports.get(name), B.exports.get(name)]; if (![x, y].every((e) => e && (e.raw === name || e.decl))) return true;
   // an option the list gained, that no call gives, is none of theirs
   const gained = (n, c) => { const [p, q] = [optionsIn(A, n), optionsIn(B, n)]; return p && q && c.options && [...p].every((o) => q.has(o)) && [...q].every((o) => p.has(o) || (/^-/.test(o) && !c.options.has(o))); };
@@ -181,4 +278,4 @@ function reached({ A, B, lines, name, from, unit }) {
   return false;
 }
 
-module.exports = { reached, handed };
+module.exports = { reached };

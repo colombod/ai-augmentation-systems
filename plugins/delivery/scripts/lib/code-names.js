@@ -297,8 +297,8 @@ function callsInFile(an, u) {
   }
   for (const m of u.code.matchAll(/(?:\bthis\s*\.\s*(#?[\w$]+)|(#[A-Za-z_$][\w$]*))/g)) {
     // `this` in a class is that class: its own member, or that of a class that extends another. Where it has none of that
-    // name, anybody's
-    const l = an.members.get(m[1] || m[2]) || []; const cls = u.kind === 'member' ? u.parent.name : u.names[0]; const own = l.filter((x) => x.parent.name === cls);
+    // name, or the function holds another that may have a `this` of its own, anybody's
+    const l = an.members.get(m[1] || m[2]) || []; const cls = u.kind === 'member' ? u.parent.name : u.names[0]; const own = m[1] && !m[1].startsWith('#') && /\bfunction\b|\.\s*(?:call|apply|bind)\b|[{,]\s*(?:async\s+)?[\w$]+\s*\([^()]*\)\s*\{/.test(u.code) ? [] : l.filter((x) => x.parent.name === cls);
     for (const x of own.length ? l.filter((y) => own.includes(y) || /\bextends\b/.test(y.parent.code)) : l) if (x !== u) out.add(x);
   }
   u.calls = out;
