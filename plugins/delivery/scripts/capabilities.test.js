@@ -566,11 +566,11 @@ test('a setting of a service reaches that service only, and there the code that 
   const caps = { pay: ['src/pay/**'], refund: ['src/refund.js'], vat: ['src/vat.ts'], slip: ['src/slip.ts#ink'], area: ['src/slip.ts#area'], runs: ['compose.yaml'] };
   const files = { ...FILES(), 'compose.yaml': compose, '.delivery/features.json': JSON.stringify({ capabilities: Object.entries(caps).map(([id, anchors]) => ({ id, name: id, anchors })), shared: { anchors: ['src/config.ts', 'src/slip.ts'] }, none: ['.delivery/**', 'elsewhere/**', 'shop/**'] }),
     'src/pay/pay.ts': "import { load } from '../config.js';\nimport { vat } from '../vat.js';\nimport { ink } from '../slip.js';\nconst cfg = load();\nvat(cfg); ink(cfg);\n",
-    'src/config.ts': "export function load(env = process.env) {\n  return {\n    vatRate: Number(env.TILL_VAT ?? 20),\n    // TILL_OLD is no more\n    lone: env.TILL_AREA,\n  };\n}\n",
-    'src/vat.ts': 'export function vat(cfg: any) {\n  return cfg.vatRate;\n}\n', 'src/slip.ts': "export function ink(cfg: any) {\n  return process.env.TILL_INK;\n}\nexport function area() {\n  return 1;\n}\n",
+    'src/config.ts': "export function load(env = process.env) {\n  return {\n    vatRate: Number(env.TILL_VAT ?? 20),\n    // TILL_OLD is no more\n    room: env.TILL_AREA,\n  };\n}\n",
+    'src/vat.ts': 'export function vat(cfg: any) {\n  return cfg.vatRate;\n}\nexport function out(cfg: any) {\n  const { lone, vatRate } = cfg;\n  return vatRate;\n}\n', 'src/slip.ts': "export function ink(cfg: any) {\n  return process.env.TILL_INK;\n}\nexport function area() {\n  return 1;\n}\n",
     'src/refund.js': 'const DAYS = process.env.BACK_DAYS;\nfunction back(x) {\n  return x < DAYS;\n}\nmodule.exports = { back };\n' };
   const go = (change) => { const r = touch(repo(files), { 'compose.yaml': change }); return [r.restsOn.map((x) => [x.id, x.by.map((b) => [b.service, b.setting, b.user, b.fn])]), r.notSeen.services]; };
-  assert.deepEqual(go((t) => t.replace('TILL_VAT: 20', 'TILL_VAT: 21')), [[['vat', [['till', 'TILL_VAT', 'src/vat.ts', 'vat']]]], []], 'read by its name in the settings, on shared ground');
+  assert.deepEqual(go((t) => t.replace('TILL_VAT: 20', 'TILL_VAT: 21')), [[['vat', [['till', 'TILL_VAT', 'src/vat.ts', 'vat'], ['till', 'TILL_VAT', 'src/vat.ts', 'out']]]], []], 'read by its name in the settings, on shared ground');
   assert.deepEqual(go((t) => t.replace('blue', 'red')), [[['slip', [['till', 'TILL_INK', 'src/slip.ts', 'ink']]]], []]);
   assert.deepEqual(go((t) => t.replace('=30', '=31')), [[['refund', [['back', 'BACK_DAYS', 'src/refund.js', 'back']]]], []], 'as a list, and through a constant');
   assert.deepEqual(go((t) => t.replace('      TILL_VAT: 20\n', ''))[0].map((x) => x[0]), ['vat'], 'taken away');
@@ -988,6 +988,13 @@ test('an edit that only adds a name to the exports changes nobody; any other of 
   assert.deepEqual(go(LIST('a'), LIST('a, c', BODY.replace('const K', 'function c(x) {\n  return x;\n}\nconst K'))).changed, ['pay']);
   assert.deepEqual(go(LIST('a'), LIST('a, b', BODY.replace('x + 1', 'x + 2'))).changed, ['refund']);
   assert.match(run(repo().dir, 'impact', '--by-capability', 'src/both.js').out, /files whose exports only gained names, which by itself changes no capability: 0\n/);
+});
+
+test('a stand-in for a command, among the proving tools, is not that command', () => {
+  const BIN = 'shop/test/bin/till';
+  const go = (line) => { const r = touch(repo({ ...FILES(), [BIN]: '#!/bin/sh\necho 1\n', 'shop/src/report.js': `const path = ${REQ}('path');\nfunction start(run) {\n  return ${line};\n}\nmodule.exports = { start };\n`, [REG]: withReg((x) => { x.proving.anchors.push('shop/test/bin/**'); }) }), { [BIN]: '#!/bin/sh\necho 2\n' }); return [r.proving, r.tests.whole, ids(r.restsOn)]; };
+  for (const line of ["run('till', ['--all'])", "['till', 'open'].join(' ')", "run('/usr/local/till')"]) assert.deepEqual(go(line), [[BIN], true, []], line);
+  for (const line of ["run('test/bin/till')", "run(path.join(__dirname, '..', 'test', 'bin', 'till'))"]) assert.deepEqual(go(line), [[BIN], true, ['report']], line);
 });
 
 test('in the same file: what a changed dispatcher runs, and what a run goes on to', () => {

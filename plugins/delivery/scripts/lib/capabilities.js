@@ -576,7 +576,7 @@ function settingReaders(map, look, program, name) {
       const line = N.lineAt(an, m.index); const u = N.unitAt(an, line); if (!u) continue;
       for (const x of N.readersOf(an, u)) put(f, x, top(x) || line);
       const key = /^\s*([\w$]+)\s*:/.exec(text.slice(text.lastIndexOf('\n', m.index) + 1, m.index));
-      if (key) next.push([f, u, new RegExp(`\\.\\s*${key[1].replace(/\$/g, '\\$')}(?![\\w$])`)]);
+      if (key) next.push([f, u, new RegExp(`\\.\\s*${key[1].replace(/\$/g, '\\$')}(?![\\w$])|[{,]\\s*${key[1].replace(/\$/g, '\\$')}\\s*(?:[,}]|=(?!=))`)]);
       else if (u.kind === 'decl' && !/=>|\bfunction\b|\bclass\b/.test(u.code)) for (const n of u.names) if (an.exports.has(n)) next.push([f, u, word(n)]);
     }
   }

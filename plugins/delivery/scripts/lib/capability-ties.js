@@ -89,9 +89,12 @@ function ties({ head, look, where, isTest, capabilities }) {
   // joined: only as a part of a path being put together, join(root, 'hooks', 'gate.js')
   const namers = (an, p, joined) => {
     const out = new Map(); const base = path.posix.basename(p);
+    // a name with no ending is a command's name as well (a stand-in called claude): it is the file only with its folder
+    const inFolder = path.posix.extname(base) ? null : new RegExp(`(?:^|[^\\w-])${path.posix.basename(path.posix.dirname(p)).replace(/[.+*?^${}()|[\]\\]/g, '\\$&')}(?:/|['"]\\s*,\\s*['"])$`);
     if (!an || bases.get(base) > 1 || !(an.text.includes(base) || an.text.includes(base.replace(/\./g, '\\.')))) return out;
     for (const m of an.text.matchAll(new RegExp(`(?<![\\w-])${base.replace(/[.+*?^${}()|[\]\\]/g, '\\\\?$&')}(?![\\w-])`, 'g'))) {
       if (an.code[m.index] !== '\u0001') continue;
+      if (inFolder && !inFolder.test(an.text.slice(Math.max(0, m.index - 100), m.index))) continue;
       if (joined && !/\b(?:join|resolve)\([^;\n]*,\s*['"]$/.test(an.text.slice(an.text.lastIndexOf('\n', m.index) + 1, m.index))) continue;
       const line = N.lineAt(an, m.index); const u = N.unitAt(an, line);
       if (u) for (const x of N.readersOf(an, u)) if (!out.has(x)) out.set(x, x === u ? line : x.start);

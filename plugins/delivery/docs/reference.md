@@ -1080,7 +1080,8 @@ is one knot, every change then reaches the same features. The map by capability 
   edits stays certain. How often such an answer is right was not measured.
 
   A proving tool that the product also loads, starts or names at run time names those users under 6 or 7, besides asking for
-  the whole suite.
+  the whole suite. A tool whose name has no ending is often a stand-in for a command of that name: only a path with its
+  folder (`bin/claude`) names it, the word `claude` alone does not.
 
   **How far to trust it.** These numbers are of an earlier version; this version is not yet measured. Measured on merges of two products that it was not tuned on, against a careful reading by hand:
 
