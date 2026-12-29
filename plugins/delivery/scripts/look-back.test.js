@@ -367,11 +367,11 @@ async function second(t, more = []) {
 const OWNER = 'The spending report now counts all the work';
 
 test('the next look back prints the lessons an older version recorded, and needs one answer to each; the owner reads what came of them once', async (t) => {
-  const { w, file, facts, answer } = await second(t, [item('or-late', { metadata: { declared_at: at(0) } })]);
+  const { w, file, facts, answer } = await second(t, [item('or-late', { metadata: { declared_at: at(0), merged_pr: '7', merged_at: at(0) } })]);
   const f = facts();
   assert.match(f, /^3\. LESSONS OF EARLIER LOOK BACKS, STILL OPEN\n- rv-look-back-delivery-lead-1\/1 \(\S+, for the Delivery Manager\): Set the two keys[^\n]*\n {2}Its sign: A review of a plugin[^\n]*\n {2}Its item: or-8 "A cook gets or-8", open\. Nothing of it has shipped\.\n- rv-look-back-delivery-lead-1\/2 /m);
   assert.match(f, /^4\. HOW TO LOOK$[\s\S]*^5\. HAND IT IN$[\s\S]*"judged": \[<one answer/m);
-  assert.match(f, /^Declared too, and left out because they are not finished: or-late \(open\)\./m);
+  assert.match(f, /^Declared too, and left out because they are not finished: or-late \(open, merged\)\./m);
   assert.match(answer(undefined).out, /"judged" is missing: one answer for each open lesson \(rv-look-back-delivery-lead-1\/1, rv-look-back-delivery-lead-1\/2\)/);
   const bad = answer([{ lesson: L1, now: 'kept', owner: OWNER }, { lesson: L2, now: 'changed', evidence: ['or-nowhere'], owner: 'see `goal.js`' }, { lesson: 'rv-x/1', now: 'kept' }]);
   for (const re of [/\/1: "kept" needs evidence/, /\/2: its evidence names what does not exist here: or-nowhere/, /\/2: "changed" says what changed/, /\/2: "owner" is one plain sentence/, /"rv-x\/1", which is no open lesson/]) assert.match(bad.out, re);
@@ -381,7 +381,7 @@ test('the next look back prints the lessons an older version recorded, and needs
   const before = fs.readFileSync(file, 'utf8');
   const ok = answer([{ lesson: L1, now: 'not made yet', why: 'nobody has taken it up' }, { lesson: L2, now: 'changed', item: 'or-new', evidence: ['or-new'], owner: OWNER, why: 'not stored' }]);
   assert.equal(ok.code, 0, ok.out);
-  assert.match(ok.out, /, 2 earlier one\(s\) judged\.[^\n]*\nLeft out, not finished: or-late \(open\)\.\nNoted on or-new: lesson rv-look-back-delivery-lead-1\/2\.$/);
+  assert.match(ok.out, /, 2 earlier one\(s\) judged\.[^\n]*\nLeft out, not finished: or-late \(open, merged\)\.\nNoted on or-new: lesson rv-look-back-delivery-lead-1\/2\.$/);
   assert.equal(fs.readFileSync(file, 'utf8'), before, 'the older row is as it was');
   const row = R.read(w.root, 'look-back').rows[1];
   assert.deepEqual([row.unfinished, row.judged], [['or-late'], [{ lesson: L1, now: 'not made yet', why: 'nobody has taken it up' }, { lesson: L2, now: 'changed', evidence: ['or-new'], owner: OWNER, item: 'or-new' }]]);

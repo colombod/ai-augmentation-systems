@@ -1290,7 +1290,7 @@ test('product map: a row stands as a whole, with what is proven on which item an
   live(w, 'ex-c.1', '2026-10-15', ['one', 'two']); pass(w, 'ex-c.1', 2);
   verify(w, 'ex-c.2');
   run(w);
-  assert.equal(stands(w, 'Guides').where, 'in part; put off by the team. Item a: criterion 1 passed, criterion 3 passed only in a test run, criterion 2 has no pass; item a.1: live, criterion 1 passed only in a test run; item a.2: put off by the team, names nothing to check it by');
+  assert.equal(stands(w, 'Guides').where, 'in part; put off by the team. Item a: live, criterion 1 passed, criterion 3 passed only in a test run, criterion 2 has no pass; item a.1: live, criterion 1 passed only in a test run; item a.2: put off by the team, names nothing to check it by');
   assert.equal(stands(w, 'Comes back').where, 'in part. Item b: started, none of its 2 criteria has a pass; item b.1: live, criterion 1 passed');
   assert.equal(stands(w, 'One front').where, 'in part; closed, and not all of it proven. Item c: names nothing to check it by, under it c.3 not started; item c.1: live, criterion 2 passed, criterion 1 has no pass, under it c.1.9 not started; item c.2: live, closed, criterion 1 passed');
   assert.match(askedLine(briefing(w)), /Guides \(asked 12 days ago, in part, put off by the team\)/, 'the briefing leaves the reason to the page');
@@ -1993,6 +1993,42 @@ test('product map: a product with no plugin install on this machine reads its wa
   fs.writeFileSync(path.join(env.CLAUDE_CONFIG_DIR, 'plugins', 'known_marketplaces.json'), JSON.stringify({ market: { source: { source: 'github', repo: 'someone/else' } } }));
   assert.equal(run(w, { env }).changed, undefined, 'nothing to write');
   assert.deepEqual(proofs(), said);
+});
+
+test('product map: state labels taken off items that record their merge and deploy change nothing a view says', () => {
+  const read = (off) => {
+    const w = asksWorld([ask('Lend to a friend', 'ex-a'), ask('Scan a spine', 'ex-b, ex-c'), ask('Sort by colour', 'ex-d, ex-h')],
+      [storyBead({ id: 'ex-a', metadata: { story_file: undefined } }), bare('ex-b'), bare('ex-c'), bare('ex-d'), bare('ex-d.1'), bare('ex-e'), bare('ex-f'), bare('ex-g'), bare('ex-h'), bare('ex-h.1')],
+      row('Import a collection', 'planned', '', '', 'ex-e; cap=import'));
+    // a planned row whose item is built moves up, and an asked item says where the work under it stands
+    elsewhere(w, (t) => t.replace('| How far |', '| Where it stands |').replace('| after ex-planned | F9 |', '| after ex-planned | F9 | <!-- items: ex-g -->'));
+    pull(w);
+    live(w, 'ex-g'); live(w, 'ex-h.1');
+    live(w, 'ex-a'); pass(w, 'ex-a', 1);
+    live(w, 'ex-b'); set(w, 'ex-c', mergedAt('2026-10-15T06:00:00Z'), 'merged');
+    set(w, 'ex-d.1', mergedAt('2026-10-15T06:00:00Z'), 'merged');
+    set(w, 'ex-e', mergedAt('2026-10-15T06:00:00Z'), 'merged');
+    live(w, 'ex-f');
+    if (off) for (const id of ['ex-a', 'ex-b', 'ex-c', 'ex-d.1', 'ex-e', 'ex-f', 'ex-g', 'ex-h.1']) unlabel(w, id, 'merged', 'deployed');
+    assert.equal(run(w).ok, true);
+    return { page: onMain(w), unnamed: M.look(w.root, { bd: w.bd, team: w.team, now: NOW }).named.unnamed, briefing: briefing(w, { states: {}, tracks: ['story', 'fix', 'record'] }) };
+  };
+  const labelled = read(false);
+  assert.deepEqual(labelled.unnamed.map((x) => x.id), ['ex-d.1', 'ex-f', 'ex-h.1']);
+  assert.match(labelled.page, /under it h\.1 live/);
+  assert.doesNotMatch(labelled.page.split('## Later')[1], /Lend a title/, 'the built planned row moved up');
+  assert.deepEqual(read(true), labelled);
+});
+
+test('product map: the briefing does not call new what an older plan row held as open only for its missing label', () => {
+  const w = asksWorld([ask('Lend to a friend', 'ex-a')], [storyBead({ id: 'ex-a', metadata: { story_file: undefined } })]);
+  live(w, 'ex-a'); unlabel(w, 'ex-a', 'merged', 'deployed');
+  const after = (prev) => briefing(w, prev).join('\n');
+  assert.match(after({ states: { 'ex-a': 'open' }, tracks: ['story', 'fix'] }), /nothing new merged, live or checked/i);
+  assert.doesNotMatch(after({ states: { 'ex-a': 'open' }, tracks: ['story', 'fix', 'record'] }), /nothing new merged, live or checked/i);
+  // recorded after that row was written: news, whatever the row called it
+  assert.doesNotMatch(after({ at: '2026-10-14T00:00:00Z', states: { 'ex-a': 'open' }, tracks: ['story', 'fix'] }), /nothing new merged, live or checked/i);
+  assert.match(after({ at: '2026-10-16T00:00:00Z', states: { 'ex-a': 'open' }, tracks: ['story', 'fix'] }), /nothing new merged, live or checked/i);
 });
 
 // ---- the records of the project whose Chief of Staff serves this one ----
