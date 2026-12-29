@@ -537,7 +537,9 @@ function shipped(f, prev) {
   const fixesTracked = !prev || (prev.tracks || []).includes('fix');
   // a row from before the records counted called an item with its label off open: that is not news now
   const labelled = Boolean(prev) && !(prev.tracks || []).includes('record');
-  const known = (b) => labelled && !G.stateOf(b) && b.id in before;
+  // (a merge or deploy recorded after that row is news all the same)
+  const newSince = (b) => ['merged_at', 'deployed_at'].some((k) => Date.parse((b.metadata || {})[k]) > Date.parse(prev.at));
+  const known = (b) => labelled && !G.stateOf(b) && b.id in before && !newSince(b);
   const out = [];
   for (const b of f.stories) {
     if (known(b)) continue;

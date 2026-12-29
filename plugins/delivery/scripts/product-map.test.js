@@ -2026,4 +2026,7 @@ test('product map: the briefing does not call new what an older plan row held as
   const after = (prev) => briefing(w, prev).join('\n');
   assert.match(after({ states: { 'ex-a': 'open' }, tracks: ['story', 'fix'] }), /nothing new merged, live or checked/i);
   assert.doesNotMatch(after({ states: { 'ex-a': 'open' }, tracks: ['story', 'fix', 'record'] }), /nothing new merged, live or checked/i);
+  // recorded after that row was written: news, whatever the row called it
+  assert.doesNotMatch(after({ at: '2026-10-14T00:00:00Z', states: { 'ex-a': 'open' }, tracks: ['story', 'fix'] }), /nothing new merged, live or checked/i);
+  assert.match(after({ at: '2026-10-16T00:00:00Z', states: { 'ex-a': 'open' }, tracks: ['story', 'fix'] }), /nothing new merged, live or checked/i);
 });
