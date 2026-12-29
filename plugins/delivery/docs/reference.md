@@ -1027,19 +1027,33 @@ is one knot, every change then reaches the same features. The map by capability 
     6. **Uses it, one step**: in another file or in the same one. A changed private function counts as a change of the
        functions of its file that call it. In any language but JavaScript and TypeScript, and where the function cannot be
        told, the whole file counts. A changed compose file names what runs in each service, and a script that starts
-       services what runs in those. Changed code that runs when its file is loaded reaches every file that is seen to
+       services what runs in those. Where only settings of a compose file changed (`environment`), it names the code of that
+       one service that reads them by name, also through one record of settings (`{ vatRate: env.TILL_VAT }`), and who uses
+       that code, one step. Beside them it names what runs in the service, unless the service's own program file is seen to read
+       that setting itself: a library, a file loaded by a name made at run time or the command may take it too. In any doubt it
+       names only what runs in the service, as for any other line: a setting that no code
+       names or that the runtime reads by itself (`TZ`), settings read by a name made at run time, handed on whole or left to
+       another program. A compose file whose blocks stand for each other (`extends`, `&x`, `*x`, `x-`, `env_file`) is not read by setting at all. Changed code that runs when its file is loaded reaches every file that is seen to
        load it: a statement outside any function, a function that such a statement calls or hands over, and one that
        is called, or handed over, where a variable at the top is given the result of a call (`const x = make()`), not
        where that call stands inside an object or an array. That is one call away and no further: what such a function
        calls in turn is not followed. `X.y = f` and `X.on(…, f)` at the top of a file count as X using f. Not seen: that an
        exported object or array is filled by a changed function, and that an event passed by a name in a string reaches
        who listens for it. A page, a prompt or a data file reaches the code that opens it by a path that says which. An index file of the same capability that only passes a function on is looked through.
+       A method called on an object is told by its name, and by its class only where the function that calls it makes the object
+       itself (`const store = new DayStore();`) or takes it as a parameter with its class (`store: DayStore`), or calls it on `this.store` where its class
+       declares that property with a class (`readonly #store: DayStore`) and sets it to nothing else. A declared class tells it only
+       where the changed class lacks one of its methods and no class extends or implements another there. A value passed or set through a cast or `any` is taken at the declared class. Anywhere else, as a property with no type, a loop or an arrow function's own name, every class with a method of that name counts.
+       A caller that names the subcommand it runs (`till.main(['state', id, 'paid'])`) is not named for an edit that only another
+       subcommand runs. This is read where the program compares its first words with `===` and returns, and nothing writes to the
+       words before; wherever the call, the words or the branch cannot be told, the caller is named.
     7. **Uses it through shared ground**: a shared function uses what changed, and the capability uses that function. Not
        followed further.
     8. **Shares data with it**, with no call between them: a changed function writes what a function of the capability
        reads, told by the name both hold, with file and line on each side. The names are tables and series of a query, the
        `kind` or `type` of a record, fields written with an underscore, data files, and folders under a dot folder. A
-       field and a kind count where their own line changed; `+=`, `||=`, `++` and the like write a field as `=` does. For a
+       field and a kind count where their own line changed; `+=`, `||=`, `++` and the like write a field as `=` does,
+       and taking one out of a record (`const { sent_at: at } = row`) reads it. For a
        statement outside any function, only the file, folder or table it writes counts, where one of its own lines changed. A name that more than eight capabilities hold, or half of all,
        ties nobody: it is told apart, as widely shared data (below). JavaScript and TypeScript only.
   - **No answer**, and in no count of the first line:
@@ -1072,6 +1086,13 @@ is one knot, every change then reaches the same features. The map by capability 
     - A write made by a helper in another file: when only the helper changed, or only the value handed to it, the write
       may not be told.
 
+    Three things that it does not tell apart, so a capability it names under **possible** may well not be affected:
+    - An edit that leaves the behaviour as it was: a function written in another way counts as changed.
+    - A shared object: where one object (a `store`) is handed on to many, whoever is handed it counts for all it can do, not
+      only for the methods they call.
+    - The fields of a result: where a function returns one more field, or one of them differently, each caller counts,
+      also one that never reads that field.
+
   **A story or a list of files names files, not lines**, so nothing in the answer is certain, and it says so: each
   capability with a part in one of the files is listed as "may be changed", and who uses any part of them as "at most",
   counted by whole files. Those the story names itself come first: by an id in a line `capabilities: a, b` at its head or
@@ -1080,21 +1101,34 @@ is one knot, every change then reaches the same features. The map by capability 
   edits stays certain. How often such an answer is right was not measured.
 
   A proving tool that the product also loads, starts or names at run time names those users under 6 or 7, besides asking for
-  the whole suite.
+  the whole suite. A tool that stands in for a command (a test's own `claude`) is named by whoever runs that command too.
 
-  **How far to trust it.** These numbers were read before the last two fixes of this version (an edit that only adds a name to a file's exports; names in the same file), which is not yet measured itself. Twenty merges of two products that it had not been tried on were read by hand, in two steps: first without the tool's answer, then judging every answer that only one of the two gave.
+  **How far to trust it.** Two readings by hand, each of twenty merges, ten of this plugin and ten of another product, by a
+  reader who did not build it: first without the tool's answer, then judging what only one of the two named. The first was of
+  an earlier version, the second of this one. The plugin's figures were read with its capability list as it stood before
+  0.65.127; the list has since given some capabilities a smaller part of the ready command, which moves a few names between
+  "Changed" and "Uses it, one step" and adds some to the second.
 
-  | | This plugin | A second product | Both |
-  | :-- | :-- | :-- | :-- |
-  | Edited on purpose, named | 50 of 50 | 18 of 18 | 68 of 68 |
-  | Named as changed beyond those (only touched, or not changed) | 19 | 16 | 35 |
-  | Real ties one step away, named anywhere in the answer | 54 of 55 | 35 of 37 | 89 of 92, 28 of them under "Changed" |
-  | Names given one step away that are real | 36 of 84 | 25 of 51 | 61 of 135 |
+  | "Changed", both products | First reading | Second reading |
+  | :-- | :-- | :-- |
+  | Changed on purpose, named | 68 of 68 | 64 of 64 |
+  | Names only edited, with no difference in what they do | 33 of 103 | 16 of 80 |
+  | Names not changed | 2 of 103 | 0 of 80 |
 
-  So it misses little, and more than half of what it names one step away does not rest on the change. "Uses it, one step"
-  is a list to look at: tell nobody from it that something is affected, and no gate rests on it. About half of the names that
-  are not real come from code that is reached and behaves the same after the edit, which no rule can tell. An answer that
-  names nothing never means that nothing is affected. The command ends with these numbers.
+  | "Uses it, one step", second reading | This plugin | The other product |
+  | :-- | :-- | :-- |
+  | Real ties found, anywhere in the answer | 62 of 65 | 15 of 17 |
+  | Of those, found only under "Changed" | 13 | 8 |
+  | Names given one step away that are real | 49 of 96 | 7 of 21 |
+
+  The bar is nine in ten real ties found and more than half of the names real. This plugin meets it by one name, and without
+  the verdicts the reader marked as edge cases it does not (40 of 96). The other product does not meet it. So "Uses it, one
+  step" stays a list to look at for both: tell nobody from it that something is affected, and no gate rests on it. The
+  largest single cause found for a name that is not real is one widely used file that many capabilities share (17 of 61).
+
+  Two limits of the second reading: the five ties counted as missed were not judged blind, and seven of the other product's
+  merges had been read once before, when its list was written, though never against the tool. An answer that names nothing
+  never means that nothing is affected. The command ends with these numbers.
 
   A diff is read with the list at its base, so that a change cannot take a file out of its own answer; what the change adds
   is read with the list at its head. The answer names both commits.
