@@ -693,6 +693,27 @@ test('before check: only the exact reverse of a merged commit goes on as a rever
   git('checkout', '-q', '-B', 'reland', 'base2'); git('revert', '--no-edit', apart);
   assert.equal(BC.isRevert(dir, 'base2', git('rev-parse', 'HEAD'), [merged, apart]), false, 'a recorded back-out');
   assert.equal(BC.isRevert(dir, 'base2', git('rev-parse', 'HEAD'), [apart]), true, 'nothing recorded that it backs out');
+  // a back-out that was not exact (a file added, or an edit elsewhere in the same file) still takes the work back,
+  // so undoing it brings the work in again
+  const lines = (...changed) => ['1', '2', '3', '4', '5', '6', '7', '8', '9'].map((l, i) => changed[i] || l).join('\n') + '\n';
+  git('checkout', '-q', '-B', 'long', 'main'); put('f.js', lines()); commit('f'); put('f.js', lines('work')); const work = commit('work');
+  for (const [name, extra] of [['a file added', () => put('g.js', 'g\n')], ['the same file edited', () => put('f.js', lines(null, null, null, null, null, null, null, null, 'nine'))]]) {
+    git('checkout', '-q', '-B', 'base3', work); git('revert', '--no-edit', work); extra(); git('add', '-A'); git('commit', '-q', '--amend', '-m', 'take it out');
+    const inexact = git('rev-parse', 'HEAD');
+    git('checkout', '-q', '-B', 'reland', 'base3'); git('revert', '--no-edit', inexact);
+    assert.equal(BC.isRevert(dir, 'base3', git('rev-parse', 'HEAD'), [work, inexact]), false, name);
+  }
+  // an exact back-out is told though the same lines stand elsewhere in the file, where the patch could still be undone
+  const part = (...more) => ['p', 'q', 'r', ...more, 's', 't', 'u'];
+  const twins = (second) => [...part('x'), '1', '2', '3', '4', '5', '6', '7', ...second].join('\n') + '\n';
+  git('checkout', '-q', '-B', 'twin', 'main'); put('h.js', twins(part())); commit('h'); put('h.js', twins(part('x'))); const added = commit('add the line'); put('i.js', 'between\n'); commit('other work');
+  git('revert', '--no-edit', added); git('commit', '-q', '--amend', '-m', 'take it out'); const exact = git('rev-parse', 'HEAD');
+  git('checkout', '-q', '-B', 'reland', 'twin'); git('revert', '--no-edit', exact);
+  assert.equal(BC.isRevert(dir, 'twin', git('rev-parse', 'HEAD'), [added, exact]), false, 'a twin of the lines');
+  // a later change to the same lines is no back-out: it is taken back like any other
+  git('checkout', '-q', '-B', 'base3', work); put('f.js', lines('better work')); const better = commit('improve');
+  git('checkout', '-q', '-B', 'reland', 'base3'); git('revert', '--no-edit', better);
+  assert.equal(BC.isRevert(dir, 'base3', git('rev-parse', 'HEAD'), [work, better]), true);
   git('checkout', '-q', '-b', 'says', 'main'); put('a.js', 'one\nthree\n'); const lie = commit(`Revert "second"\n\nThis reverts commit ${merged}.`);
   assert.equal(BC.isRevert(dir, 'main', lie, every()), false);
   assert.equal(BC.isRevert(null, 'main', back), false);
