@@ -160,8 +160,9 @@ test('I3: a flaky A3 is proved by another green run of the test, not the runs th
   andon.main(['flaky', 'import.spec', '--sha', 'c195aa00', '--fail-run', '201', '--pass-run', '202', '--area', 'collection'], { who: { root, ...DM }, bd });
   const id = a3.main(['new', '--trigger', 'flaky:import.spec'], { who: { root, ...DM }, bd }).a3;
   mem['ex-fix'].metadata.a3 = id;
-  const close = (proof) => a3.main(['close', id, '--fix', 'ex-fix', '--proof', proof, '--problem', 'The import test fails at random on the same code in CI.', '--expected', 'The import test passes on every run of the same code.', '--cause', 'Two tests share one temporary folder and race to delete it.', '--class', 'Tests that share fixed paths on disk with other tests.', '--countermeasure', 'Every test gets its own temporary folder, made and removed by it.', '--check', 'Fifty runs of the whole suite passed on the fix, none failed.'], { who: { root, ...DM }, bd }).out;
+  const close = (proof, more = []) => a3.main(['close', id, ...more, '--fix', 'ex-fix', '--proof', proof, '--problem', 'The import test fails at random on the same code in CI.', '--expected', 'The import test passes on every run of the same code.', '--cause', 'Two tests share one temporary folder and race to delete it.', '--class', 'Tests that share fixed paths on disk with other tests.', '--countermeasure', 'Every test gets its own temporary folder, made and removed by it.', '--check', 'Fifty runs of the whole suite passed on the fix, none failed.'], { who: { root, ...DM }, bd }).out;
   assert.match(close('202'), /202 is one of the runs recorded for the flaky test: name a later green run of import\.spec/);
+  assert.match(close('run 240, 50 of 50 green', ['--commit', 'c195aa00']), /--commit answers a failed check; flaky:import\.spec closes on its fix bead and a green run/);
   assert.match(close('run 240, 50 of 50 green'), /closed/);
 });
 
@@ -524,12 +525,133 @@ test('a fix bead with no merge closes an A3 only when the pass is on the failed 
     assert.notEqual(kept.code, 0, `${edit}: ${kept.out}`);
     assert.match(kept.out, /ex-guard is not merged yet/, edit);
   }
+  // a pull request on record is a change of the product, on the failed build with the step refined too
+  const opened = failed().h;
+  opened.refine();
+  require('./lib/reviews.js').append(opened.root, '77', { type: 'request', head: 'a'.repeat(40), beads: ['ex-guard'], at: new Date().toISOString() }, 'delivery-lead');
+  const held = opened.close(opened.pass('v1.4.2'));
+  assert.notEqual(held.code, 0, held.out);
+  assert.match(held.out, /ex-guard is not merged yet/);
   const { h, a3 } = failed();
   h.refine();
   const done = h.close(h.pass('v1.4.2'));
   assert.equal(done.code, 0, done.out);
-  assert.match(done.out, /the check was at fault: same build, refined step, so no merge is needed/);
+  assert.match(done.out, /the check was at fault: its step was changed, so no merge is needed/);
   assert.equal(AN.a3s(h.root).find((x) => x.id === a3).closed.check_only, true);
+});
+
+// 459t.69: no product pull request is owed for a fault in the check or in a project's own records
+test('an A3 closes with no fix bead when the check step was changed, on a later build too', () => {
+  const h = intake();
+  const { a3 } = h.fail();
+  const close = (proof) => h.a3('delivery-lead', `close ${a3} --proof ${proof} ${SECTIONS}`);
+  const unchanged = close(evIdOf(h.run(1, 'pass', 'v1.4.2').out));
+  assert.equal(unchanged.code, 1, unchanged.out);
+  assert.match(unchanged.out, /no check step of the failed criterion changed/);
+  assert.equal(h.bash('delivery-lead', `${h.script('reality-check.js')} refine ${ID} --criterion 1 --step 1 --command 'node check-import.js' --match 'IMPORT-OK'`).code, 0);
+  h.deploy('e5550000', 'v1.4.3');
+  const done = close(evIdOf(h.run(1, 'pass', 'v1.4.3').out));
+  assert.equal(done.code, 0, done.out);
+  assert.match(done.out, /fixes the changed check step, proved by/);
+  assert.equal(AN.a3s(h.root).find((x) => x.id === a3).closed.check_only, true);
+});
+
+// a commit's time has whole seconds: the first one after the failed row, waited out so a later pass is after it
+function nextSecond(h) {
+  const t = (Math.floor(Date.parse(G.readEvidence(h.root, ID)[0].at) / 1000) + 1) * 1000;
+  while (Date.now() <= t) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
+  return new Date(t).toISOString();
+}
+
+// a project's own records: a repository with a main branch, one commit per call, dated as asked
+function recordsRepo(dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'records-'))) {
+  const git = (args, at) => require('child_process').execFileSync('git', ['-C', dir, ...args], { encoding: 'utf8', stdio: 'pipe', env: { ...process.env, ...(at ? { GIT_COMMITTER_DATE: at, GIT_AUTHOR_DATE: at } : {}) } }).trim();
+  git(['init', '-q', '-b', 'main']); git(['config', 'user.email', 't@t']); git(['config', 'user.name', 't']);
+  const commit = (file, at, message = file) => {
+    fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
+    fs.appendFileSync(path.join(dir, file), 'x\n');
+    git(['add', '--', file]); git(['commit', '-q', '-m', message], at);
+    return git(['rev-parse', 'HEAD']);
+  };
+  commit('README.md', '2001-01-01T00:00:00Z');
+  return { dir, git, commit };
+}
+
+test('an A3 closes on a commit of a project\'s records on main, later than the failed row, and names it', () => {
+  const h = intake();
+  const { a3 } = h.fail();
+  const r = recordsRepo();
+  const page = '.delivery/product-map.md';
+  const soon = nextSecond(h);
+  const later = '2099-01-01T00:00:00Z';
+  const old = r.commit(page, '2002-01-01T00:00:00Z');
+  const mixed = (() => { fs.writeFileSync(path.join(r.dir, 'app.js'), '1'); r.git(['add', 'app.js']); return r.commit(page, soon); })();
+  const book = r.commit('.delivery/reviews/a3-x.md', soon);
+  const written = ['feature-map.json', 'feature-map.md', 'plans/2026-01-01.json', 'waves.ndjson', 'operator/records/x.ndjson', 'owner-queue/q.ndjson', 'handoffs/x.md', 'goal.json', 'team/denylist.txt'].map((f) => [r.commit(`.delivery/${f}`, soon), /changes only the records of the work itself/]);
+  const own = ['plan: up to date with what shipped', 'plan: up to date with what shipped (PR 57)', 'product map: brought up to date'].map((s) => [r.commit(page, soon, s), /is a commit the plugin made by itself/]);
+  r.git(['checkout', '-q', '-b', 'side']);
+  const side = r.commit('.delivery/notes.md', soon);
+  r.git(['checkout', '-q', 'main']);
+  const good = r.commit(page, soon, 'product map: a note on the onboarding row, PR 57');
+  const team = r.commit('.delivery/team/team.json', soon);
+  const early = evIdOf(h.run(1, 'pass', 'v1.4.2').out);
+  const after = r.commit(page, later);
+  const close = (commit, proof = early) => h.a3('delivery-lead', `close ${a3} --proof ${proof} --commit ${commit} --records '${r.dir}' ${SECTIONS}`);
+  for (const [commit, why] of [
+    [old, /is older than the failed row/],
+    [mixed, /changes more than a project's own records/],
+    [book, /changes only the records of the work itself/],
+    ...written,
+    ...own,
+    [side, /is not on the main branch/],
+    ['0000000', /is not a commit of/],
+    ['main', /is not a commit of/],
+    [after, /did not pass after/],
+  ]) {
+    const no = close(commit);
+    assert.equal(no.code, 1, `${why}: ${no.out}`);
+    assert.match(no.out, why);
+  }
+  const alone = h.a3('delivery-lead', `close ${a3} --proof ${early} --records '${r.dir}' ${SECTIONS}`);
+  assert.equal(alone.code, 1, alone.out);
+  assert.match(alone.out, /--records names where --commit is/);
+  const done = close(good);
+  assert.equal(done.code, 0, done.out);
+  const second = h.a3('reality-checker', `new --trigger andon:${G.readEvidence(h.root, ID)[0].id} --problem 'Files dropped in plain chat did not arrive: the import never saw the CSV.'`);
+  const again = /^(a3-[a-z0-9-]+):/.exec(second.out)[1];
+  const byTeam = h.a3('delivery-lead', `close ${again} --proof ${early} --commit ${team} --records '${r.dir}' ${SECTIONS}`);
+  assert.equal(byTeam.code, 0, byTeam.out);
+  const closed = AN.a3s(h.root).find((x) => x.id === a3).closed;
+  assert.equal(closed.commit, good);
+  assert.equal(closed.records, path.basename(r.dir));
+  assert.match(fs.readFileSync(path.join(h.root, AN.a3File(a3)), 'utf8'), new RegExp(`fixed_by_commit: ${good} `));
+  assert.match(h.a3('delivery-lead', 'list').out, new RegExp(`fixes commit ${good.slice(0, 12)} of records-`));
+});
+
+test('without --records the commit is read in the project itself', () => {
+  const h = intake();
+  const { a3 } = h.fail();
+  const good = recordsRepo(h.root).commit('.delivery/product-map.md', nextSecond(h));
+  const done = h.a3('delivery-lead', `close ${a3} --proof ${evIdOf(h.run(1, 'pass', 'v1.4.2').out)} --commit ${good} ${SECTIONS}`);
+  assert.equal(done.code, 0, done.out);
+  assert.equal(AN.a3s(h.root).find((x) => x.id === a3).closed.records, path.basename(h.root));
+});
+
+test('a fix bead that is not merged holds its A3 open, commit or not', () => {
+  const h = intake();
+  const { a3 } = h.fail();
+  h.bash('delivery-lead', `bd create --id ex-open --title 'Files arrive' --labels bug --metadata '{"a3":"${a3}"}'`);
+  require('./lib/reviews.js').append(h.root, '77', { type: 'request', head: 'a'.repeat(40), beads: ['ex-open'], at: new Date().toISOString() }, 'delivery-lead');
+  const r = recordsRepo();
+  const good = r.commit('.delivery/product-map.md', nextSecond(h));
+  const no = h.a3('delivery-lead', `close ${a3} --fix ex-open --proof ${evIdOf(h.run(1, 'pass', 'v1.4.2').out)} --commit ${good} --records '${r.dir}' ${SECTIONS}`);
+  assert.equal(no.code, 1, no.out);
+  assert.match(no.out, /ex-open is not merged yet/);
+  // with no pull request on record either: the commit settles its own fix, never the named bead's
+  h.bash('delivery-lead', `bd create --id ex-nopr --title 'Files arrive again' --labels bug --metadata '{"a3":"${a3}"}'`);
+  const bare = h.a3('delivery-lead', `close ${a3} --fix ex-nopr --proof ${evIdOf(h.run(1, 'pass', 'v1.4.2').out)} --commit ${good} --records '${r.dir}' ${SECTIONS}`);
+  assert.equal(bare.code, 1, bare.out);
+  assert.match(bare.out, /ex-nopr is not merged yet/);
 });
 
 test('one fix bead that names several A3s in a3: serves each of them', () => {
