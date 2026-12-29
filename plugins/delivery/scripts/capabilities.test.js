@@ -785,6 +785,8 @@ test('a setting of a service takes its program away only where the program itsel
   // the program's own file reads it: who does, and no other part of that file
   for (const x of ['process.env.RATE', "process.env['RATE']", 'process.env?.RATE', 'process.env.RATE === 3']) assert.deepEqual(setIn(partOf(x), { own: 'show' }), ['own'], x);
   assert.deepEqual(setIn(partOf('1').replace('return 1;', 'const { X, RATE } = process.env;\n  return RATE;'), { own: 'show' }), ['own']);
+  // the part that reads it is nobody's: whose the program is, as nobody left to name is no answer
+  assert.deepEqual(setIn(partOf('process.env.RATE').replace('module.exports', 'function other() {\n  return 2;\n}\nmodule.exports'), { own: 'other' }), ['a', 'own']);
   // but the runtime reads some by itself, for all of the program
   assert.deepEqual(setIn(partOf('process.env.TZ'), { own: 'show', name: 'TZ' }), ['a', 'own']);
 });
@@ -1064,6 +1066,69 @@ test('shares data: who reads what the changed functions write, by the name and b
   // printed with the name and both places, after what uses it and before the rest of the file
   const fx = repo(DATA()); const head = fx.commit({ [NOTE]: (t) => t.replace('VALUES (1)', 'VALUES (2)') });
   assert.match(run(fx.dir, 'impact', '--by-capability', '--diff', fx.base, head).out, /7\. Uses it through[^\n]*\n8\. Shares data with it, no call between them \(1\)\n {3}count: count\n {6}table baskets: shop\/src\/pay\/note\.js:23 \(row\) writes, shop\/src\/count\.js:2 \(count\) reads\nNO ANSWER: [^\n]*\n9\. /);
+});
+
+// note() is changed; it writes the folder .shop/till and does with .shop/book what the lines say. look reads the book, tills the till
+test('shares data: what a function does with a path is told by the call it goes to, not by what else the function does', () => {
+  const HEAD = `const fs = ${REQ}('fs');\nconst path = ${REQ}('path');\nconst H = ${REQ}('./help.js');\nconst BOOK = path.join('.shop', 'book');\nconst put = (f, x) => fs.writeFileSync(f, x);\nconst fileOf = (root) => path.join(root, '.shop', 'book');\n`;
+  const TILL = "  fs.writeFileSync(path.join(root, '.shop', 'till'), x);\n"; const B = "path.join(root, '.shop', 'book')";
+  const tills = { 'shop/src/count.js': `const fs = ${REQ}('fs');\nconst path = ${REQ}('path');\nfunction count(root) {\n  return fs.readFileSync(path.join(root, '.shop', 'till'));\n}\nmodule.exports = { count };\n` };
+  const go = (lines, more = {}) => { const r = touch(repo(DATA({ ...tills, ...more, 'shop/src/pay/help.js': 'exports.keep = () => 1;\n', [NOTE]: `${HEAD}function note(root, x) {\n  x += 1;\n${TILL}${lines}\n}\nmodule.exports = { note };\n` })), { [NOTE]: (t) => t.replace('x += 1', 'x += 2') }); return r.sharesData.map((x) => [x.id, x.by.map((b) => b.name).join()]); };
+  const TILLS = ['count', 'folder .shop/till']; const BOTH = [['look', 'folder .shop/book'], TILLS];
+  // reads one, writes the other
+  for (const l of [`  return fs.readFileSync(${B}, 'utf8');`, `  if (fs.existsSync(${B})) x = 1;`, `  const f = ${B};\n  return fs.existsSync(f) ? fs.readFileSync(f) : x;`, `  const d = ${B};\n  for (const n of fs.readdirSync(d)) { const f = path.join(d, n); x += fs.readFileSync(f); }`, `  fs.copyFileSync(${B}, x);`, '  return fs.readFileSync(BOOK);', '  return fs.readFileSync(path.join(root, BOOK));'])
+    assert.deepEqual(go(l), [TILLS], l);
+  // reads and writes the same, or writes it by a helper
+  for (const l of [`  const f = ${B};\n  fs.writeFileSync(f, fs.readFileSync(f) + x);`, `  fs.readFileSync(${B});\n  fs.appendFileSync(${B}, x);`, '  fs.readFileSync(BOOK);\n  fs.writeFileSync(BOOK, x);', `  put(${B}, x);`, `  const f = ${B};\n  fs.readFileSync(f);\n  H.keep(f);`, `  fs.copyFileSync(x, ${B});`, '  fs.readFileSync(BOOK);\n  put(BOOK, x);'])
+    assert.deepEqual(go(l), BOTH, l);
+  // where the path goes cannot be told: a variable set again, one put on an object or in a list, returned, cut or printed, or a call that only has the name of one that reads
+  for (const l of [`  let f = ${B};\n  fs.readFileSync(f);\n  f = x;`, `  const o = { f: ${B} };\n  return fs.readFileSync(o.f);`, `  const f = ${B};\n  x = { f };`, `  return ${B};`, `  const f = ${B};\n  fs.readFileSync(f);\n  return [f];`, `  const f = ${B};\n  x = \`\${f}\`;`, `  const d = path.dirname(${B});\n  fs.readFileSync(d);`, `  H.readFileSync(${B});`, `  readFileSync(${B});`, `  const f = x || ${B};\n  fs.readFileSync(f);`, `  H.of(x).readFileSync(${B});`, '  fs.readFileSync(fileOf(root));'])
+    assert.deepEqual(go(l), BOTH, l);
+  // what a call gives back may carry the path, and be written to: the real path, the entries of a folder, an open folder, a stream
+  for (const l of [`  const p = ${B};\n  const real = fs.realpathSync(p);\n  fs.writeFileSync(real, x);`, `  fs.writeFileSync(fs.realpathSync(${B}), x);`, `  fs.writeFileSync(fs.realpathSync.native(${B}), x);`, `  const d = ${B};\n  for (const e of fs.readdirSync(d, { withFileTypes: true })) fs.writeFileSync(path.join(e.parentPath, e.name), x);`,
+    `  for (const e of fs.readdirSync(${B}, x)) fs.writeFileSync(e.path, x);`, `  const h = fs.opendirSync(${B});\n  fs.writeFileSync(path.join(h.path, 'n'), x);`, `  const s = fs.createReadStream(${B});\n  fs.writeFileSync(s.path, x);`]) assert.deepEqual(go(l), BOTH, l);
+  // so does what is made of a constant outside any function: another constant, a part of a class or of a record, a variable set later
+  const made = (top, to) => ids(touch(repo(DATA({ ...tills, 'shop/src/pay/help.js': '', [NOTE]: `${HEAD}${top}\nfunction note(root, x) {\n  x += 1;\n  if (fs.existsSync(BOOK)) fs.appendFileSync(${to}, x);\n}\nmodule.exports = { note, BOOK };\n` })), { [NOTE]: (t) => t.replace('x += 1', 'x += 2') }).sharesData);
+  for (const [top, to] of [["const LEAF = path.join(BOOK, 'leaf');", 'LEAF'], ["class Paths { static leaf = path.join(BOOK, 'leaf'); }", 'Paths.leaf'], ["class Paths {\n  static at = (x) => x\n  static leaf = path.join(BOOK, 'leaf');\n  static of(x) {\n    return x;\n  }\n}", 'Paths.leaf'],
+    ["let LEAF;\nLEAF = path.join(BOOK, 'leaf');", 'LEAF'], ["let LEAF;\nif (process.argv[2]) {\n  LEAF = path.join(BOOK, 'leaf');\n}", 'LEAF'], ["const P = { of: (x) => x, leaf: path.join(BOOK, 'leaf') };", 'P.leaf']]) assert.deepEqual(made(top, to), ['look'], top);
+  // used in another function, or only given to other files by its name, it is not
+  for (const top of ['function other() {\n  return BOOK;\n}', 'const other = () => path.join(BOOK);', 'class Paths {\n  leaf(x) {\n    if (x) return BOOK;\n  }\n}']) assert.deepEqual(made(top, "'out.txt'"), [], top);
+  // a copy reads what it copies, but what it is asked for may be handed the path
+  for (const o of ['', ', { recursive: true, force: false }', ', 1']) assert.deepEqual(go(`  fs.cpSync(${B}, x${o});`), [TILLS], o);
+  for (const o of [', { recursive: true, filter: (f) => fs.writeFileSync(f, x) }', ', { filter(f) { H.keep(f); } }', ', { filter }', ', { ...x }', ', x', ', (f) => H.keep(f)']) assert.deepEqual(go(`  fs.cpSync(${B}, x${o});`), BOTH, o);
+  assert.deepEqual(go(`  fs.cpSync(${B}, ...x);`), BOTH);
+  // its names alone do not: joined to another folder that one is written, joined back to this one this one is
+  assert.deepEqual(go(`  for (const n of fs.readdirSync(${B})) fs.writeFileSync(path.join(root, 'out', n), x);`), [TILLS]);
+  assert.deepEqual(go(`  const d = ${B};\n  for (const n of fs.readdirSync(d)) fs.writeFileSync(path.join(d, n), x);`), BOTH);
+  // a call that reads, and may write by what it is asked for
+  for (const o of ["{ flag: 'w+' }", "{ encoding: 'utf8', flag: 'a+' }", "{ 'flag': 'r+' }", '{ flag: x }', '{ flag }', '{ ...x }', 'x']) assert.deepEqual(go(`  fs.readFileSync(${B}, ${o});`), BOTH, o);
+  for (const o of ["'utf8'", 'null', '{ encoding: \'utf8\' }', "{ encoding: 'utf8', flag: 'r' }", '(err, t) => x(t)', "'utf8', (err, t) => x(t)"]) assert.deepEqual(go(`  fs.readFile(${B}, ${o});`), [TILLS], o);
+  // a long function, whose own constants are parts of their own
+  const long = `${'  x += 0;\n'.repeat(70)}`;
+  assert.deepEqual(go(`  const f = ${B};\n${long}  fs.readFileSync(f);`), [TILLS], 'a long function that reads it');
+  assert.deepEqual(go(`  const f = ${B};\n${long}  fs.readFileSync(f);\n  H.keep(f);`), BOTH, 'a long function, handed on');
+  assert.deepEqual(go(`  const f = ${B}; put(x, fs.readFileSync(f), fs.writeFileSync(x, x));\n${long}  H.keep(f);`), BOTH, 'a long function, handed on further down');
+  assert.deepEqual(go(`  const f = H.keep(${B});\n${long}  fs.readFileSync(f);`), BOTH, 'what a helper gives back for it');
+  // called by its own name, brought in from fs or from elsewhere
+  const bare = (from, name = 'readFileSync') => ({ 'shop/src/pay/help.js': 'exports.readFileSync = () => 1;\n', [NOTE]: `${HEAD}const { ${name} } = ${REQ}('${from}');\nfunction note(root, x) {\n  x += 1;\n${TILL}  return readFileSync(${B});\n}\nmodule.exports = { note };\n` });
+  const named = (...a) => ids(touch(repo(DATA({ ...tills, ...bare(...a) })), { [NOTE]: (t) => t.replace('x += 1', 'x += 2') }).sharesData);
+  assert.deepEqual([named('fs'), named('node:fs'), named('./help.js')], [['count'], ['count'], ['look', 'count']]);
+  assert.deepEqual([named('fs', 'writeFileSync: readFileSync'), named('fs', 'realpathSync: readFileSync'), named('fs', 'statSync: readFileSync')], [['look', 'count'], ['look', 'count'], ['count']], 'by the name it has in fs');
+  // and who reads it, though it writes something else, is one that reads what the change writes
+  const reader = { 'shop/src/graph.js': `const fs = ${REQ}('fs');\nconst path = ${REQ}('path');\nfunction graph(root, x) {\n  fs.writeFileSync(path.join(root, 'out.txt'), x);\n  return fs.readFileSync(path.join(root, '.shop', 'till'));\n}\nmodule.exports = { graph };\n` };
+  assert.deepEqual(go('  return x;', reader).map((x) => x[0]).sort(), ['count', 'graph']);
+});
+
+// book.js only says where the folder is; note() asks it and is changed
+test('shares data: a helper gives the path back, and who asks it reads or writes there', () => {
+  const go = (body, from = `const B = ${REQ}('./book.js');\n`, call = 'B.fileOf(root)') => touch(repo(DATA({ [NOTE]: `const fs = ${REQ}('fs');\nconst path = ${REQ}('path');\n${from}function note(root, x) {\n  x += 1;\n  ${body.replaceAll('AT', call)}\n}\nmodule.exports = { note };\n` })), { [NOTE]: (t) => t.replace('x += 1', 'x += 2') }).sharesData.map((x) => [x.id, x.by.map((b) => [b.name, b.fn, b.userFn])]);
+  const IN_FILE = [`const fileOf = (root) => path.join(root, '.shop', 'book');\n`, 'fileOf(root)']; const look = [['look', [['folder .shop/book', 'note', 'look']]]];
+  for (const at of [[], IN_FILE]) {
+    assert.deepEqual(go('return fs.readFileSync(AT);', ...at), [], 'reads it');
+    assert.deepEqual(go('fs.writeFileSync(AT, x);', ...at), look, 'writes it');
+    // a path that comes back from a function is not followed: who writes anything writes it
+    assert.deepEqual(go("x += fs.readFileSync(AT); fs.writeFileSync('out.txt', x);", ...at), look, 'reads it, and writes something else');
+  }
 });
 
 // three more readers of the table of baskets: with a claim on each, five capabilities of nine use it, over the limit
