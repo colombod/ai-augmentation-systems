@@ -563,8 +563,8 @@ test('a method of one class is not the method of that name of another, where the
     ['the name twice', `${FROM}export function a(r: Rows) {\n  return r.x;\n}\nexport function see(r: Marks) {\n  return r.rows('a');\n}\n`], ['by both', `${FROM}export function see(r: Rows, m) {\n  return [r.rows('a'), m.rows('a')];\n}\n`], ['of a class that takes it over', `${FROM}export function see(r: Old) {\n  return r.rows('a');\n}\n`], ['by its name in quotes', `${FROM}export function see(r: Marks) {\n  return r.rows;\n}\n`],
   ]) assert.deepEqual(go(user), ['user'], what);
   // a long comment is read in no time: a pattern once took minutes on one
-  const [slow, t0] = [`${FROM}/* ${'x '.repeat(4000)}*/\nexport function a(r: Rows) {\n  return r.rows('a');\n}\n`, Date.now()];
-  assert.deepEqual(go(slow), ['user']);
+  const [slow, t0] = [`${FROM}export function a(r: Rows) {\n  /* ${'x '.repeat(4000)}*/\n  return r.rows('a');\n}\n`, Date.now()];
+  assert.deepEqual([go(slow), go(slow, rows)], [[], ['user']]);
   assert.ok(Date.now() - t0 < 20000);
   // a class that extends another may stand under the other's type, and be what its `this` calls
   const under = STORE.replace('class Old extends Rows {}', 'class Old extends Rows {\n  rows(x: string) {\n    return this.last(x);\n  }\n  last(x: string) {\n    return x;\n  }\n}').replace('  readonly #q: any;', '  readonly #q: any;\n  last(x: string) {\n    return x + 1;\n  }\n  see(x: string) {\n    return this.last(x);\n  }');
