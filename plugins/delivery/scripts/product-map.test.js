@@ -1290,7 +1290,7 @@ test('product map: a row stands as a whole, with what is proven on which item an
   live(w, 'ex-c.1', '2026-10-15', ['one', 'two']); pass(w, 'ex-c.1', 2);
   verify(w, 'ex-c.2');
   run(w);
-  assert.equal(stands(w, 'Guides').where, 'in part; put off by the team. Item a: criterion 1 passed, criterion 3 passed only in a test run, criterion 2 has no pass; item a.1: live, criterion 1 passed only in a test run; item a.2: put off by the team, names nothing to check it by');
+  assert.equal(stands(w, 'Guides').where, 'in part; put off by the team. Item a: live, criterion 1 passed, criterion 3 passed only in a test run, criterion 2 has no pass; item a.1: live, criterion 1 passed only in a test run; item a.2: put off by the team, names nothing to check it by');
   assert.equal(stands(w, 'Comes back').where, 'in part. Item b: started, none of its 2 criteria has a pass; item b.1: live, criterion 1 passed');
   assert.equal(stands(w, 'One front').where, 'in part; closed, and not all of it proven. Item c: names nothing to check it by, under it c.3 not started; item c.1: live, criterion 2 passed, criterion 1 has no pass, under it c.1.9 not started; item c.2: live, closed, criterion 1 passed');
   assert.match(askedLine(briefing(w)), /Guides \(asked 12 days ago, in part, put off by the team\)/, 'the briefing leaves the reason to the page');

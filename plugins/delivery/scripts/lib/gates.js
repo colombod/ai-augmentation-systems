@@ -310,6 +310,15 @@ function stateOf(bead) {
   if (((bead && bead.labels) || []).includes(STATE.cut)) return 'cut';
   return claimed(bead).find((s) => RECORDED[s](bead, bead.metadata || {})) || null;
 }
+// How far a view says an item is: stateOf, and where no label stands, what the item itself records. A label taken off
+// (more work waits under the item) does not undo the merge: merged_pr with merged_at is its record, and a deploy that is
+// not older than it says the change is live. For what a view prints only: no gate, claim or count reads it.
+function viewState(bead) {
+  const s = stateOf(bead);
+  const m = (bead && bead.metadata) || {};
+  if (s || !(m.merged_pr && m.merged_at)) return s;
+  return m.deployed_sha && !(Date.parse(m.merged_at) > Date.parse(m.deployed_at)) ? 'deployed' : 'merged';
+}
 // "labelled merged, no record": the highest state a label claims beyond what the record shows, or null. A verified label
 // with evidence written for the bead, though not enough of it, says that instead
 function unrecorded(bead) {
@@ -318,7 +327,7 @@ function unrecorded(bead) {
   return s === 'cut' || !top || top === s ? null : `labelled ${top}, ${top === 'verified' && (bead.metadata || {}).evidence_head ? 'evidence incomplete' : 'no record'}`;
 }
 // the state in words, for whoever reads it: "deployed", "labelled merged, no record", or both; null for neither
-const stateText = (bead) => [stateOf(bead), unrecorded(bead)].filter(Boolean).join(', ') || null;
+const stateText = (bead) => [viewState(bead), unrecorded(bead)].filter(Boolean).join(', ') || null;
 
 // Whether a verified label holds: the done gate's own judgement (doneCheck) on what this host can read.
 //   - The evidence files of a project with a remote stay on the host that wrote them: where the file is not here, the
@@ -576,5 +585,5 @@ function recordedOn(who) {
 }
 const byHandText = (row) => (row.recorded_on ? `recorded by hand on this machine (${row.recorded_on})` : row.no_machine ? `no machine declared: ${row.no_machine}` : null);
 
-module.exports = { recordedOn, byHandText, byRealityCheck, checkCovered, checkedAreas, checkScriptGap, checkScriptCommandless, parseStory, storyFromBead, beadCriteriaDrift, storyHash, criterionHash, storySurface, isStoryBead, isStoryChild, openUnder, childAsRead, readyFindings, shippableState, scopeDrift, claimDivergence, stateOf, unrecorded, stateText, provenAt, stateCounts, unverifiedOver, areaOf,
+module.exports = { recordedOn, byHandText, byRealityCheck, checkCovered, checkedAreas, checkScriptGap, checkScriptCommandless, parseStory, storyFromBead, beadCriteriaDrift, storyHash, criterionHash, storySurface, isStoryBead, isStoryChild, openUnder, childAsRead, readyFindings, shippableState, scopeDrift, claimDivergence, stateOf, viewState, unrecorded, stateText, provenAt, stateCounts, unverifiedOver, areaOf,
   readEvidence, readEvidenceChecked, headProblem, appendEvidence, evidenceFile, roleOfActor, authorsOf, shaMatch, rowProblem, waiversOf, doneCheck, initiativeOf, STATE, DEFAULT_MAX_UNVERIFIED };

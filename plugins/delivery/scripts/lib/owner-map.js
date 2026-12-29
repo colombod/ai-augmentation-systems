@@ -214,7 +214,7 @@ function addToNote(row, i, entry) {
 
 // an item as the page counts it
 const WORD_OF = { verified: 'checked', deployed: 'live', merged: 'merged', cut: 'cut' };
-const itemState = (bead) => (bead && WORD_OF[G.stateOf(bead)]) || 'open';
+const itemState = (bead) => (bead && WORD_OF[G.viewState(bead)]) || 'open';
 
 // The planned table, or { damaged } when it cannot be read; null without one.
 function plannedOf(lines) {
@@ -322,7 +322,7 @@ function proofOf(root, bead, { team, verifyRecord, bd }, full = false) {
 // without the network. With no such install, as for every product that is no plugin, the item's own deploy record decides.
 function waitsOf(bead, ctx) {
   const m = bead.metadata || {};
-  const st = G.stateOf(bead);
+  const st = G.viewState(bead);
   if (st !== 'merged' && !(Date.parse(m.merged_at) > Date.parse(m.deployed_at))) return '';
   const known = ctx.installed || (ctx.installed = new Map());
   if (!known.has(bead.id)) known.set(bead.id, inInstalled(m, ctx));
@@ -370,7 +370,7 @@ function clonesOf(ctx, git) {
 // `unread`; state is what the marked ones say, 'cut' when all are cut, null when none says anything. `had`: the Proof
 // cell's own part, whose counts stand where this machine cannot count and `same(i)` says the marks did not move.
 function stateOfRow(items, byId, had, same, ctx) {
-  const all = items.map((id) => ({ id, bead: byId.get(id) })).map((x) => ({ ...x, st: x.bead ? G.stateOf(x.bead) : null }));
+  const all = items.map((id) => ({ id, bead: byId.get(id) })).map((x) => ({ ...x, st: x.bead ? G.viewState(x.bead) : null }));
   const marks = all.map((x) => (x.bead ? marksOf(x.bead) : '0'));
   const counted = all.filter((x) => x.st !== 'cut');
   if (!counted.length) return { state: 'cut', proof: items.join('; '), marks, unread: [] };
@@ -554,7 +554,7 @@ function factsOf(id, byId, ctx) {
   const all = ctx.facts || (ctx.facts = new Map());
   if (all.has(id)) return all.get(id);
   const bead = byId.get(id);
-  const f = { id, bead, st: bead ? G.stateOf(bead) : null, seen: [], tests: [], files: [], untold: [], away: [], waived: [], failed: [], moved: [], odd: [], none: [], missing: [], total: 0 };
+  const f = { id, bead, st: bead ? G.viewState(bead) : null, seen: [], tests: [], files: [], untold: [], away: [], waived: [], failed: [], moved: [], odd: [], none: [], missing: [], total: 0 };
   all.set(id, f);
   if (!bead) return f;
   if (f.st === 'cut') {
@@ -615,10 +615,10 @@ function workUnder(id, byId, ctx, skip = []) {
   const below = under(id, byId, ctx, true);
   const not = new Set(skip.filter((x) => below.includes(x)).flatMap((x) => [x, ...under(x, byId, ctx, true)]));
   // neither cut nor merely there; a mark, closed and blocked say that it was taken up
-  const begun = (x) => { const b = byId.get(x); const st = G.stateOf(b); return st !== 'cut' && Boolean(st || isBegun(b) || ['closed', 'blocked'].includes(b.status)); };
+  const begun = (x) => { const b = byId.get(x); const st = G.viewState(b); return st !== 'cut' && Boolean(st || isBegun(b) || ['closed', 'blocked'].includes(b.status)); };
   const stands = (x) => {
     const b = byId.get(x);
-    const mark = { verified: 'marked verified', deployed: 'live', merged: 'merged', cut: 'cut' }[G.stateOf(b)];
+    const mark = { verified: 'marked verified', deployed: 'live', merged: 'merged', cut: 'cut' }[G.viewState(b)];
     return mark || { closed: 'closed', blocked: 'blocked', deferred: 'put off' }[b.status] || (isBegun(b) || under(x, byId, ctx, true).some(begun) ? 'started' : 'not started');
   };
   const all = below.filter((x) => !not.has(x)).map((x) => ({ id: x, word: stands(x) }));
@@ -1068,7 +1068,7 @@ function compute(root, text, beads, { team, verifyRecord, now = new Date().toISO
   const asked = new Set(asks ? [...asks.rows.flatMap((r) => (r.works ? [r.id] : r.items)), ...asks.removed.flatMap((r) => r.items)] : []);
   // a planned row's items are on the page too, built or not
   const onPage = new Set([...inRows, ...planned.items]);
-  named.unnamed = beads.filter((b) => ['merged', 'deployed', 'verified'].includes(G.stateOf(b)) && !onPage.has(b.id) && !asked.has(b.id) && !(b.metadata || {})[NOTHING]).map((b) => ({ id: b.id, title: b.title || '' }));
+  named.unnamed = beads.filter((b) => ['merged', 'deployed', 'verified'].includes(G.viewState(b)) && !onPage.has(b.id) && !asked.has(b.id) && !(b.metadata || {})[NOTHING]).map((b) => ({ id: b.id, title: b.title || '' }));
   const around = aroundOf(p.lines);
   if (settle === 'text') settled = first || askedAround === around;
   named.around = settle !== 'text' && (first || askedAround === around);

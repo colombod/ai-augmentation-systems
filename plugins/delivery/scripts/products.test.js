@@ -129,7 +129,7 @@ test('9cp.1 c1: the command prints all five sections for a product, each line ci
   // a verified story and a merge the install contains are not reported as waiting
   assert.ok(!namesBead(r.out, 'alpha-5'), r.out);
   // every product line cites a record: a bead id, a PR number, a sha, an evidence or owner record, or the source read
-  const cite = /alpha-\d|PR #\d+|[0-9a-f]{12}|\bev-|\bo-alpha|\bq-alpha|\(bd list\)|\(gh pr list|installed_plugins\.json|state-merged beads|pass row per criterion|root \//;
+  const cite = /alpha-\d|PR #\d+|[0-9a-f]{12}|\bev-|\bo-alpha|\bq-alpha|\(bd list\)|\(gh pr list|installed_plugins\.json|merged beads against|pass row per criterion|root \//;
   for (const l of lines.filter((x) => x.startsWith('[alpha]'))) {
     if (/^\[alpha\] blockers and owner questions: \d+$/.test(l)) continue;
     assert.match(l, cite, `line cites no record: ${l}`);
@@ -413,4 +413,14 @@ test('9cp.1 c1: an advisory pass counts as the review only where team.json sets 
   const ignored = run(false);
   assert.equal(ignored.code, 0, ignored.out);
   assert.match(ignored.out, /^\[alpha\] in review: PR #22 .*, review waiting, /m);
+});
+
+test('a story whose state label was taken off is still listed by the merge it records', () => {
+  const a = product('alpha');
+  a.rec.beads.push(bead('alpha-7', { status: 'open', labels: ['story'], metadata: { merged_pr: '24', merged_at: '2026-11-02T00:00:00Z' } }));
+  R.append(a.root, 24, { type: 'merged', repo: a.repo, merge_commit: 'f'.repeat(40), at: '2026-11-02T00:00:00Z' }, 'delivery-lead');
+  const r = main(['--project', a.root], fakes([a]));
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, /^\[alpha\] merged, not installed: alpha-7 PR #24 merge ffffffffffff/m);
+  assert.match(r.out, /^\[alpha\] open work: alpha-7 open, owner nobody, state merged:/m);
 });

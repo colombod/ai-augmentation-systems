@@ -1658,3 +1658,21 @@ test('trace: a forged tie counts for nothing, and says why', () => {
   assert.equal(req(w, 'vault/FR-2').answer, 'in part');
   assert.match(lines(w), /not proven while: a tie to item ex-vault-01 is not counted: the plan has other words for FR-2 since/);
 });
+
+test('trace: the merge recorded on an item counts where its state label was taken off', () => {
+  const w = world({ stories: { 'vault-01': story('vault-01', '[FR-1]') }, items: [item('vault-01', 'merged', 'deployed')] });
+  const b = w.mem.beads.get('ex-vault-01');
+  b.labels = b.labels.filter((l) => !l.startsWith('state-'));
+  Object.assign(b.metadata, { merged_pr: '12', merged_at: '2026-10-09T08:00:00Z', deployed_sha: 'abcdef1', deployed_at: '2026-10-11T08:00:00Z' });
+  const live = () => req(w, 'vault/FR-1');
+  assert.equal(live().answer, 'live');
+  assert.match(live().missing, /is live and not marked checked/);
+  assert.doesNotMatch(live().missing, /no merge recorded/);
+  // merged again after that deploy: merged, and not called live
+  b.metadata.merged_at = '2026-10-12T08:00:00Z';
+  assert.equal(live().answer, 'merged');
+  assert.match(live().missing, /is merged and has no deploy recorded/);
+  // no time of a merge is no record of one
+  delete b.metadata.merged_at;
+  assert.match(live().missing, /names pull request 12 and has no merge recorded/);
+});

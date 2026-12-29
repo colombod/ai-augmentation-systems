@@ -206,7 +206,7 @@ const CUT = ['cut', 'dropped', 'withdrawn', 'rejected', 'cancelled'];
 // How far an item is, and the link that is missing next. state 'cut' counts for nothing.
 function pieceOf(root, bead, ctx) {
   const m = bead.metadata || {};
-  const state = G.stateOf(bead);
+  const state = G.viewState(bead);
   const p = { item: bead.id, status: bead.status, merge: null, deploy: null, proof: null, missing: null };
   if (state === 'cut') return { ...p, far: 'cut' };
   if (m.merged_sha || m.merged_pr || m.merged_at) p.merge = { commit: m.merged_sha || null, pr: m.merged_pr ? String(m.merged_pr) : null };
