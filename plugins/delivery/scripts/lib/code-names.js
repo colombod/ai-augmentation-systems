@@ -374,7 +374,7 @@ function given(an) {
 }
 // The names a change only adds to what a file gives out: a Set, empty where it says the same or the same in another order.
 // null where the change is any other: a name taken off or standing for something else, another source, a type for a
-// value, a list that takes in another whole (...x), a name for something that did not stand in the file before
+// value, a list that takes in another whole (...x), a name it gave out before in any form, a name for something that did not stand in the file before
 const ODD = /^(?:__proto__|__esModule|default|then)$/;
 function onlyAdded(A, B) {
   const [a, b] = [given(A), given(B)]; const ids = (l) => l.map((x) => x.id);
@@ -383,7 +383,7 @@ function onlyAdded(A, B) {
   if (was.size !== a.length || is.size !== b.length || all.some((x) => /^\S+ \.\.\./.test(x.id)) || a.some((x) => !is.has(x.id))) return null;
   const added = b.filter((x) => !was.has(x.id)); const keys = b.filter((x) => x.key).map((x) => x.key);
   const stands = (an, n) => (inFile(an).get(n) || []).some((u) => u.kind === 'decl');
-  if (new Set(keys).size !== keys.length || added.some((x) => !x.key || ODD.test(x.key) || !stands(A, x.to) || !stands(B, x.to))) return null;
+  if (new Set(keys).size !== keys.length || added.some((x) => !x.key || A.exports.has(x.key) || ODD.test(x.key) || !stands(A, x.to) || !stands(B, x.to))) return null;
   // in another order only where every entry is a plain name, all given out in one way
   const kept = ids(b).filter((x) => was.has(x)).join('\n') === ids(a).join('\n');
   return kept || (all.every((x) => x.key || x.id === all[0].id) && new Set(all.filter((x) => x.key).map((x) => x.how)).size === 1) ? new Set(added.map((x) => x.key)) : null;
