@@ -2004,6 +2004,6 @@ module.exports = {
   OperatorError, normalizeWs, quoteCheck, hasNegation, plainNo, stopOrder, yesNo, isTyped, typedWords, saysYes, flatOption, askedIn, isShortQuote, STOP_STATEMENT, OTHER_WORDS, NOT_YET, excerptFor, highStakesLabels, machineId,
   recordDecision, recordAnswer, ratify, recordDelegation, decideUnder, revoke, recordQuestion, withdraw, ack, recordRehost,
   quarantine, repairChain,
-  verifyRecord, verifyRecordsFile, find, pending, ledger, renderLedger, writeLedger, listRecords, getRecord, viewProblems,
+  makeStore, verifyRecord, verifyRecordsFile, find, pending, ledger, renderLedger, writeLedger, listRecords, getRecord, viewProblems,
   parseRecordId,
 };
