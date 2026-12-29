@@ -996,7 +996,8 @@ is one knot, every change then reaches the same features. The map by capability 
     1. **Changed**: a file or a function the capability owns, with the functions named. It says that the capability's own
        code was edited, whether that was meant for it or not, and not that it behaves differently. An edit that only adds a
        name to what a file gives out (`module.exports = {…}`, `exports.x = x`, `export { x }`), for something that stood in
-       the file before, or puts plain names in another order, changes no capability: the file is listed under 10. Any other
+       the file before, or puts plain names in another order, changes no capability: the file is listed under 10. Not so
+       where somebody goes through all it gives out (`Object.values(x)`, `{ ...x }`, `for (const k in x)`). Any other
        edit of the exports counts as one of the file: a name taken off, one that stands for something else, another source. Where the function behind the name is new or edited, that counts. "A file of several, not told whose
        part" is said where the function cannot be told. A change of comments or layout alone changes nothing, and is
        listed. Where git shows no line of a change, the file's mode or its first line (`#!`) changed, the whole file

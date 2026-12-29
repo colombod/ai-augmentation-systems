@@ -970,6 +970,13 @@ test('an edit that only adds a name to the exports changes nobody; any other of 
   ]) { const r = go(before, after, o); assert.ok(r.changed.includes('pay') && !r.adds.length, `${what}: ${JSON.stringify(r)}`); }
   assert.deepEqual(go("export { a } from './x.mjs';\n", "export { a } from './y.mjs';\n", FROM()).rests, ['print']);
 
+  // a user that goes through all it gives out runs an added name too: an ordinary edit
+  const walks = (use) => go(LIST('a'), LIST('a, b'), { use, more: {} });
+  for (const use of ['Object.values(B)', 'Object.keys(B).map((k) => B[k])', 'Object.entries( B )', '({ ...B })', 'Object.assign({}, B)', '(() => { for (const k in B) B[k](); })()']) { const r = walks(`${R}function report() {\n  return ${use};\n}\n${END}`); assert.deepEqual([r.changed.includes('pay'), r.rests, r.adds], [true, ['report'], []], use); }
+  for (const use of [`module.exports = { report: 1, ...${REQ}('./both.js') };\n`, `for (const f of Object.values(${REQ}('./both.js'))) f();\n`]) assert.deepEqual(walks(use).adds, [], use);
+  assert.deepEqual(walks(`import * as B from './both.js';\nfor (const f of Object.values(B)) f();\n`).adds, []);
+  for (const use of [`${R}function report(o) {\n  return [...B.a(o), Object.keys(o)];\n}\n${END}`, `${R}// Object.values(B)\nfunction report() {\n  return B.a({ ...x });\n}\n${END}`]) assert.deepEqual(walks(use).adds, [T], use);
+
   // what is new or edited counts, for whoever claims it, also where a name was added beside it
   assert.deepEqual(go(LIST('a'), LIST('a, c', BODY.replace('const K', 'function c(x) {\n  return x;\n}\nconst K'))).changed, ['pay']);
   assert.deepEqual(go(LIST('a'), LIST('a, b', BODY.replace('x + 1', 'x + 2'))).changed, ['refund']);

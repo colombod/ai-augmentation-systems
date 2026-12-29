@@ -295,8 +295,10 @@ function impact({ repo, head, base = null, changes, at, ambiguous = [], every = 
   // the changed functions of a file, or null where the whole file must count: it is no JavaScript, it can be run where it
   // could not, another program runs it, or git shows no line of a change it reports
   const shebang = (t) => (t.startsWith('#!') ? t.split('\n', 1)[0] : '');
+  // who goes through all that a file gives out runs a name that is only added to it
+  const walked = (p) => [[head, users, lookHead], [base, usersBefore, lookBase]].some(([map, by, look]) => (by.get(p) || []).some((e) => look(e.from) && N.walksAll(look(e.from), (spec) => map.resolve(e.from, { spec, kind: 'require' }).includes(p))));
   const told = new Map();
-  const unitsOf = (p) => { if (!told.has(p)) told.set(p, plan.has(p) ? (plan.get(p).fns || []).length ? N.namedUnits(lookHead(p), (n) => plan.get(p).fns.some((g) => nameRe(g).test(n))) : null : both(p) && C.langOf(p) === 'js' && !modes.has(p) && shebang(base.texts[p]) === shebang(head.texts[p]) && changedLines(patches.get(p)) ? N.changedUnits(lookBase(p), lookHead(p), linesOf(p)) : null); return told.get(p); };
+  const unitsOf = (p) => { if (!told.has(p)) told.set(p, plan.has(p) ? (plan.get(p).fns || []).length ? N.namedUnits(lookHead(p), (n) => plan.get(p).fns.some((g) => nameRe(g).test(n))) : null : both(p) && C.langOf(p) === 'js' && !modes.has(p) && shebang(base.texts[p]) === shebang(head.texts[p]) && changedLines(patches.get(p)) ? N.changedUnits(lookBase(p), lookHead(p), linesOf(p), !walked(p)) : null); return told.get(p); };
   const nothing = (cu) => cu && !cu.units.length && !cu.exported.size && !cu.load;
   const briefs = base ? patchesOf(repo, base.sha, head.sha, changes.filter((x) => where(x.path).kind === 'shared' && isProse(x.path)).map((x) => x.path), WORDS) : new Map();
 
