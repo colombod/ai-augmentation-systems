@@ -401,12 +401,18 @@ async function main(argv, { cwd = process.cwd(), env = process.env, bd, now, ver
     } else extra.owner = CW.sentence(item, ctx);
   }
   const lookBack = ctx && findings.push(...lookBackFindings(ctx, current, who, store, { recording, verifyRecord }));
-  const write = (metadata) => store.update(id, { metadata: { ...metadata, ...assumptionStamp(asm, current) } });
+  const m = current.metadata || {};
+  // whose records the citations are (lib/gate-context.js citedFrom): the tables', the owner's for changed criteria, and the permission's
+  const marks = (v) => {
+    const kept = [...inTables, ...(v ? [[a.owner_record, v]] : []), ...(early && early.from ? [[early.permit.record, early]] : [])]
+      .reduce((b, [rid, verdict]) => (verdict.from ? { metadata: citedFrom(b, rid, verdict) } : b), current);
+    return kept === current ? {} : kept.metadata;
+  };
+  const write = (cited, v, rest) => store.update(id, { metadata: { ...m, ...cited, ...marks(v), ...rest, ...assumptionStamp(asm, current) } });
   if (record && !findings.some((f) => f.level === 'block')) {
     const wp = writerProblem(who);
     if (wp) return { code: 1, out: `ready.js: ${wp}` };
     const hash = G.storyHash(inp.story);
-    const m = current.metadata || {};
     const changed = m.ready_hash && m.ready_hash !== hash;
     let v = null;
     // a record given with unchanged criteria is stored as theirs too, so it is checked as well
@@ -415,14 +421,12 @@ async function main(argv, { cwd = process.cwd(), env = process.env, bd, now, ver
       v = a.owner_record ? require('./lib/gate-context.js').ownerRecord(who.root, a.owner_record, verifyRecord, { about, citing: current }) : null;
       if (!v || !v.ok) return { code: 1, out: !changed ? `ready.js: ${id} is not recorded: ${v.why}.\nCite a record of the owner's words about it, or none: ${cmdOf(who, `${id} --record`)}` : `ready.js: ${id}'s criteria changed since they were made ready (D1).\nRe-record with an owner record: ${cmdOf(who, `${id} --record --owner-record <dec-...>`)}${v ? ` (${v.why})` : ''}` };
     }
-    const marks = [...inTables, ...(v ? [[a.owner_record, v]] : []), ...(early && early.from ? [[early.permit.record, early]] : [])]
-      .reduce((b, [rid, verdict]) => (verdict.from ? { metadata: citedFrom(b, rid, verdict) } : b), current);
     const cited = [...new Set([...(m.ready_cited || []), ...inTables.keys()])];
     // when the owner's record was given, which is what a pin is compared with: a plain re-record keeps the old
     // record but moves ready_at, and must not make an old record read as newer than the pin
     const at = now || new Date().toISOString();
     const recordAt = v ? at : m.ready_record && (m.ready_record_at || m.ready_at);
-    write({ ...m, ready_cited: cited, ...(marks === current ? {} : marks.metadata), ready_hash: hash, ready_at: at, ...(a.owner_record ? { ready_record: a.owner_record } : {}), ...(recordAt ? { ready_record_at: recordAt } : {}) });
+    write({ ready_cited: cited }, v, { ready_hash: hash, ready_at: at, ...(a.owner_record ? { ready_record: a.owner_record } : {}), ...(recordAt ? { ready_record_at: recordAt } : {}) });
     // new agreed criteria need new evidence: an earlier verification no longer stands
     if (changed && (current.labels || []).includes(G.STATE.verified)) store.update(id, { removeLabels: [G.STATE.verified] });
     // what is still wrong stays in the ledger; what was fixed is resolved
