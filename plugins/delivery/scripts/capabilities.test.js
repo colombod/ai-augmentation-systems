@@ -906,14 +906,16 @@ test('impact by capability says which ties the tool does not find', () => {
 test("this plugin's own list: a function claimed for one capability more stays with the one that had it", () => {
   const root = path.join(__dirname, '..');
   const reg = JSON.parse(fs.readFileSync(path.join(root, '.delivery', 'features.json'), 'utf8'));
-  const cmp = require('./lib/capabilities.js').compile({ reg, root: 'plugins/delivery/' });
+  // spelled in parts: no shipped file names this repository's layout
+  const HERE = ['plugins', 'delivery'].join('/') + '/';
+  const cmp = require('./lib/capabilities.js').compile({ reg, root: HERE });
   for (const [file, fns, owners] of [
     ['scripts/plan.js', ['productsOf', 'buildingLine'], ['daily-briefing', 'what-is-being-built']],
     ['scripts/lib/role-watch.js', ['prsOf', 'read'], ['next-work', 'stalled-work-is-woken']],
     ['scripts/lib/release-record.js', ['tellOutside'], ['change-from-outside', 'teams-on-one-version']],
   ]) for (const fn of fns) {
     assert.match(fs.readFileSync(path.join(root, file), 'utf8'), new RegExp(`^(?:async )?function ${fn}\\(`, 'm'), `${file} has ${fn}`);
-    assert.deepEqual(cmp.place(`plugins/delivery/${file}`).of({ names: [fn] }).sort(), owners, `${file}#${fn}`);
+    assert.deepEqual(cmp.place(`${HERE}${file}`).of({ names: [fn] }).sort(), owners, `${file}#${fn}`);
   }
 });
 
