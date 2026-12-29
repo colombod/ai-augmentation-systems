@@ -118,6 +118,9 @@ function checkWasAtFault(root, f, proof) {
 
 // What the plugin writes about the work itself: a commit of these alone changes nothing a check looks at
 const BOOKKEEPING = /(^|\/)\.delivery\/((andon|cache|evidence|handoffs|invocations|operator|owner-queue|plans|reviews|runs|usage|warnings|watchdog)\/|(feature-map\.(json|md)|waves\.ndjson|goal\.json|team\/denylist\.txt)$)/;
+// The commits the plugin makes by itself, by their whole subject (lib/plan-sync.js, lib/owner-map.js): the
+// product map is a person's page too, so its path alone cannot tell them apart
+const OWN_COMMIT = /^(plan: up to date with what shipped( \(PR [^)]*\))?|product map: brought up to date)$/;
 
 // A fix that is a commit of a project's own records: { sha, at, records } or { why, fix }. It is on that
 // repository's main branch, later than the failed row, and changes records only: a change of the product
@@ -137,6 +140,7 @@ function recordFix(dir, ref, fail) {
   const files = (git('diff', '--name-only', `${sha}^1`, sha) || '').split('\n').filter(Boolean);
   if (!files.length || !files.every((x) => /(^|\/)\.delivery\//.test(x))) return { why: `${sha.slice(0, 12)} changes ${files.length ? 'more than a project\'s own records (.delivery/)' : 'nothing that can be read'}`, fix: 'A change of the product closes on its merged fix bead: --fix <bead>' };
   if (files.every((x) => BOOKKEEPING.test(x))) return { why: `${sha.slice(0, 12)} changes only the records of the work itself (evidence, reviews, stops, plans, the feature map), which fixes nothing`, fix: 'Name the commit that put the fault right' };
+  if (OWN_COMMIT.test(git('show', '-s', '--format=%s', sha) || '')) return { why: `${sha.slice(0, 12)} is a commit the plugin made by itself, which fixes nothing`, fix: 'Name the commit that put the fault right' };
   return { sha, at, records: path.basename(top) };
 }
 

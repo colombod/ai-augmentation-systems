@@ -525,6 +525,13 @@ test('a fix bead with no merge closes an A3 only when the pass is on the failed 
     assert.notEqual(kept.code, 0, `${edit}: ${kept.out}`);
     assert.match(kept.out, /ex-guard is not merged yet/, edit);
   }
+  // a pull request on record is a change of the product, on the failed build with the step refined too
+  const opened = failed().h;
+  opened.refine();
+  require('./lib/reviews.js').append(opened.root, '77', { type: 'request', head: 'a'.repeat(40), beads: ['ex-guard'], at: new Date().toISOString() }, 'delivery-lead');
+  const held = opened.close(opened.pass('v1.4.2'));
+  assert.notEqual(held.code, 0, held.out);
+  assert.match(held.out, /ex-guard is not merged yet/);
   const { h, a3 } = failed();
   h.refine();
   const done = h.close(h.pass('v1.4.2'));
@@ -560,10 +567,10 @@ function nextSecond(h) {
 function recordsRepo(dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'records-'))) {
   const git = (args, at) => require('child_process').execFileSync('git', ['-C', dir, ...args], { encoding: 'utf8', stdio: 'pipe', env: { ...process.env, ...(at ? { GIT_COMMITTER_DATE: at, GIT_AUTHOR_DATE: at } : {}) } }).trim();
   git(['init', '-q', '-b', 'main']); git(['config', 'user.email', 't@t']); git(['config', 'user.name', 't']);
-  const commit = (file, at) => {
+  const commit = (file, at, message = file) => {
     fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
     fs.appendFileSync(path.join(dir, file), 'x\n');
-    git(['add', '--', file]); git(['commit', '-q', '-m', file], at);
+    git(['add', '--', file]); git(['commit', '-q', '-m', message], at);
     return git(['rev-parse', 'HEAD']);
   };
   commit('README.md', '2001-01-01T00:00:00Z');
@@ -581,10 +588,11 @@ test('an A3 closes on a commit of a project\'s records on main, later than the f
   const mixed = (() => { fs.writeFileSync(path.join(r.dir, 'app.js'), '1'); r.git(['add', 'app.js']); return r.commit(page, soon); })();
   const book = r.commit('.delivery/reviews/a3-x.md', soon);
   const written = ['feature-map.json', 'feature-map.md', 'plans/2026-01-01.json', 'waves.ndjson', 'operator/records/x.ndjson', 'owner-queue/q.ndjson', 'handoffs/x.md', 'goal.json', 'team/denylist.txt'].map((f) => [r.commit(`.delivery/${f}`, soon), /changes only the records of the work itself/]);
+  const own = ['plan: up to date with what shipped', 'plan: up to date with what shipped (PR 57)', 'product map: brought up to date'].map((s) => [r.commit(page, soon, s), /is a commit the plugin made by itself/]);
   r.git(['checkout', '-q', '-b', 'side']);
   const side = r.commit('.delivery/notes.md', soon);
   r.git(['checkout', '-q', 'main']);
-  const good = r.commit(page, soon);
+  const good = r.commit(page, soon, 'product map: a note on the onboarding row, PR 57');
   const team = r.commit('.delivery/team/team.json', soon);
   const early = evIdOf(h.run(1, 'pass', 'v1.4.2').out);
   const after = r.commit(page, later);
@@ -594,6 +602,7 @@ test('an A3 closes on a commit of a project\'s records on main, later than the f
     [mixed, /changes more than a project's own records/],
     [book, /changes only the records of the work itself/],
     ...written,
+    ...own,
     [side, /is not on the main branch/],
     ['0000000', /is not a commit of/],
     ['main', /is not a commit of/],
