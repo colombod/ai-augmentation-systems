@@ -1200,7 +1200,7 @@ names the row's capability in the list beside the page (The map by capability). 
     seen. A row that came and went between two runs of the tool is not seen. One taken out of that list too is still named by
     the briefing, from the last plan, but not by `check`.
   - *A piece taken out of a row that stays* is named too, and the row is judged with it. It leaves only with its own proof, or cut on the owner's record (`evidence.js cut`); nothing settles it away.
-  - *Settled.* An ask whose row is gone may be settled for one mistake only, by the Product Manager: no words of the owner's were ever behind it. `settle <item>` is refused where any source it was ever seen with holds. That the same ask stands in another row is no
+  - *Settled.* An ask whose row is gone may be settled for one mistake only, by the Product Manager: no words of the owner's were ever behind it. `settle <item>` is refused where any source it was ever seen with holds, or held until a later record replaced it. That the same ask stands in another row is no
     reason, since nothing on record shows it: the row is put back. The tool keeps the sources of each ask and what was settled on the same hidden line,
     and an ask settled away with its words is said once in the briefing. Where the same item also has a row of
     what the owner has to settle, that is settled first and the ask at the next `settle`.

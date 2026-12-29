@@ -2004,7 +2004,7 @@ function served(asks, beads) {
   const home = goalProject({ git: true });
   const edit = (root, change) => { const file = path.join(root, '.delivery', 'team', 'team.json'); const team = JSON.parse(fs.readFileSync(file, 'utf8')); change(team); fs.writeFileSync(file, JSON.stringify(team)); git(root, 'add', '--', '.delivery/team'); git(root, 'commit', '-q', '-m', 'team'); };
   edit(home.root, (t) => Object.assign(t, { project: 'house', prefix: 'house' }));
-  const said = (quote, items) => R.recordDecision({ projectRoot: home.root, cite: home.say(quote), quote, statement: 'lending', scope: { beads: items, labels: [], initiatives: [] }, by: COS }).id;
+  const said = (quote, items, supersedes) => R.recordDecision({ projectRoot: home.root, supersedes, cite: home.say(quote), quote, statement: 'lending', scope: { beads: items, labels: [], initiatives: [] }, by: COS }).id;
   const make = () => {
     const w = world1(beads, asks(said));
     w.words = undefined;
@@ -2067,4 +2067,51 @@ test('product map: a second record of the serving project with the asking words 
   run(w);
   assert.match(stands(w, 'One').where, /cut, and not on your word/);
   assert.match(command(w, 'check').out, /it holds the same words as dec-\S+, which it was asked with/);
+});
+
+test('product map: an ask whose record of the serving project was replaced since is not settled away', () => {
+  const { w, said } = served((say) => [ask('One', `ex-a; src=${say(LEND, ['house-7'])}`), ask('Two', 'ex-b')], [bare('ex-a'), bare('ex-b')]);
+  run(w);
+  const first = 'dec-chief-of-staff-000001';
+  drop(w, 'One');
+  assert.match(command(w, 'settle', 'ex-a').out, new RegExp(`ex-a rests on ${first}: it leaves only with proof`));
+  const second = said(LEND, ['house-7'], first);
+  let r = command(w, 'settle', 'ex-a');
+  assert.deepEqual([r.code, /rests on dec-\S+: it leaves only with proof/.test(r.out)], [1, true], r.out);
+  // nor when that one was replaced by other words
+  said('lend whatever I own to the people next door', ['house-7'], second);
+  r = command(w, 'settle', 'ex-a');
+  assert.equal(r.code, 1, r.out);
+  assert.match(command(w, 'check').out, /ex-a Item ex-a: its row was taken out/);
+});
+
+test('product map: an ask whose record of this project was replaced since is not settled away', () => {
+  const w = world1(['ex-a', 'ex-b', 'ex-c'].map((id) => bare(id)), [ask('Replaced', 'ex-a; src=dec-owner-000501'), ask('Taken back', 'ex-b; src=dec-owner-000502'), ask('A teammate', 'ex-c; src=dec-owner-000503')]);
+  const plain = recorded({ 'dec-owner-000501': [LEND, 'ex-a'], 'dec-owner-000502': [LEND, 'ex-b'], 'dec-owner-000503': [LEND, 'ex-c'] });
+  const notes = {};
+  w.words = (root, id) => {
+    const v = plain(root, id);
+    if (id === 'dec-owner-000503') v.chain[1].source = 'peer';
+    return v.ok ? { ...v, notes: notes[id] || [] } : v;
+  };
+  run(w);
+  for (const [n, how] of [[1, 'superseded'], [2, 'revoked'], [3, 'superseded']]) notes[`dec-owner-00050${n}`] = [`dec-owner-00050${n} was ${how} by dec-owner-000509 at 2026-10-12T08:00:00Z`];
+  for (const x of ['Replaced', 'Taken back', 'A teammate']) drop(w, x);
+  assert.match(command(w, 'settle', 'ex-a').out, /ex-a rests on dec-owner-000501: it leaves only with proof/);
+  // one that the owner took back, and one that never was their word, hold nothing, replaced or not
+  assert.equal(command(w, 'settle', 'ex-b').code, 0);
+  assert.equal(command(w, 'settle', 'ex-c').code, 0);
+});
+
+test('product map: a short answer recorded again in the place of the one an ask rests on cuts nothing', () => {
+  const w = world1([bare('ex-d')], [ask('Short', 'ex-d; src=dec-owner-000504')]);
+  const plain = recorded({ 'dec-owner-000504': ['yes please', 'ex-d', { input: 'in-9', statement: 'lend' }], 'dec-owner-000505': ['yes please', 'ex-d', { input: 'in-9', statement: 'the same, written better' }] });
+  let notes = [];
+  w.words = (root, id) => { const v = plain(root, id); return v.ok && id === 'dec-owner-000504' ? { ...v, notes } : v; };
+  cutOn(w, 'ex-d', 'dec-owner-000505');
+  run(w);
+  assert.match(stands(w, 'Short').where, /cut, and not on your word/);
+  notes = ['dec-owner-000504 was superseded by dec-owner-000505 at 2026-10-12T08:00:00Z'];
+  run(w);
+  assert.match(stands(w, 'Short').where, /cut, and not on your word/);
 });
