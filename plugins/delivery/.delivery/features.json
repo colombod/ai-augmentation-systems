@@ -392,7 +392,7 @@
         "plugins/delivery/scripts/lib/compounding.js",
         "plugins/delivery/scripts/lib/budget.js",
         "plugins/delivery/scripts/lib/watchdog.js#stalls:nextOffer, stalls:offer, stalls:rankOf, stalls:isFix, stalls:full, stalls:holdsWork, stalls:readySet, prLimitOf, atPrLimit",
-        "plugins/delivery/scripts/lib/role-watch.js#pass:mayHave, pass:offer, pass:admits, pass:pairs, pass:given, pass:prio, pass:groupLine, pass:free, pass:p0",
+        "plugins/delivery/scripts/lib/role-watch.js#pass:mayHave, pass:offer, pass:admits, pass:pairs, pass:given, pass:prio, pass:groupLine, pass:free, pass:p0, prsOf, read",
         "plugins/delivery/scripts/lib/daily-plan.js#claimReader*, claimAdmission, newWorkHold*, claimReader:ownWork, claimReader:goesOn",
         "plugins/delivery/scripts/team-status.js#idleStatus",
         "plugins/delivery/hooks/scripts/bd-guard.js#gateChecks*, budgeted, CLAIMING",
@@ -468,7 +468,8 @@
       "area": "work",
       "name": "A change made outside the team is noticed and reviewed before it is let in",
       "anchors": [
-        "plugins/delivery/scripts/review.js#refsOfOutside, main, main:request, reviewerBrief, list, openPrsWarning, flagProblem, parse"
+        "plugins/delivery/scripts/review.js#refsOfOutside, main, main:request, reviewerBrief, list, openPrsWarning, flagProblem, parse",
+        "plugins/delivery/scripts/lib/release-record.js#tellOutside"
       ],
       "tests": [
         "plugins/delivery/scripts/review-binding.test.js"
@@ -872,7 +873,8 @@
       "anchors": [
         "plugins/delivery/scripts/building.js",
         "plugins/delivery/scripts/products.js",
-        "plugins/delivery/scripts/lib/product-view.js"
+        "plugins/delivery/scripts/lib/product-view.js",
+        "plugins/delivery/scripts/plan.js#productsOf, buildingLine"
       ],
       "tests": [
         "plugins/delivery/scripts/building.test.js",
@@ -1068,7 +1070,7 @@
         "plugins/delivery/roles/progress-observer.md",
         "plugins/delivery/scripts/lib/red-prs.js",
         "plugins/delivery/scripts/lib/watchdog.js#stalls:nextOffer, stalls:offer, stalls:rankOf, stalls:isFix, stalls:full, stalls:holdsWork, stalls:readySet, prLimitOf, atPrLimit, stalls:redTold, stalls:redStops, stopHolds, withA3s, stalls:inStop, reviewFacts, ownersOf, openOnly, stalls:reviewing, managerPrs, MANAGER_STEP, stalls:owed, stalls:SL, stalls:waitingEvidence, stalls:noCriteria, reviveStarts, stalls:cutOf, stalls:turnedOf, stalls:newestStart, stalls:offered, stalls:waitsFor, stalls:idleStarts",
-        "plugins/delivery/scripts/lib/role-watch.js#pass:mayHave, pass:offer, pass:admits, pass:pairs, pass:given, pass:prio, pass:groupLine, pass:free, pass:p0, rosterByHand",
+        "plugins/delivery/scripts/lib/role-watch.js#pass:mayHave, pass:offer, pass:admits, pass:pairs, pass:given, pass:prio, pass:groupLine, pass:free, pass:p0, rosterByHand, prsOf, read",
         "plugins/delivery/scripts/lib/daily-plan.js#claimReader:ownWork, claimReader:goesOn",
         "plugins/delivery/hooks/scripts/lane.js#namesWatchdog, isShim, refusedRun, WATCHDOG_*, RESUME_REASON, RESUME_FLAGS, watchdogAction",
         "plugins/delivery/scripts/lib/inbox.js#forwardServed, standIn, retiredWord",
@@ -1151,6 +1153,7 @@
         "plugins/delivery/scripts/lib/team-versions.js",
         "plugins/delivery/scripts/lib/auto-upgrade.js",
         "plugins/delivery/scripts/lib/release-record.js",
+        "plugins/delivery/scripts/lib/release-record.js#tellOutside",
         "plugins/delivery/scripts/lib/plugin-version.js",
         "plugins/delivery/scripts/lib/follow-main.js",
         "plugins/delivery/scripts/lib/migrate.js",
