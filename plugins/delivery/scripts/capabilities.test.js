@@ -396,6 +396,13 @@ test('any other change of what a role may run is a change of the lane rule, in d
   // it was there before by another way: a group had leave for it, a file the program loads answers to it, a comment shows it run, the program had another name
   assert.deepEqual(rule('given before', (j) => { j.boss.push(runs('till.js', 'count')); }, COUNT, { [LANES]: `${JSON.stringify({ clerk: [runs('till.js', 'count')], boss: [] })}\n` })[1], []);
   assert.deepEqual(rule('answered elsewhere', (j) => { j.boss.push(runs('till.js', 'count')); }, { [DRAWER]: `${REQ}('./verbs.js');\n${verbs('count')}` }, { [DRAWER]: `${REQ}('./verbs.js');\n`, 'shop/src/verbs.js': 'module.exports = { count: () => 1 };\n' })[1], []);
+  // in whatever form that file, or the program, answered to it: the word stood there as code
+  for (const was of ['exports.count = () => 1;\n', 'const show = 1;\nconst count = 2;\nmodule.exports = { show, count };\n', 'module.exports = {\n  count() {\n    return 1;\n  },\n};\n', 'class Verbs {\n  count() {\n    return 1;\n  }\n}\nmodule.exports = new Verbs();\n', "module.exports = 'show count'.split(' ');\n", 'module.exports = new Map([[`count`, 1]]);\n']) {
+    assert.deepEqual(rule(was, (j) => { j.boss.push(runs('till.js', 'count')); }, { [DRAWER]: `${REQ}('./verbs.js');\n${verbs('count')}` }, { [DRAWER]: `${REQ}('./verbs.js')[process.argv[2]]();\n`, 'shop/src/verbs.js': was })[1], [], was);
+    assert.deepEqual(rule(was, (j) => { j.boss.push(runs('till.js', 'count')); }, { [DRAWER]: (t) => `${t}${verbs('count')}` }, { [DRAWER]: was })[1], [], `itself: ${was}`);
+  }
+  // a remark, or a longer word, is no command
+  for (const was of ['// count is to come\nmodule.exports = {};\n', '/* count */\nmodule.exports = { recount: 1, counts: 2 };\n']) assert.deepEqual(laned({ [LANES]: lanes((j) => { j.boss.push(runs('till.js', 'count')); }), [DRAWER]: `${REQ}('./verbs.js');\n${verbs('count')}` }, { [DRAWER]: `${REQ}('./verbs.js');\n`, 'shop/src/verbs.js': was }).leave, ['till.js count for boss: till'], was);
   assert.deepEqual(rule('shown', (j) => { j.boss.push(runs('till.js', 'count')); }, COUNT, { [DRAWER]: `// till.js count   counts it\n${verbs('show', 'record')}` })[1], []);
   assert.deepEqual(rule('renamed', (j) => { j.boss.push(runs('count.js', 'record')); }, { [DRAWER]: null, 'shop/src/count.js': verbs('show', 'record') })[1], []);
 });
