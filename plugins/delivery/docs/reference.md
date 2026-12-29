@@ -1641,13 +1641,22 @@ asked to verify (R-22, R-23, R-24; D3).
   Delivery Manager and the Product Manager write it (by editing the file or with the section flags);
   the Reality Checker may open one and draft the problem, evidence and expected sections only. One
   open A3 per trigger (checked and opened under one lock). `a3.js close <a3> --fix <bead>... --proof
-  <ref>` refuses:
+  <ref>` closes it. A failed check whose fix is no change of the product needs no `--fix` and no pull
+  request: either a step of the failed criterion was changed after the failed row and it has passed
+  since (below), or `--commit <sha> [--records <project dir>]` names the fix in a project's own records,
+  this project's or another's. That commit is on the repository's main branch (as last fetched), later
+  than the failed row, changes only files under `.delivery/`, not only the records of the work itself
+  (evidence, reviews, stops, operator records, plans, handoffs, the owner queue, the feature map, the
+  goal, the denylist and the like; nor is it a commit the plugin makes by itself, told by its
+  subject; an edit of `product-map.md` counts), and the criterion has passed after it; the close row and the record name
+  it. `close` refuses:
   - a section that is a placeholder (TBD, TODO, n/a, -), under eight words, or single letters only;
   - a fix bead that does not exist, is not linked to the failure (`fixes:` as above, or `a3: <id>`),
     or is not merged (its state label, or a merged review record that carried it). `a3:` may name
-    several A3s (`a3: <id>, <id>`), so that one fix settles each failure it answers. A check-only fix has
-    no pull request, so when the proof is a pass on the build that failed (below) the fix bead needs no
-    merge, and the close row says `check_only`;
+    several A3s (`a3: <id>, <id>`), so that one fix settles each failure it answers. A fix bead with
+    a pull request on record closes only once that is merged. One with none needs no merge only when
+    the proof is a pass on the build that failed with the step changed (below), never for `--commit`
+    alone; the close row then says `check_only`;
   - for a failed check, a proof that is not a counting pass (the done gate's row rule, so the
     criterion's current wording) on the sha deployed now, a later build than the one that failed.
     The criterion is read as the done gate reads it: from the story, or for a bead with no story file
@@ -1663,7 +1672,7 @@ asked to verify (R-22, R-23, R-24; D3).
     `.delivery/evidence/artifacts/`, is not read, and only a changed command or match (or match mode,
     where both captures name one) of the same step counts.
     The pass needs a time later than the failed row's, read as dates. Then the pass on that same build
-    closes it, with the fix bead linked as above, merged or not;
+    closes it. With such a step change and no `--fix`, a pass on a later build closes it too;
   - for `ci:main`, any required workflow still red (every one that went red must be green again), or a
     proof that is not a green run of main newer than its workflow's last red run, read through gh
     (where gh cannot read CI, the Delivery Manager's `ci green --workflow <w>` row after that

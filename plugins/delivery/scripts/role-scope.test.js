@@ -56,6 +56,7 @@ const PROCESS_FILES = {
   'scripts/lib/usage.js': 'git worktree list, to find the sessions of the spending report; starts no session',
   'hooks/scripts/lane.js': 'git, to read a worktree\'s branch for the lane; it names claude only to judge commands',
   'hooks/scripts/role-context.js': 'bd, to read the session\'s claim for its context line',
+  'scripts/a3.js': 'git, to read the records commit a stop closes on; it starts no session',
   'scripts/amplifier.js': 'the amplifier command line it hands a machine problem to',
   'scripts/catalogue.js': 'git, to read when a feature was added and last changed',
   'scripts/goal.js': 'operator.js ask, through node',
