@@ -624,6 +624,8 @@ test('a declared class tells whose method is called only where no object of the 
     ['a static method', 'export class V {\n  store: DayStore = new DayStore();\n  static total() {\n    return this.store.rows();\n  }\n}\n'], ['its method written over', 'export function total() {\n  const s = new DayStore();\n  const r = new LogReader();\n  s.rows = r.rows.bind(r);\n  return s.rows();\n}\n'],
   ]) assert.equal(go(user, o), true, what);
   assert.equal(go("export function total() {\n  const s = new DayStore();\n  DayStore.prototype.rows = other;\n  return s.rows();\n}\n"), true);
+  // each place that names it is on the object made there, and what is called is no longer its class's
+  for (const set of ['=', '??=']) assert.equal(go(`export function total() {\n  const s = new DayStore();\n  s.rows ${set} other;\n  return s.rows();\n}\n`), true, set);
 });
 
 test('an edit under one subcommand does not reach a caller that runs another', () => {
@@ -756,10 +758,35 @@ test('a setting of a service, in doubt: all that runs in it', () => {
   assert.deepEqual(go(two('', B), READS), ['a']);
   assert.deepEqual(go(two('', B), `const cfg = ${REQ}('./cfg.js');\nfunction total(x) {\n  return x * cfg.rate;\n}\ntotal(1);\n`), ['a', 'cfg']);
   assert.deepEqual(go(two('', B), `const { rate } = ${REQ}('./fn.js');\nfunction total(x) {\n  return x * rate();\n}\ntotal(1);\n`), ['a', 'fn']);
-  assert.deepEqual(go(two('', B), `${REQ}('./b.js');\n`, undefined, undefined, { 'src/b.js': `const { read } = ${REQ}('./read.js');\nfunction b() {\n  return read();\n}\nmodule.exports = { b };\n` }), ['b', 'read']);
+  assert.deepEqual(go(two('', B), `${REQ}('./b.js');\n`, undefined, undefined, { 'src/b.js': `const { read } = ${REQ}('./read.js');\nfunction b() {\n  return read();\n}\nmodule.exports = { b };\n` }), ['a', 'b', 'read']);
+  // one compose file may take a service of another over
+  assert.deepEqual(go(two('', B), READS, undefined, undefined, { 'compose.more.yaml': 'services:\n  b:\n    extends:\n      file: compose.yaml\n      service: a\n    command: node src/b.js\n' }), ['a', 'b'], 'extends, in another file');
   // read by the runtime, by a name made at run time, by another program, or out of all of them: the service
   assert.deepEqual(go(two('      TZ: a\n', B), `${LOAD}f(new Date());\n`, 'TZ: a', 'TZ: b'), ['a']);
   for (const a of [`${LOAD}const k = 'RA';\nf(process.env[k + 'TE']);\n`, `${LOAD}f(process.env[\`RA\${x}\`]);\n`, `${LOAD}${REQ}('child_process').spawn('node', [x]);\n`, `${LOAD}f({ ...process.env });\n`, `${LOAD}f(process.env);\n`]) assert.deepEqual(go(two('', B), a), ['a'], a);
+});
+
+// what a changed setting of the one service names, the program src/a.js; own: a function of it that is another capability's
+const HEALTH_JS = 'function health() {\n  return `at ${process.env.RATE}`;\n}\nmodule.exports = { health };\n';
+const setIn = (a, { command = 'node src/a.js', name = 'RATE', own = null } = {}) => ids(touch(repo({ ...FILES(), 'compose.yaml': `services:\n  a:\n    command: ${command}\n    environment:\n      ${name}: 20\n`, 'src/a.js': a, 'src/health.js': HEALTH_JS.replaceAll('RATE', name), 'src/jobs/daily.js': `f(process.env.${name});\n`,
+  '.delivery/features.json': JSON.stringify({ capabilities: [{ id: 'a', name: 'A', anchors: own ? ['src/a.js#total'] : ['src/a.js'] }, ...(own ? [{ id: 'own', name: 'Own', anchors: [`src/a.js#${own}`] }] : []), { id: 'health', name: 'H', anchors: ['src/health.js'] }, { id: 'jobs', name: 'J', anchors: ['src/jobs/**'] }, { id: 'runs', name: 'R', anchors: ['compose.yaml'] }], none: ['.delivery/**', 'elsewhere/**', 'shop/**'] }) }), { 'compose.yaml': (t) => t.replace(': 20', ': 21') }).restsOn).sort();
+const TO_HEALTH = `const { health } = ${REQ}('./health.js');\n`;
+const partOf = (x) => `function show() {\n  return ${x};\n}\nfunction total() {\n  return new Date();\n}\nmodule.exports = { show, total };\n`;
+// the program is not seen to read it, and other code of it names it: whose the program is stays named
+for (const [what, a, o] of [
+  ['a library reads it', `const { Pool } = ${REQ}('pg');\n${TO_HEALTH}new Pool();\n`, { name: 'PGHOST' }],
+  ['a file loaded by a name made at run time reads it', `${TO_HEALTH}${REQ}('./jobs/' + process.argv[2]);\n`],
+  ['the command hands it over', `${TO_HEALTH}f(process.argv[2]);\n`, { command: 'node src/a.js $$RATE' }],
+]) test(`a setting of a service that other code names too: ${what}`, () => assert.deepEqual(setIn(a, o), ['a', 'health']));
+
+test('a setting of a service takes its program away only where the program itself is seen to read it', () => {
+  // only named there, or only set: not seen to read it
+  for (const x of ["'RATE'", 'RATE', "(process.env.RATE = '3')", "(process.env['RATE'] ??= '3')", "'env.RATE'", '{ RATE: 1 }']) assert.deepEqual(setIn(partOf(x), { own: 'show' }), ['a', 'own'], x);
+  // the program's own file reads it: who does, and no other part of that file
+  for (const x of ['process.env.RATE', "process.env['RATE']", 'process.env?.RATE', 'process.env.RATE === 3']) assert.deepEqual(setIn(partOf(x), { own: 'show' }), ['own'], x);
+  assert.deepEqual(setIn(partOf('1').replace('return 1;', 'const { X, RATE } = process.env;\n  return RATE;'), { own: 'show' }), ['own']);
+  // but the runtime reads some by itself, for all of the program
+  assert.deepEqual(setIn(partOf('process.env.TZ'), { own: 'show', name: 'TZ' }), ['a', 'own']);
 });
 
 test('taking a capability out: what is left without a user, what is still used and by whom, and who breaks', () => {

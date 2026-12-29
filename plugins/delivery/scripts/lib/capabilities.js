@@ -448,20 +448,22 @@ function impact({ repo, head, base = null, changes, at, ambiguous = [], every = 
     if (cu) cu.main = lookHead(p) && lookHead(p).units.some((u) => u.name === 'main');
     followUsers(map, look, p, cu, own, new Set([p]), null);
     const lines = s === 'M' && S.isCompose(p) && base ? changedLines(patchesOf(repo, base.sha, head.sha, [p]).get(p)) : null;
-    const settings = lines && !map.files.some((f) => S.isCompose(f) && S.standsIn(map.texts[f] || '')) && !S.standsIn(base.texts[p]) ? settingsIn(base.texts[p], head.texts[p], lines) : null;
+    const settings = lines && !map.files.some((f) => S.isCompose(f) && S.standsIn(map.texts[f] || '')) ? settingsIn(base.texts[p], head.texts[p], lines) : null;
     const sv = runsIn(map, p, settings);
-    const program = (x) => { for (const o of where(x.program).owners) if (!own(o)) rest(o, { file: p, names: null, user: x.program, fn: null, line: x.line, service: x.name }); };
+    const program = (x, but = () => false) => { for (const o of where(x.program).owners) if (!own(o) && !but(o)) rest(o, { file: p, names: null, user: x.program, fn: null, line: x.line, service: x.name }); };
     if (sv) r.services.push(...sv.unread.map((n) => `${p}: ${n}`));
     if (sv) for (const x of sv.found) {
       // only settings changed: the code of the service that reads them and who uses that, where all of it is told
       const l = settings && [...settings.get(x.name)].map((name) => [name, settingReaders(map, look, x.program, name)]);
       if (!l || !l.length || l.some(([, y]) => !y)) { program(x); continue; }
-      for (const [name, { files, readers, edits }] of l) {
+      for (const [name, { files, readers, edits, itself }] of l) {
         const of = { file: p, service: x.name, setting: name };
         for (const y of readers) for (const o of where(y.file).of(y.unit)) if (!own(o)) rest(o, { names: null, user: y.file, fn: y.unit.names[0] ? y.unit.name : null, line: y.line, ...of });
         for (const [f, c] of edits) followUsers(map, look, f, c, own, new Set([f]), null, null, { files, more: { ...of, by: f } });
-        // nobody left to name is no answer
-        if (![...rests.values()].some((y) => y.some((b) => b.service === x.name && b.setting === name))) program(x);
+        // beside them whoever's the program is, as a library or a file it loads by a name made at run time may read the setting
+        // too, or its command hand it over; not where its own file is seen to read it. Nobody left to name is no answer
+        const told = (o) => (rests.get(o) || []).some((b) => b.service === x.name && b.setting === name);
+        if (!itself || ![...rests.keys()].some(told)) program(x, told);
       }
     }
   }
@@ -575,8 +577,9 @@ function settingsIn(before, after, lines) {
 const RUNTIME = /^(?:TZ|LANG|LANGUAGE|LC_\w+|PATH|HOME|USER|SHELL|TMPDIR|DEBUG|(?:NODE|NPM|UV|SSL|OTEL)_\w+|(?:\w+_)?PROXY)$/i;
 // Who reads a setting by its name, among all that a program loads: { files, readers: [{ file, unit, line }], edits:
 // Map(file -> what an edit of its reader would change) }. A record of settings ({ vatRate: env.TILL_VAT }) hands it on by
-// that name, once. null in any doubt: nobody names it; the runtime may read it; a file is no JavaScript; or the settings
-// are read by a name made at run time, handed on whole, or left to another program
+// that name, once. itself: whether the program's own file reads it from the settings. null in any doubt: nobody names it;
+// the runtime may read it; a file is no JavaScript; or the settings are read by a name made at run time, handed on whole,
+// or left to another program
 function settingReaders(map, look, program, name) {
   if (RUNTIME.test(name)) return null;
   const files = new Set([program]); for (const f of files) for (const e of map.edges.get(f) || []) if (e.kind !== 'mention') files.add(e.to);
@@ -610,7 +613,11 @@ function settingReaders(map, look, program, name) {
   }
   if (!readers.length) return null;
   for (const [from, by, re] of next) for (const f of files) { const an = look(f); if (an) for (const u of an.units) if (!(f === from && u === by) && !u.imports && u.kind !== 'exports' && u.code.search(re) >= 0) put(f, u, u.start); }
-  return { files, readers, edits };
+  // env.NAME, env['NAME'] or const { NAME } = process.env, and not where it is only set
+  const an = look(program); const n = name.replace(/\$/g, '\\$'); const set = '(?!\\s*(?:\\?\\?|\\|\\||&&)?=(?!=))';
+  const itself = new RegExp(`(?<![\\w$])env\\s*[?!]?\\s*\\.\\s*${n}(?![\\w$])${set}|\\{[^{}]*(?<![\\w$])${n}(?![\\w$])[^{}]*\\}\\s*=\\s*process\\s*\\.\\s*env(?![\\w$])`).test(an.code)
+    || [...an.text.matchAll(new RegExp(`(?<![\\w$])env\\s*(?:\\?\\s*\\.\\s*|!\\s*)?\\[\\s*(['"])${n}\\1\\s*\\]${set}`, 'g'))].some((m) => an.code.startsWith('env', m.index));
+  return { files, readers, edits, itself };
 }
 
 // The programs that run in the services a compose file declares (all of them: one fault in it stops them all) or a

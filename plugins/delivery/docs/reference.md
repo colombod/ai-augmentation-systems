@@ -1029,7 +1029,9 @@ is one knot, every change then reaches the same features. The map by capability 
        told, the whole file counts. A changed compose file names what runs in each service, and a script that starts
        services what runs in those. Where only settings of a compose file changed (`environment`), it names the code of that
        one service that reads them by name, also through one record of settings (`{ vatRate: env.TILL_VAT }`), and who uses
-       that code, one step. In any doubt it names what runs in the service, as for any other line: a setting that no code
+       that code, one step. Beside them it names what runs in the service, unless the service's own program file is seen to read
+       that setting itself: a library, a file loaded by a name made at run time or the command may take it too. In any doubt it
+       names only what runs in the service, as for any other line: a setting that no code
        names or that the runtime reads by itself (`TZ`), settings read by a name made at run time, handed on whole or left to
        another program. A compose file whose blocks stand for each other (`extends`, `&x`, `*x`, `x-`, `env_file`) is not read by setting at all. Changed code that runs when its file is loaded reaches every file that is seen to
        load it: a statement outside any function, a function that such a statement calls or hands over, and one that
