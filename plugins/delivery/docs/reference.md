@@ -1243,7 +1243,7 @@ names the row's capability in the list beside the page (The map by capability). 
   - *The source.* A row belongs here only with the owner's own words behind it, named in its comment: `src=dec-...` (more than one
     with `+`), or `src=issue-<n>` for a public issue the owner opened. `check` names a row with none and says that it belongs
     under what is planned. A record is read as every gate reads one: in this project's store, else that of the project whose
-    Chief of Staff serves it. It counts only when it rests on the owner's own words and its scope names the ask's own item, or, as `src` and `later`, when that item's title or description holds the record's quote word for word (white space aside, and only a quote of at least six words with letters and thirty characters): `check` then says for which item it was recorded, and names one that does neither. Where the ask has no item
+    Chief of Staff serves it. It counts only when it rests on the owner's own words and its scope names the ask's own item, or, as `src` and `later`, when that item's title or description holds the record's quote word for word (white space aside, and only a quote of at least six words with letters and thirty characters): `check` then says for which item it was recorded, and names one that does neither. This holds for a record of the project that serves this one too, which has to verify there as for any gate; only this page reads it so, and every gate goes on asking for a record that names the item. Where the ask has no item
     there is nothing to compare, and `check` says what the record is about. One in records that cannot be read here
     is said to be not checked. For an issue somebody has to look that it exists and was opened from the owner's account, and write the day
     they did: `; read=YYYY-MM-DD`. Until then the row stands and is counted, and `check` names it; after it the page still says "as written", since no record of the project tells of the issue.
@@ -1280,7 +1280,7 @@ names the row's capability in the list beside the page (The map by capability). 
     seen. A row that came and went between two runs of the tool is not seen. One taken out of that list too is still named by
     the briefing, from the last plan, but not by `check`.
   - *A piece taken out of a row that stays* is named too, and the row is judged with it. It leaves only with its own proof, or cut on the owner's record (`evidence.js cut`); nothing settles it away.
-  - *Settled.* An ask whose row is gone may be settled for one mistake only, by the Product Manager: no words of the owner's were ever behind it. `settle <item>` is refused where any source it was ever seen with holds. That the same ask stands in another row is no
+  - *Settled.* An ask whose row is gone may be settled for one mistake only, by the Product Manager: no words of the owner's were ever behind it. `settle <item>` is refused where any source it was ever seen with holds, or held until a later record replaced it. That the same ask stands in another row is no
     reason, since nothing on record shows it: the row is put back. The tool keeps the sources of each ask and what was settled on the same hidden line,
     and an ask settled away with its words is said once in the briefing. Where the same item also has a row of
     what the owner has to settle, that is settled first and the ask at the next `settle`.

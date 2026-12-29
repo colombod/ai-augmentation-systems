@@ -454,6 +454,7 @@ function sameSaying(a, b) {
   return (n(long) >= LONG && n(short) >= PIECE) || [...(a.said || [])].some((x) => (b.said || new Set()).has(x));
 }
 const flatWords = (t) => String(t || '').replace(/\s+/g, ' ').trim();
+const FIRST = '1970-01-01T00:00:00Z';
 function wordRead(name, item, ctx) {
   if (ISSUE.test(name)) return { kind: 'issue' };
   if (!RECORD.test(name)) return { kind: fs.existsSync(path.join(ctx.root, INITIATIVES, name.split('/')[0])) ? 'plan' : 'no plan' };
@@ -461,12 +462,23 @@ function wordRead(name, item, ctx) {
     const R = require('./operator-records.js');
     const stores = ctx.stores || (ctx.stores = new Map());
     const verify = ctx.verifyRecord || ((root, id) => { if (!stores.has(root)) stores.set(root, R.makeStore(root)); return R.verifyRecord(root, id, { store: stores.get(root) }); });
+    const C = require('./gate-context.js');
     let head = null;
-    const r = require('./gate-context.js').ownerRecord(ctx.root, name, (...a) => { const v = verify(...a); if (a[1] === name) head = ((v && v.chain) || [])[0]; return v; }, { about: { items: item ? [item] : [] } });
+    const seen = (...a) => { const v = verify(...a); if (a[1] === name) head = ((v && v.chain) || [])[0]; return v; };
+    let r = C.ownerRecord(ctx.root, name, seen, { about: { items: item ? [item] : [] } });
+    // a record of the project that serves this one is refused for another item before it is read. What it says is needed all the same, to
+    // tell whether the item holds its words: it is read there as whoever asks only whether it holds, and still counts as about another item
+    const elsewhere = !r.ok && !r.unread && / is not about |counts only for an item it names/.test(r.why || '') ? r.why : null;
+    if (elsewhere && r.home) r = C.servingRecord(ctx.root, name, seen) || r;
+    // replaced by a later record, and nothing else against it: it is cited no more, and the owner's words were behind it all the same. Read
+    // as it stood before (done: what came after does not count), so that one that never held does not hold for having been replaced
+    const was = !r.ok && r.replacedBy ? (r.home ? C.servingRecord(ctx.root, name, seen, null, FIRST) : C.ownerRecord(ctx.root, name, seen, { about: { items: item ? [item] : [] }, done: FIRST })) : null;
+    const replaced = Boolean(was && was.ok);
     const quote = flatWords((r.head && r.head.quote) || (head && head.quote));
-    if (!r.ok) return { quote, said: saidIn(r, head), kind: r.unread || /could not be read/.test(r.why || '') ? 'unread' : / is not about |counts only for an item it names/.test(r.why || '') ? 'elsewhere' : 'not owner', why: String(r.why || 'it does not verify').split('\n')[0].slice(0, 400) };
+    if (!r.ok) return { quote, replaced, said: saidIn(replaced ? was : r, head), kind: r.unread || /could not be read/.test(r.why || '') ? 'unread' : r.why === elsewhere ? 'elsewhere' : 'not owner', why: String(r.why || 'it does not verify').split('\n')[0].slice(0, 400) };
     const about = ((r.head && r.head.scope) || {}).beads || [];
     const said = day([...(r.inputs || []).map((x) => x.ts), r.head && r.head.ts].filter((t) => day(t)).sort()[0]);
+    if (elsewhere) return { kind: 'elsewhere', about, day: said, quote, said: saidIn(r, head), why: oneLine(elsewhere) };
     if (item && !about.includes(item)) return { kind: 'elsewhere', about, day: said, quote, said: saidIn(r, head), why: `it is the owner's word about ${about.join(', ') || 'no item'}, and does not name ${item}: record the words again with --scope bead:${item}` };
     return { kind: 'owner', about, day: said, quote, said: saidIn(r, head) };
   } catch (err) { return { kind: 'unread', why: oneLine(err) }; }
@@ -812,9 +824,9 @@ function asksOf(lines, byId, ctx) {
   return { part, rows, removed, seen: list, settled: [...no], cleared, why };
 }
 // Why an ask whose row is gone may not be settled, or null: it may only where no word of the owner's was ever behind it, so that
-// it was no ask. That the same ask stands in another row is no reason: nothing on record shows it.
+// it was no ask. A record of theirs that a later one replaced was such a word. That the same ask stands in another row is no reason: nothing on record shows it.
 function settleProblem(id, sources, ctx) {
-  const holds = sources.find((x) => ISSUE.test(x) || ['owner', 'elsewhere', 'unread'].includes(wordOf(x, null, ctx).kind));
+  const holds = sources.find((x) => { const w = wordOf(x, null, ctx); return w.kind === 'issue' || w.replaced || ['owner', 'elsewhere', 'unread'].includes(w.kind); });
   return holds ? `${id} rests on ${holds}: it leaves only with proof that it works, or on the owner's own record about it, so put its row back` : null;
 }
 // why a row of these items may leave the part: 'works', 'left out' by the owner's word, or null
