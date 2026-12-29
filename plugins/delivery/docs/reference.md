@@ -1099,19 +1099,30 @@ is one knot, every change then reaches the same features. The map by capability 
   A proving tool that the product also loads, starts or names at run time names those users under 6 or 7, besides asking for
   the whole suite. A tool that stands in for a command (a test's own `claude`) is named by whoever runs that command too.
 
-  **How far to trust it.** These numbers were read before the last two fixes of this version (an edit that only adds a name to a file's exports; names in the same file), which is not yet measured itself. Twenty merges of two products that it had not been tried on were read by hand, in two steps: first without the tool's answer, then judging every answer that only one of the two gave.
+  **How far to trust it.** Two readings by hand, each of twenty merges, ten of this plugin and ten of another product, by a
+  reader who did not build it: first without the tool's answer, then judging what only one of the two named. The first was of
+  an earlier version, the second of this one.
 
-  | | This plugin | A second product | Both |
-  | :-- | :-- | :-- | :-- |
-  | Edited on purpose, named | 50 of 50 | 18 of 18 | 68 of 68 |
-  | Named as changed beyond those (only touched, or not changed) | 19 | 16 | 35 |
-  | Real ties one step away, named anywhere in the answer | 54 of 55 | 35 of 37 | 89 of 92, 28 of them under "Changed" |
-  | Names given one step away that are real | 36 of 84 | 25 of 51 | 61 of 135 |
+  | "Changed", both products | First reading | Second reading |
+  | :-- | :-- | :-- |
+  | Changed on purpose, named | 68 of 68 | 64 of 64 |
+  | Names only edited, with no difference in what they do | 33 of 103 | 16 of 80 |
+  | Names not changed | 2 of 103 | 0 of 80 |
 
-  So it misses little, and more than half of what it names one step away does not rest on the change. "Uses it, one step"
-  is a list to look at: tell nobody from it that something is affected, and no gate rests on it. About half of the names that
-  are not real come from code that is reached and behaves the same after the edit, which no rule can tell. An answer that
-  names nothing never means that nothing is affected. The command ends with these numbers.
+  | "Uses it, one step", second reading | This plugin | The other product |
+  | :-- | :-- | :-- |
+  | Real ties found, anywhere in the answer | 62 of 65 | 15 of 17 |
+  | Of those, found only under "Changed" | 13 | 8 |
+  | Names given one step away that are real | 49 of 96 | 7 of 21 |
+
+  The bar is nine in ten real ties found and more than half of the names real. This plugin meets it by one name, and without
+  the verdicts the reader marked as edge cases it does not (40 of 96). The other product does not meet it. So "Uses it, one
+  step" stays a list to look at for both: tell nobody from it that something is affected, and no gate rests on it. The
+  largest single cause found for a name that is not real is one widely used file that many capabilities share (17 of 61).
+
+  Two limits of the second reading: the five ties counted as missed were not judged blind, and seven of the other product's
+  merges had been read once before, when its list was written, though never against the tool. An answer that names nothing
+  never means that nothing is affected. The command ends with these numbers.
 
   A diff is read with the list at its base, so that a change cannot take a file out of its own answer; what the change adds
   is read with the list at its head. The answer names both commits.

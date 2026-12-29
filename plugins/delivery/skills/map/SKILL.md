@@ -130,10 +130,10 @@ accounts for, when that is not the folder that holds `.delivery/`.
 
 Reading it: a **possible** one is a question, not a finding. Read the named line and say whether the change alters what
 that code relies on; many will not. **Shares data** is a weaker sign than a use, and **in the same file** is none: tell nobody from it that something is affected. It is one step,
-by function where that can be told, else by the whole file. The numbers known were read before the last two fixes of this version.
-On twenty merges it had not been tried on, read by hand, it named every capability edited on purpose (68 of 68) and 89 of
-the 92 real ties one step away, but only 61 of the 135 names it gave one step away were real. So "uses it, one step" is a
-list to look at, not a finding. So never say that nothing is affected because it names nothing. "At least" before the count means that some changed file
+by function where that can be told, else by the whole file. Two readings by
+hand, twenty merges each: "Changed" named every capability changed on purpose (68 of 68, then 64 of 64), and some that were
+only edited, with no difference in what they do. "Uses it, one step", on this version: for the delivery plugin 62 of 65 real
+ties found and 49 of 96 names real, for another product 15 of 17 and 7 of 21. It is a list to look at, not a finding. So never say that nothing is affected because it names nothing. "At least" before the count means that some changed file
 belongs to nobody. A line of **widely shared data** is no tie and no all-clear: check whether the change alters what that data holds.
 The tool does not find a tie through data or settings that no code names, nor one through a file that is loaded while
 none of the edited functions is used. Quote **Not seen** with the rest: it says what the answer does not cover, and who names a
