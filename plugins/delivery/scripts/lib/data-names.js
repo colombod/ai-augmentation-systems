@@ -74,48 +74,82 @@ const stores = (u) => STORES.test(u.code);
 // what a function does with the file it names; null: it only says where the file is, and who asks it decides
 const dirOf = (u) => (WRITES.test(u.code) ? 'write' : READS.test(u.code) ? 'read' : null);
 
-// The calls of Node's fs that only read the path they are given first
-const ONLY_READS = /^(?:(?:readFile|exists|stat|lstat|readdir|access|realpath|opendir|copyFile|cp)(?:Sync)?|createReadStream)$/;
-// Whether the path that stands at [a, b) of the code goes to such calls and nowhere else: straight, as a part of
-// path.join, or in a constant whose every use between from and to is one. Anything else is a doubt, and false: handed to
-// another function, returned, put on an object or in a list, printed, a variable that may be given another value
-function onlyRead(an, a, b, from, to, depth = 0) {
-  const { code } = an; const before = code.slice(Math.max(from, a - 300), a); const after = code.slice(b, to);
-  const own = /\bpath\s*\.\s*(?:posix\s*\.\s*)?$/.exec(before); // the join a folder stands in is told from its own word
-  if (own && /^(?:join|resolve)\(/.test(code.slice(a, b))) return onlyRead(an, a - own[0].length, b, from, to, depth);
-  const held = /(?<![\w$.])const\s+([\w$]+)\s*=\s*$/.exec(before);
-  if (held && /^\s*;/.test(after)) return depth < 4 && usesOnlyRead(an, [held[1]], from, to, depth + 1, a - held[0].length);
-  if (!/^\s*[,)]/.test(after)) return false;
+// The calls of Node's fs that only read the path they are given first, and give back what is in it, its names, what is
+// known of it, whether it is there, or nothing: never the path itself or a thing that carries it, as realpath, opendir and
+// a stream do, which may be written to further on
+const ONLY_READS = /^(?:readFile|readdir|exists|stat|lstat|access|copyFile|cp)(?:Sync)?$/;
+const FROM_FS = /^(?:node:)?fs(?:\/promises)?#/;
+// the index of the bracket that closes the one at i
+const closing = (code, i) => { let d = 0; for (let k = i; k < code.length; k++) if ('([{'.includes(code[k])) d++; else if (')]}'.includes(code[k]) && !--d) return k; return code.length; };
+// The call that has [a, b) as one of its arguments, whole: { on: 'fs.', name, first, start, open }, or null
+function callOf(an, a, b, from) {
+  const { code } = an; if (!/^\s*[,)]/.test(code.slice(b, b + 300))) return null;
   let i = a - 1; let d = 0; let first = true;
   for (; i >= from; i--) {
     if (')]}'.includes(code[i])) d++;
     else if ('([{'.includes(code[i])) { if (!d) break; d--; }
-    else if (!d && code[i] === ';') return false;
-    else if (!d && code[i] === ',') { if (first && code.slice(i + 1, a).trim()) return false; first = false; }
+    else if (!d && code[i] === ';') return null;
+    else if (!d && code[i] === ',') { if (first && code.slice(i + 1, a).trim()) return null; first = false; }
   }
-  if (i < from || code[i] !== '(' || (first && code.slice(i + 1, a).trim())) return false;
-  const call = /((?:[\w$]+\s*\.\s*)*)([\w$]+)\s*$/.exec(code.slice(Math.max(from, i - 300), i)); if (!call) return false;
-  const on = call[1].replace(/\s/g, ''); const start = Math.max(from, i - 300) + call.index;
-  if (/\.\s*$/.test(code.slice(from, start))) return false; // called on what another call gave
-  if (/^(?:join|resolve)$/.test(call[2]) && /^path\.(?:posix\.)?$/.test(on)) {
-    let e = i; for (d = 0; e < to; e++) if ('([{'.includes(code[e])) d++; else if (')]}'.includes(code[e]) && !--d) break;
-    return onlyRead(an, start, e + 1, from, to, depth);
-  }
-  return first && ONLY_READS.test(call[2]) && (/^(?:fs|fsp|fs\.promises)\.$/.test(on) || (!on && an.units.some((u) => u.imports && /^(?:node:)?fs(?:\/promises)?#/.test(u.imports.get(call[2]) || ''))));
+  if (i < from || code[i] !== '(' || (first && code.slice(i + 1, a).trim())) return null;
+  const left = Math.max(from, i - 300); const m = /((?:[\w$]+\s*\.\s*)*)([\w$]+)\s*$/.exec(code.slice(left, i));
+  if (!m || /\.\s*$/.test(code.slice(from, left + m.index))) return null; // called on what another call gave
+  return { on: m[1].replace(/\s/g, ''), name: m[2], first, start: left + m.index, open: i };
 }
-// The same for every place between from and to that uses one of these names, but the one that declares it
-function usesOnlyRead(an, names, from, to, depth = 0, declared = -1) {
-  const l = names.flatMap((n) => [...an.code.slice(from, to).matchAll(new RegExp(`(?<![\\w$.])${n.replace(/\$/g, '\\$')}(?![\\w$])`, 'g'))].map((m) => [from + m.index, from + m.index + n.length]));
-  const uses = l.filter(([a]) => !(declared >= 0 && a > declared && /^\s*const\s+$/.test(an.code.slice(declared, a))));
-  return uses.length > 0 && uses.every(([a, b]) => onlyRead(an, a, b, from, to, depth));
+// the path at [a, b), with every path.join and path.resolve it is a part of
+function whole(an, a, b, from) {
+  const own = /\bpath\s*\.\s*(?:posix\s*\.\s*)?$/.exec(an.code.slice(Math.max(from, a - 300), a)); // the join a folder stands in is told from its own word
+  if (own && /^(?:join|resolve)\(/.test(an.code.slice(a, b))) return whole(an, a - own[0].length, b, from);
+  const c = callOf(an, a, b, from);
+  return c && /^(?:join|resolve)$/.test(c.name) && /^path\.(?:posix\.)?$/.test(c.on) ? whole(an, c.start, closing(an.code, c.open) + 1, from) : [a, b];
+}
+// { name, start } of the constant that is that path and nothing more: const name = path.join(...);
+function holder(an, a, b, from) {
+  const [x, y] = whole(an, a, b, from); const left = Math.max(from, x - 300);
+  const m = /(?<![\w$.])const\s+([\w$]+)\s*=\s*$/.exec(an.code.slice(left, x));
+  return m && /^\s*;/.test(an.code.slice(y, y + 300)) ? { name: m[1], start: left + m.index } : null;
+}
+// Whether a call is one of those of fs, by the name it has there, and asks for nothing more: no entries of a folder, which
+// carry its path, and no flag to write
+function reads(an, c, b) {
+  const { code, text } = an; const imported = (n) => { for (const u of an.units) if (u.imports && u.imports.has(n)) return u.imports.get(n); return null; };
+  const at = imported(c.on ? c.on.split('.')[0] : c.name); if (at ? !FROM_FS.test(at) : !c.on) return false;
+  if (c.on && !/^(?:fs|fsp|fs\.promises)\.$/.test(c.on)) return false;
+  const name = c.on ? c.name : at.slice(at.indexOf('#') + 1); if (!c.first || !ONLY_READS.test(name)) return false;
+  if (!/^read/.test(name)) return true;
+  const end = closing(code, c.open); const m = /^\s*,\s*/.exec(code.slice(b, end)); if (!m || b + m[0].length >= end) return true;
+  const i = b + m[0].length; const more = code.slice(i, end);
+  if (/^(?:(['"])\u0001*\1|null\b|undefined\b)\s*(?:,|$)/.test(more) || /^(?:async\s+)?(?:function\b|[\w$]+\s*=>|\([^()]*\)\s*=>)/.test(more)) return true;
+  if (more[0] !== '{') return false;
+  const o = text.slice(i, closing(code, i) + 1);
+  return /^\{\s*(?:(?:encoding\s*:\s*(?:(['"])[\w-]*\1|null)|recursive\s*:\s*(?:true|false)|withFileTypes\s*:\s*false|flag\s*:\s*(['"])rs?\2)\s*(?:,\s*)?)*\}$/.test(o);
+}
+// Whether the path that stands at [a, b) of the code goes to such calls and nowhere else: straight, as a part of
+// path.join, or in a constant whose every use between from and to is one. Anything else is a doubt, and false: handed to
+// another function, returned, put on an object or in a list, printed, a variable that may be given another value
+function onlyRead(an, a, b, from, to, depth = 0) {
+  const [x, y] = whole(an, a, b, from); const h = holder(an, x, y, from);
+  if (h) return depth < 4 && usesOnlyRead(an, h.name, from, to, depth + 1, h.start);
+  const c = callOf(an, x, y, from);
+  return Boolean(c) && reads(an, c, y);
+}
+// the same for every place between from and to that uses this constant, but the one that declares it
+function usesOnlyRead(an, name, from, to, depth = 0, declared = -1) {
+  const uses = [...an.code.slice(from, to).matchAll(new RegExp(`(?<![\\w$.])${name.replace(/\$/g, '\\$')}(?![\\w$])`, 'g'))].map((m) => from + m.index)
+    .filter((a) => !(declared >= 0 && a > declared && /^const\s+$/.test(an.code.slice(declared, a))));
+  return uses.length > 0 && uses.every((a) => onlyRead(an, a, a + name.length, from, to, depth));
 }
 // What a function does with a path: as dirOf, and 'read' where it writes, but is seen only to read this one. at: where
-// the path stands in it; or names, plain: of the constant that holds it, and start: its line, where it stands in u
-function dirAt(an, u, { at = null, names = [], plain = null, parent = null, start = 0 }) {
-  const dir = dirOf(u); if (dir !== 'write') return dir;
-  const home = at && u.kind === 'local' ? u.parent : u; // a constant of a long function is used in all of it
+// the path stands in the file, in the function or in a constant outside of it; none: it cannot be followed
+function dirAt(an, u, { at = null } = {}) {
+  const dir = dirOf(u); if (dir !== 'write' || !at) return dir;
+  const home = u.kind === 'local' ? u.parent : u; // a constant of a long function is used in all of it
   const from = an.at[home.start - 1]; const to = an.at[home.end] ?? an.code.length;
-  return (at ? onlyRead(an, at[0], at[1], from, to) : usesOnlyRead(an, plain || names, from, to, 0, parent ? an.at[start - 1] : -1)) ? 'read' : dir;
+  if (at[0] >= from && at[0] < to) return onlyRead(an, at[0], at[1], from, to) ? 'read' : dir;
+  const h = holder(an, at[0], at[1], 0);
+  // another constant made of it, LOG = path.join(DIR, 'log'), carries it too
+  const made = h && an.units.some((w) => w.kind === 'decl' && !w.imports && !/\bfunction\b|=>|\bclass\b/.test(w.code) && !w.names.includes(h.name) && new RegExp(`(?<![\\w$.])${h.name.replace(/\$/g, '\\$')}(?![\\w$])`).test(w.code));
+  return h && !made && usesOnlyRead(an, h.name, from, to) ? 'read' : dir;
 }
 
 // The data each unit of a file names: Map(unit -> [{ key, line, dir }]). A constant's names are those of the functions
@@ -131,8 +165,8 @@ function namesOf(an, known) {
     if (u.kind === 'decl' && !u.inside && !/\bfunction\b|=>|\bclass\b/.test(u.code)) { if (!constants.has(u)) constants.set(u, []); constants.get(u).push(x); } else put(u, x);
   }
   const at = (u, c) => { for (let n = u.start; n <= u.end; n++) if (N.unitAt(an, n) === u && c.names.some((w) => new RegExp(`(?<![\\w$.])${w.replace(/\$/g, '\\$')}(?![\\w$])`).test(an.lines[n - 1]))) return n; return u.start; };
-  for (const u of an.units) if (!constants.has(u) && u.kind !== 'exports') for (const c of N.callsInFile(an, u)) if (constants.has(c)) for (const x of constants.get(c)) { held.add(c); put(u, { ...x, line: at(u, c), dir: x.dir === 'by unit' ? dirAt(an, u, c) : null }); }
-  for (const [u, l] of out) for (const x of l) if (x.dir === 'by unit') x.dir = x.at ? dirAt(an, u, x) : dirOf(u);
+  for (const u of an.units) if (!constants.has(u) && u.kind !== 'exports') for (const c of N.callsInFile(an, u)) if (constants.has(c)) for (const x of constants.get(c)) { held.add(c); put(u, { ...x, line: at(u, c), dir: x.dir === 'by unit' ? dirAt(an, u, x) : null }); }
+  for (const [u, l] of out) for (const x of l) if (x.dir === 'by unit') x.dir = dirAt(an, u, x);
   for (const [c, l] of constants) for (const x of l) put(c, { ...x, dir: null, ...(held.has(c) ? { held: true } : {}) }); // held: a function above has it
   an.data = out;
   return out;
