@@ -1053,7 +1053,8 @@ is one knot, every change then reaches the same features. The map by capability 
        reads, told by the name both hold, with file and line on each side. The names are tables and series of a query, the
        `kind` or `type` of a record, fields written with an underscore, data files, and folders under a dot folder. A
        field and a kind count where their own line changed; `+=`, `||=`, `++` and the like write a field as `=` does,
-       and taking one out of a record (`const { sent_at: at } = row`) reads it. For a
+       and taking one out of a record (`const { sent_at: at } = row`) reads it. A function that writes anything writes each file and
+       folder it names, unless the path is seen to go only to calls of Node's `fs` that read it, straight, by `path.join` or in a constant. For a
        statement outside any function, only the file, folder or table it writes counts, where one of its own lines changed. A name that more than eight capabilities hold, or half of all,
        ties nobody: it is told apart, as widely shared data (below). JavaScript and TypeScript only.
   - **No answer**, and in no count of the first line:
