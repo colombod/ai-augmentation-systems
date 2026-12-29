@@ -1611,15 +1611,16 @@ asked to verify (R-22, R-23, R-24; D3).
   since (below), or `--commit <sha> [--records <project dir>]` names the fix in a project's own records,
   this project's or another's. That commit is on the repository's main branch (as last fetched), later
   than the failed row, changes only files under `.delivery/`, not only the records of the work itself
-  (evidence, reviews, stops), and the criterion has passed after it; the close row and the record name
+  (evidence, reviews, stops, operator records, plans, handoffs, the owner queue, the feature map and
+  the like; an edit of `product-map.md` counts), and the criterion has passed after it; the close row and the record name
   it. `close` refuses:
   - a section that is a placeholder (TBD, TODO, n/a, -), under eight words, or single letters only;
   - a fix bead that does not exist, is not linked to the failure (`fixes:` as above, or `a3: <id>`),
     or is not merged (its state label, or a merged review record that carried it). `a3:` may name
     several A3s (`a3: <id>, <id>`), so that one fix settles each failure it answers. A fix bead with
-    a pull request on record closes only once that is merged. One with none needs no merge when
-    `--commit` is given, or when the proof is a pass on the build that failed with the step changed
-    (below); the close row then says `check_only`;
+    a pull request on record closes only once that is merged. One with none needs no merge only when
+    the proof is a pass on the build that failed with the step changed (below), never for `--commit`
+    alone; the close row then says `check_only`;
   - for a failed check, a proof that is not a counting pass (the done gate's row rule, so the
     criterion's current wording) on the sha deployed now, a later build than the one that failed.
     The criterion is read as the done gate reads it: from the story, or for a bead with no story file

@@ -117,7 +117,7 @@ function checkWasAtFault(root, f, proof) {
 }
 
 // What the plugin writes about the work itself: a commit of these alone changes nothing a check looks at
-const BOOKKEEPING = /(^|\/)\.delivery\/(andon|cache|evidence|invocations|reviews|runs|usage|warnings|watchdog)\//;
+const BOOKKEEPING = /(^|\/)\.delivery\/((andon|cache|evidence|handoffs|invocations|operator|owner-queue|plans|reviews|runs|usage|warnings|watchdog)\/|(feature-map\.(json|md)|waves\.ndjson)$)/;
 
 // A fix that is a commit of a project's own records: { sha, at, records } or { why, fix }. It is on that
 // repository's main branch, later than the failed row, and changes records only: a change of the product
@@ -136,7 +136,7 @@ function recordFix(dir, ref, fail) {
   if (!(at > Date.parse(fail.at))) return { why: `${sha.slice(0, 12)} is older than the failed row ${fail.id}, so it cannot be its fix`, fix: 'Name the commit that put the fault right' };
   const files = (git('diff', '--name-only', `${sha}^1`, sha) || '').split('\n').filter(Boolean);
   if (!files.length || !files.every((x) => /(^|\/)\.delivery\//.test(x))) return { why: `${sha.slice(0, 12)} changes ${files.length ? 'more than a project\'s own records (.delivery/)' : 'nothing that can be read'}`, fix: 'A change of the product closes on its merged fix bead: --fix <bead>' };
-  if (files.every((x) => BOOKKEEPING.test(x))) return { why: `${sha.slice(0, 12)} changes only the records of the work itself (evidence, reviews, stops), which fixes nothing`, fix: 'Name the commit that put the fault right' };
+  if (files.every((x) => BOOKKEEPING.test(x))) return { why: `${sha.slice(0, 12)} changes only the records of the work itself (evidence, reviews, stops, plans, the feature map), which fixes nothing`, fix: 'Name the commit that put the fault right' };
   return { sha, at, records: path.basename(top) };
 }
 
@@ -358,7 +358,7 @@ function main(argv, { cwd = process.cwd(), env = process.env, bd, now, who: give
       if (!links.includes(fixes) && !named.includes(id)) return refuse(`${b} is not linked to this failure (${links.length ? `fixes: ${[...new Set(links)].join(', ').replace(/, ([^,]*)$/, ' or $1')}, or ` : ''}a3: ${id})`, `The Delivery Manager links it: bd update ${b} --metadata '{"a3":"${[...named, id].join(', ')}"}'`);
       const merged = A.mergedBead(who.root, bead);
       // a fix with a pull request is a change of the product: it closes only once that is merged
-      if (!merged && (openPr(who.root, b) || !(sameBuildCheck || record))) return refuse(`${b} is not merged yet`, `Merge its pull request first (merge-gate.js merged <pr>), then close ${id}`);
+      if (!merged && (openPr(who.root, b) || !sameBuildCheck)) return refuse(`${b} is not merged yet`, `Merge its pull request first (merge-gate.js merged <pr>), then close ${id}`);
     }
     const proofWhy = f ? andonProof(who, store, f, a.proof, record) : x.trigger === 'ci:main' ? ciProof(who, rows, a.proof, gh) : flakyProof(who, rows, x.trigger.slice(6), a.proof, gh);
     if (proofWhy) return refuse(proofWhy[0], proofWhy[1]);
