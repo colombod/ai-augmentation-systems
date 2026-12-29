@@ -580,11 +580,12 @@ test('an A3 closes on a commit of a project\'s records on main, later than the f
   const old = r.commit(page, '2002-01-01T00:00:00Z');
   const mixed = (() => { fs.writeFileSync(path.join(r.dir, 'app.js'), '1'); r.git(['add', 'app.js']); return r.commit(page, soon); })();
   const book = r.commit('.delivery/reviews/a3-x.md', soon);
-  const written = ['feature-map.json', 'feature-map.md', 'plans/2026-01-01.json', 'waves.ndjson', 'operator/records/x.ndjson', 'owner-queue/q.ndjson', 'handoffs/x.md'].map((f) => [r.commit(`.delivery/${f}`, soon), /changes only the records of the work itself/]);
+  const written = ['feature-map.json', 'feature-map.md', 'plans/2026-01-01.json', 'waves.ndjson', 'operator/records/x.ndjson', 'owner-queue/q.ndjson', 'handoffs/x.md', 'goal.json', 'team/denylist.txt'].map((f) => [r.commit(`.delivery/${f}`, soon), /changes only the records of the work itself/]);
   r.git(['checkout', '-q', '-b', 'side']);
   const side = r.commit('.delivery/notes.md', soon);
   r.git(['checkout', '-q', 'main']);
   const good = r.commit(page, soon);
+  const team = r.commit('.delivery/team/team.json', soon);
   const early = evIdOf(h.run(1, 'pass', 'v1.4.2').out);
   const after = r.commit(page, later);
   const close = (commit, proof = early) => h.a3('delivery-lead', `close ${a3} --proof ${proof} --commit ${commit} --records '${r.dir}' ${SECTIONS}`);
@@ -607,6 +608,10 @@ test('an A3 closes on a commit of a project\'s records on main, later than the f
   assert.match(alone.out, /--records names where --commit is/);
   const done = close(good);
   assert.equal(done.code, 0, done.out);
+  const second = h.a3('reality-checker', `new --trigger andon:${G.readEvidence(h.root, ID)[0].id} --problem 'Files dropped in plain chat did not arrive: the import never saw the CSV.'`);
+  const again = /^(a3-[a-z0-9-]+):/.exec(second.out)[1];
+  const byTeam = h.a3('delivery-lead', `close ${again} --proof ${early} --commit ${team} --records '${r.dir}' ${SECTIONS}`);
+  assert.equal(byTeam.code, 0, byTeam.out);
   const closed = AN.a3s(h.root).find((x) => x.id === a3).closed;
   assert.equal(closed.commit, good);
   assert.equal(closed.records, path.basename(r.dir));

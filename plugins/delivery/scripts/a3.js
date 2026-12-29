@@ -117,7 +117,7 @@ function checkWasAtFault(root, f, proof) {
 }
 
 // What the plugin writes about the work itself: a commit of these alone changes nothing a check looks at
-const BOOKKEEPING = /(^|\/)\.delivery\/((andon|cache|evidence|handoffs|invocations|operator|owner-queue|plans|reviews|runs|usage|warnings|watchdog)\/|(feature-map\.(json|md)|waves\.ndjson)$)/;
+const BOOKKEEPING = /(^|\/)\.delivery\/((andon|cache|evidence|handoffs|invocations|operator|owner-queue|plans|reviews|runs|usage|warnings|watchdog)\/|(feature-map\.(json|md)|waves\.ndjson|goal\.json|team\/denylist\.txt)$)/;
 
 // A fix that is a commit of a project's own records: { sha, at, records } or { why, fix }. It is on that
 // repository's main branch, later than the failed row, and changes records only: a change of the product

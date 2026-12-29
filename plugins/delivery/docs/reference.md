@@ -1611,8 +1611,8 @@ asked to verify (R-22, R-23, R-24; D3).
   since (below), or `--commit <sha> [--records <project dir>]` names the fix in a project's own records,
   this project's or another's. That commit is on the repository's main branch (as last fetched), later
   than the failed row, changes only files under `.delivery/`, not only the records of the work itself
-  (evidence, reviews, stops, operator records, plans, handoffs, the owner queue, the feature map and
-  the like; an edit of `product-map.md` counts), and the criterion has passed after it; the close row and the record name
+  (evidence, reviews, stops, operator records, plans, handoffs, the owner queue, the feature map, the
+  goal, the denylist and the like; an edit of `product-map.md` counts), and the criterion has passed after it; the close row and the record name
   it. `close` refuses:
   - a section that is a placeholder (TBD, TODO, n/a, -), under eight words, or single letters only;
   - a fix bead that does not exist, is not linked to the failure (`fixes:` as above, or `a3: <id>`),
