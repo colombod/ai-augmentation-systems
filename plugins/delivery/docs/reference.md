@@ -1079,17 +1079,19 @@ is one knot, every change then reaches the same features. The map by capability 
   A proving tool that the product also loads, starts or names at run time names those users under 6 or 7, besides asking for
   the whole suite.
 
-  **How far to trust it.** These numbers are of an earlier version; this version is not yet measured. Measured on merges of two products that it was not tuned on, against a careful reading by hand:
+  **How far to trust it.** These numbers were read before the last two fixes of this version (an edit that only adds a name to a file's exports; names in the same file), which is not yet measured itself. Twenty merges of two products that it had not been tried on were read by hand, in two steps: first without the tool's answer, then judging every answer that only one of the two gave.
 
   | | This plugin | A second product | Both |
   | :-- | :-- | :-- | :-- |
-  | What a change altered, found | 20 of 20 | 14 of 15 | 34 of 35, about 97 in 100 |
-  | What it could break one step away, found | 43 of 55 | 16 of 18 | 59 of 73, about 4 in 5 |
-  | Named, and beyond what the reader found | 44 of 117, about 4 in 10 | 9 of 46, about 2 in 10 | 53 of 163 |
+  | Edited on purpose, named | 50 of 50 | 18 of 18 | 68 of 68 |
+  | Named as changed beyond those (only touched, or not changed) | 19 | 16 | 35 |
+  | Real ties one step away, named anywhere in the answer | 54 of 55 | 35 of 37 | 89 of 92, 28 of them under "Changed" |
+  | Names given one step away that are real | 36 of 84 | 25 of 51 | 61 of 135 |
 
-  In this plugin, one step away, it found 29 of 36 ties by a call, 5 of 8 by shared data, 6 of 8 in the same file and 3 of
-  3 through a service. So about one in five of what a change could break is not named, and an answer that names nothing
-  never means that nothing is affected. The command ends with these numbers.
+  So it misses little, and more than half of what it names one step away does not rest on the change. "Uses it, one step"
+  is a list to look at: tell nobody from it that something is affected, and no gate rests on it. Most of the names that
+  are not real come from code that is reached and behaves the same after the edit, which no rule can tell. An answer that
+  names nothing never means that nothing is affected. The command ends with these numbers.
 
   A diff is read with the list at its base, so that a change cannot take a file out of its own answer; what the change adds
   is read with the list at its head. The answer names both commits.

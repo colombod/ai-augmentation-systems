@@ -164,8 +164,9 @@ test('impact by capability: the certain, the possible and what was not seen, in 
   // it closes with what it never reads, how often it was right, and that an empty answer is no all-clear
   const [never, measured, nothing] = out.trimEnd().split('\n').slice(-3);
   assert.match(never, /never read: sessions, hooks and programs/);
-  assert.match(measured, /not tuned on.*34 of 35.*59 of 73.*44 of 117/);
-  assert.match(measured, /^\s*these numbers are of an earlier version; this version is not yet measured\./);
+  assert.match(measured, /all 68 capabilities.*of the 92 real ties one step away it named 89, 28 of them under "Changed".*of the 135 names it gave one step away 61 were real/);
+  assert.match(measured, /^\s*these numbers were read before the last two fixes of this version, which is not yet measured itself\./);
+  assert.match(measured, /a list to look at: tell nobody from it that something is affected/);
   assert.match(nothing, /names nothing never means that nothing is affected/);
   const r = json(fx.dir, ...args);
   assert.deepEqual(r.changed, [{ id: 'pay', name: 'You pay for a basket', files: ['shop/src/pay/pay.js'], functions: {}, unsure: [], tests: ['shop/test/pay.test.js'] }]);
