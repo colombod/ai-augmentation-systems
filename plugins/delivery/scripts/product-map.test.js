@@ -2115,3 +2115,57 @@ test('product map: a short answer recorded again in the place of the one an ask 
   run(w);
   assert.match(stands(w, 'Short').where, /cut, and not on your word/);
 });
+
+// ---- through the commands themselves ----
+
+const PLAN = require('./plan.js');
+const planBrief = async (w) => {
+  const r = await PLAN.main(['brief'], { who: { ...who(w), roleId: 'chief-of-staff', instance: 'chief-of-staff', actor: 'dev@pc/chief-of-staff' }, bd: w.bd, now: NOW, gh: () => '[]', building: { live: [], bd: () => ({ list: () => [] }), roster: () => ({}) } });
+  assert.equal(r.code, 0, r.out);
+  return askedLine(r.out.split('\n'));
+};
+
+test('product map: an ask that is only merged and taken out by hand is named by check, and counted in the brief as gone', async () => {
+  const w = asksWorld([ask('Lend to a friend', 'ex-a'), ask('Search by smell', 'ex-b')], [bare('ex-a'), bare('ex-b')]);
+  set(w, 'ex-a', { ...mergedAt('2026-10-15T06:00:00Z'), criteria: ['a customer lends one'] }, 'merged');
+  assert.equal(command(w, 'apply').code, 0);
+  pull(w);
+  assert.match(stands(w, 'Lend to a friend').where, /^merged/);
+  assert.doesNotMatch(command(w, 'check').out, /was taken out/);
+  const before = await planBrief(w);
+  assert.match(before, /^You asked, not working yet: 2\. /);
+  assert.doesNotMatch(before, /Gone from the page/);
+  drop(w, 'Lend to a friend');
+  // the next run of the tool changes nothing of it
+  for (let i = 0; i < 2; i++) {
+    const c = command(w, 'check');
+    assert.equal(c.code, 1);
+    assert.match(c.out, /ex-a Item ex-a: its row was taken out of "You asked, not working yet" with no proof that it works: put it back/);
+    assert.doesNotMatch(c.out, /ex-b Item ex-b: its row/);
+    assert.match(await planBrief(w), /^You asked, not working yet: 2\. .*Gone from the page with no proof: Item ex-a\./);
+    assert.equal(command(w, 'apply').code, 0);
+    pull(w);
+  }
+});
+
+test('product map: an ask that stands under what is planned too is named until it stands in one place, whatever apply does', () => {
+  const PLANNED = '\n## What is planned\n\n| Area | Feature | Where it stands |\n|---|---|---|\n| shelf | Lending | next | <!-- items: ex-a -->\n| shelf | Smells | next | <!-- items: ex-b -->\n';
+  const twice = (w, words) => new RegExp(`"${words}": it stands under what is planned too \\(line \\d+\\): leave it in one of the two`).test(command(w, 'check').out);
+  const w = asksWorld([ask('Lend to a friend', 'ex-a'), ask('Search by smell', 'ex-b')], [bare('ex-a'), bare('ex-b')]);
+  elsewhere(w, (t) => `${t}${PLANNED}`);
+  pull(w);
+  for (let i = 0; i < 3; i++) {
+    assert.deepEqual([command(w, 'check').code, twice(w, 'Lend to a friend'), twice(w, 'Search by smell')], [1, true, true], `after ${i} runs of apply`);
+    assert.equal(command(w, 'apply').code, 0);
+    pull(w);
+  }
+  for (const words of ['Lending', 'Smells', 'Lend to a friend', 'Search by smell']) assert.ok(cells(onMain(w), words), `${words} is where it was`);
+  // the copy under what is planned goes from one, the ask's own row from the other
+  drop(w, 'Lending');
+  assert.deepEqual([twice(w, 'Lend to a friend'), twice(w, 'Search by smell')], [false, true]);
+  drop(w, 'Search by smell');
+  const c = command(w, 'check').out;
+  assert.doesNotMatch(c, /it stands under what is planned too/);
+  // which is no way out for an ask
+  assert.match(c, /ex-b Item ex-b: its row was taken out/);
+});
