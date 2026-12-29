@@ -617,7 +617,7 @@ function run(argv, { at } = {}) {
 module.exports = { main };
 if (require.main === module) console.log(main(process.argv.slice(2)));
 `;
-  const user = (call) => `const till = require('./till.js');\nfunction use(id, x, l) {\n  ${call}\n}\nmodule.exports = { use };\n`;
+  const user = (call) => `const till = ${REQ}('./till.js');\nfunction use(id, x, l) {\n  ${call}\n}\nmodule.exports = { use };\n`;
   const go = (call, a, b, text = TILL) => { assert.ok(text.includes(a), a); const r = touch(repo({ ...FILES(), 'src/till.js': text, 'src/user.js': user(call), '.delivery/features.json': JSON.stringify({ capabilities: [{ id: 'till', name: 'T', anchors: ['src/till.js'] }, { id: 'user', name: 'U', anchors: ['src/user.js'] }], none: ['.delivery/**', 'elsewhere/**', 'shop/**'] }) }), { 'src/till.js': (t) => t.replace(a, b) }); assert.deepEqual(ids(r.changed), ['till']); return ids(r.restsOn).includes('user'); };
   const PAID = "return till.main(['state', id, 'paid', '--by', x]);"; const ADD = "const l1 = ['add', id];\n  l1.push('--by', x);\n  return till.main(l1);";
   for (const [what, call, a, b, want] of [
