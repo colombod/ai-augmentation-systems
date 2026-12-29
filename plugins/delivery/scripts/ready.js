@@ -318,19 +318,28 @@ function lookBackFindings(ctx, bead, who, store, { recording, verifyRecord }) {
   return findings;
 }
 
+// what a story file by itself lacks, before the register and the feature map are asked
+async function fileFindings(a, who, deps, cwd) {
+  const story = G.parseStory(fs.readFileSync(path.resolve(cwd, a.story), 'utf8'));
+  const s = a.initiative ? loadSurface(who.root, a.initiative) : { surfaces: [], missing: true, problems: [] };
+  const { surface } = G.storySurface(story, null, s.surfaces);
+  const judged = await judgeShippable(story, surface, who, deps).catch(() => null);
+  const findings = forSurface(G.readyFindings({ story, surfaces: s.surfaces, surfaceMissing: s.missing || s.problems.length > 0, judged }), { root: who.root, initiative: a.initiative, story });
+  return { story, findings };
+}
+
 async function main(argv, { cwd = process.cwd(), env = process.env, bd, now, verifyRecord, ask, who: given } = {}) {
   const a = parse(argv);
   const who = given || whoAmI({ cwd, env, project: a.project });
   if (!who.root) return { code: 2, out: 'ready.js: no project found; pass --project <root>' };
   const deps = { ask };
-  if (a.flags.has('sprint')) return runSprint(a, who, { cwd, bd, now, verifyRecord });
-  if (a.story) {
-    const story = G.parseStory(fs.readFileSync(path.resolve(cwd, a.story), 'utf8'));
-    const s = a.initiative ? loadSurface(who.root, a.initiative) : { surfaces: [], missing: true, problems: [] };
-    const { surface } = G.storySurface(story, null, s.surfaces);
-    const judged = await judgeShippable(story, surface, who, deps).catch(() => null);
-    const findings = forSurface(G.readyFindings({ story, surfaces: s.surfaces, surfaceMissing: s.missing || s.problems.length > 0, judged }), { root: who.root, initiative: a.initiative, story });
-    findings.push(...registerFindings(a, story, who, { bd, verifyRecord }));
+  // the steps of a sprint and of the assumptions stand on lines of their own here, so the list of capabilities can name them
+  const sub = a.flags.has('sprint') ? 'sprint' : null;
+  if (sub === 'sprint') return runSprint(a, who, { cwd, bd, now, verifyRecord });
+  const file = a.story ? await fileFindings(a, who, deps, cwd) : null;
+  const register = file && file.findings.push(...registerFindings(a, file.story, who, { bd, verifyRecord }));
+  if (file) {
+    const { story, findings } = file;
     // the feature map (blast radius from the feature's side, before code): reached features must be
     // decided (R-35); a fault in the map reads reach-not-computed
     const storyText = fs.readFileSync(path.resolve(cwd, a.story), 'utf8');
@@ -365,7 +374,7 @@ async function main(argv, { cwd = process.cwd(), env = process.env, bd, now, ver
     bead = { ...bead, metadata: { ...(bead.metadata || {}), before_check: early.permit } };
   }
   const asm = A.forStory(who.root, bead, { bd: store, team: who.team, verifyRecord, storyId: (bead.metadata || {}).story || String(inp.story.meta.id || '') });
-  findings.push(...asm.findings);
+  const assumed = findings.push(...asm.findings);
   // what the story does to the features it reaches: each decided before it is ready
   const sf = (bead.metadata || {}).story_file;
   let storyText = '';
@@ -383,16 +392,17 @@ async function main(argv, { cwd = process.cwd(), env = process.env, bd, now, ver
   const extra = impact.line ? { impact: impact.line } : {};
   // why it is worth doing now, asked once: at the first record of an open item, the step every item with a story passes
   const recording = record && !writerProblem(who);
-  if (CW.asked(bead)) {
+  const ctx = CW.asked(bead) ? whatExists(who, store) : null;
+  if (ctx) {
     const item = { ...bead, size: inp.story.meta.size };
-    const ctx = whatExists(who, store);
     const left = CW.lacks(item, ctx);
     if (left.length) {
       findings.push({ level: recording ? 'block' : 'warn', code: 'answers-missing', rule: 'R-41', detail: `${CW.lackText(left)}${ctx.unread}${recording ? '' : ' (--record refuses it)'}` });
       extra.run = cmdOf(who, CW.supply(id, left));
     } else extra.owner = CW.sentence(item, ctx);
-    findings.push(...lookBackFindings(ctx, bead, who, store, { recording, verifyRecord }));
   }
+  const lookBack = ctx && findings.push(...lookBackFindings(ctx, bead, who, store, { recording, verifyRecord }));
+  const write = (metadata) => store.update(id, { metadata: { ...metadata, ...assumptionStamp(asm, bead) } });
   if (record && !findings.some((f) => f.level === 'block')) {
     const wp = writerProblem(who);
     if (wp) return { code: 1, out: `ready.js: ${wp}` };
@@ -406,7 +416,6 @@ async function main(argv, { cwd = process.cwd(), env = process.env, bd, now, ver
       v = a.owner_record ? require('./lib/gate-context.js').ownerRecord(who.root, a.owner_record, verifyRecord, { about, citing: bead }) : null;
       if (!v || !v.ok) return { code: 1, out: !changed ? `ready.js: ${id} is not recorded: ${v.why}.\nCite a record of the owner's words about it, or none: ${cmdOf(who, `${id} --record`)}` : `ready.js: ${id}'s criteria changed since they were made ready (D1).\nRe-record with an owner record: ${cmdOf(who, `${id} --record --owner-record <dec-...>`)}${v ? ` (${v.why})` : ''}` };
     }
-    const stamp = assumptionStamp(asm, bead);
     const marks = [...inTables, ...(v ? [[a.owner_record, v]] : []), ...(early && early.from ? [[early.permit.record, early]] : [])]
       .reduce((b, [rid, verdict]) => (verdict.from ? { metadata: citedFrom(b, rid, verdict) } : b), bead);
     const cited = [...new Set([...(m.ready_cited || []), ...inTables.keys()])];
@@ -414,7 +423,7 @@ async function main(argv, { cwd = process.cwd(), env = process.env, bd, now, ver
     // record but moves ready_at, and must not make an old record read as newer than the pin
     const at = now || new Date().toISOString();
     const recordAt = v ? at : m.ready_record && (m.ready_record_at || m.ready_at);
-    store.update(id, { metadata: { ...m, ready_cited: cited, ...(marks === bead ? {} : marks.metadata), ready_hash: hash, ready_at: at, ...(a.owner_record ? { ready_record: a.owner_record } : {}), ...(recordAt ? { ready_record_at: recordAt } : {}), ...stamp } });
+    write({ ...m, ready_cited: cited, ...(marks === bead ? {} : marks.metadata), ready_hash: hash, ready_at: at, ...(a.owner_record ? { ready_record: a.owner_record } : {}), ...(recordAt ? { ready_record_at: recordAt } : {}) });
     // new agreed criteria need new evidence: an earlier verification no longer stands
     if (changed && (bead.labels || []).includes(G.STATE.verified)) store.update(id, { removeLabels: [G.STATE.verified] });
     // what is still wrong stays in the ledger; what was fixed is resolved
