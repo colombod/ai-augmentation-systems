@@ -785,6 +785,8 @@ test('a setting of a service takes its program away only where the program itsel
   // the program's own file reads it: who does, and no other part of that file
   for (const x of ['process.env.RATE', "process.env['RATE']", 'process.env?.RATE', 'process.env.RATE === 3']) assert.deepEqual(setIn(partOf(x), { own: 'show' }), ['own'], x);
   assert.deepEqual(setIn(partOf('1').replace('return 1;', 'const { X, RATE } = process.env;\n  return RATE;'), { own: 'show' }), ['own']);
+  // the part that reads it is nobody's: whose the program is, as nobody left to name is no answer
+  assert.deepEqual(setIn(partOf('process.env.RATE').replace('module.exports', 'function other() {\n  return 2;\n}\nmodule.exports'), { own: 'other' }), ['a', 'own']);
   // but the runtime reads some by itself, for all of the program
   assert.deepEqual(setIn(partOf('process.env.TZ'), { own: 'show', name: 'TZ' }), ['a', 'own']);
 });
