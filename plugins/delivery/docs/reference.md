@@ -1105,7 +1105,9 @@ is one knot, every change then reaches the same features. The map by capability 
 
   **How far to trust it.** Two readings by hand, each of twenty merges, ten of this plugin and ten of another product, by a
   reader who did not build it: first without the tool's answer, then judging what only one of the two named. The first was of
-  an earlier version, the second of this one.
+  an earlier version, the second of this one. The plugin's figures were read with its capability list as it stood before
+  0.65.127; the list has since given some capabilities a smaller part of the ready command, which moves a few names between
+  "Changed" and "Uses it, one step" and adds some to the second.
 
   | "Changed", both products | First reading | Second reading |
   | :-- | :-- | :-- |

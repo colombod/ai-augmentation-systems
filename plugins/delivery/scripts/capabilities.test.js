@@ -164,7 +164,7 @@ test('impact by capability: the certain, the possible and what was not seen, in 
   // it closes with what it never reads, how often it was right, and that an empty answer is no all-clear
   const [never, measured, nothing] = out.trimEnd().split('\n').slice(-3);
   assert.match(never, /never read: sessions, hooks and programs/);
-  assert.match(measured, /68 of 68, then 64 of 64.*33 of 103, then 16 of 80.*2 of the 103 were not changed.*62 of 65 real ties were found and 49 of 96 names were real.*15 of 17 and 7 of 21/);
+  assert.match(measured, /68 of 68, then 64 of 64.*33 of 103, then 16 of 80.*2 of the 103 were not changed.*62 of 65 real ties were found and 49 of 96 names were real.*15 of 17 and 7 of 21.*read with its capability list as it stood before 0\.65\.127/);
   assert.doesNotMatch(measured, /not yet measured/);
   assert.match(measured, /a list to look at: tell nobody from it that something is affected/);
   assert.match(nothing, /names nothing never means that nothing is affected/);
