@@ -1126,6 +1126,11 @@ is one knot, every change then reaches the same features. The map by capability 
   | Names only edited, with no difference in what they do | 33 of 103 | 16 of 80 |
   | Names not changed | 2 of 103 | 0 of 80 |
 
+  One known limit of "Changed": a capability changed only through a function that no capability claims stands under
+  "Uses it, one step", not under "Changed". Read by hand on sixty merges of the two products, thirty of each:
+  ten such capabilities on three merges, none left out of the answer. Counting them as changed was measured and
+  refused: it would have named nineteen capabilities wrongly on one merge.
+
   | "Uses it, one step", second reading | This plugin | The other product |
   | :-- | :-- | :-- |
   | Real ties found, anywhere in the answer | 62 of 65 | 15 of 17 |
