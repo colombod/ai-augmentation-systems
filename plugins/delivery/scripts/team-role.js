@@ -212,7 +212,7 @@ const countArg = (count) => (Number.isInteger(Number(count)) && Number(count) >=
 function capProblem(team, n) {
   const cap = capOf(team);
   if (cap === undefined || n <= cap) return null;
-  return refuse('builders_cap', `${n} builders is above builders_cap ${cap}; the owner raises it: team-role.js set-cap builders ${n} --record <dec-id>`);
+  return refuse('builders_cap', `${n} builders is above builders_cap ${cap}; the owner raises it: team-role.js set-cap builders ${n} --record <dec-id>; ${raiseNeeds(n)}`);
 }
 
 function addRole(projectRoot, rawId, { host, model, count, brief, instance, dryRun, clone = false, recordRoot } = {}) {
@@ -409,7 +409,8 @@ function setBuilderCount(projectRoot, id, rawCount, { team, hosts, roles, host, 
 
 
 // Why `record` cannot raise the cap, or null: it must verify, stand, and be the owner's own decision.
-function capRecordProblem(root, record, verifyRecord, n, raises) {
+// `lowered` is when the cap was last lowered (budget.builders_cap_lowered): a Yes said before then is spent.
+function capRecordProblem(root, record, verifyRecord, n, raises, lowered, heard = () => {}) {
   if (!/^dec-/.test(String(record || ''))) return 'the cap changes only on an owner decision record: --record <dec-id>';
   const verify = verifyRecord || require('./lib/operator-records.js').verifyRecord;
   let v = null; // what this project's own store says
@@ -424,20 +425,27 @@ function capRecordProblem(root, record, verifyRecord, n, raises) {
   // takes the owner's Yes in a question box to capQuestion(n) and nothing else: typed words are never read for
   // one, since a refusal or a remark can name a number too. A lowering adds nothing, so their words about the
   // builders are enough.
+  heard(Math.max(0, ...owner.inputs.map((i) => Date.parse(i.ts) || 0)));
   const labels = (owner.head.scope && owner.head.scope.labels) || [];
   const numbers = labels.filter((l) => /^budget:builders_cap=/.test(l)).map((l) => l.slice(l.indexOf('=') + 1));
   if (numbers.length && !numbers.includes(String(n))) return `${record} is scoped to ${numbers.join(', ')} builders, not ${n}`;
-  if (saidYes(owner, owner.home || root, n)) return null;
-  if (raises) return `${record} does not raise the cap to ${n}: only the owner's Yes in a question box to the logged question "${capQuestion(n)}" does (\`operator.js ask --text "${capQuestion(n)}" --asker chief-of-staff --options "Yes|No" --approves Yes\`, then record the Yes with --answers)`;
+  const yes = saidYes(owner, owner.home || root, n);
+  const spent = raises && yes && lowered && !(Date.parse(yes.ts) > Date.parse(lowered));
+  if (spent) return `${record} does not raise the cap to ${n}: the cap was lowered since that Yes, so put the question to them again (\`${askCommand(n)}\`)`;
+  if (yes) return null;
+  if (raises) return `${record} does not raise the cap to ${n}: only the owner's Yes in a question box to the logged question "${capQuestion(n)}" does (\`${askCommand(n)}\`, then record the Yes with --answers)`;
   return /\bbuilders?\b/i.test(owner.quote) ? null : `${record} is not about the builders (the owner's quoted words do not name builders)`;
 }
 
 const capQuestion = (n) => `Do you want the team to run up to ${n} builders?`;
+const askCommand = (n) => `operator.js ask --text "${capQuestion(n)}" --asker chief-of-staff --options "Yes|No" --approves Yes`;
+// what every message that sends someone to set-cap for a raise has to say
+const raiseNeeds = (n) => `a raise needs the owner's Yes in a question box to the logged question "${capQuestion(n)}"`;
 
-// Whether the record is the owner's Yes, tapped in a question box, to capQuestion(n) and nothing else
+// The record's input that is the owner's Yes, tapped in a question box, to capQuestion(n) and nothing else, or undefined
 function saidYes(owner, store, n) {
   const text = capQuestion(n);
-  return owner.inputs.some((input) => {
+  return owner.inputs.find((input) => {
     if (!input.asked) return false;
     const C = require('./lib/confirmation.js');
     const c = C.check(store, input);
@@ -454,10 +462,16 @@ function setCap(projectRoot, what, rawN, { record, verifyRecord, recordRoot, dry
   const n = countArg(rawN);
   if (n === null) return { code: 1, out: `team-role: the cap must be a whole number from 1, not ${rawN}` };
   const { team, hosts } = readTeam(projectRoot);
-  const why = capRecordProblem(recordRoot || projectRoot, record, verifyRecord, n, n > (capOf(team) ?? Infinity));
+  const raises = n > (capOf(team) ?? Infinity);
+  let said = null; // when the owner gave the words the record rests on
+  const why = capRecordProblem(recordRoot || projectRoot, record, verifyRecord, n, raises, (team.budget || {}).builders_cap_lowered, (at) => { said = at; });
   if (why) return { code: 1, out: `team-role: builders_cap stays as it is: ${why}` };
   if (capOf(team) === n) return { code: 1, out: `team-role: builders_cap is already ${n}` };
-  return writeTeam(projectRoot, { ...team, budget: { ...(team.budget || {}), builders_cap: n } }, hosts,
+  const budget = { ...(team.budget || {}), builders_cap: n };
+  // a lowering spends every Yes said before it, also one said after the words it rests on, so an older record lowers
+  // as finally as a new one. `said` counts too, where the host that heard the owner runs ahead of this one
+  if (!raises) budget.builders_cap_lowered = new Date(Math.max(Date.now(), said || 0, Date.parse(budget.builders_cap_lowered) || 0)).toISOString();
+  return writeTeam(projectRoot, { ...team, budget }, hosts,
     { line: `set builders_cap to ${n} under ${record}`, subject: `team: builders_cap ${n} under ${record}`, branch: `builders-cap-${n}`, dryRun, clone });
 }
 
@@ -580,7 +594,7 @@ function setTestedDocs(projectRoot, pattern, { like, dryRun, clone = false, dire
 const lockedFn = (fn) => (projectRoot, ...args) => locked(projectRoot, () => fn(projectRoot, ...args));
 module.exports = {
   addRole: lockedFn(addRole), setCap: lockedFn(setCap), setNamedTests, setDeploy: lockedFn(setDeploy), setTestedDocs: lockedFn(setTestedDocs), setTestCommand, changeInstance: lockedFn(changeInstance), removeInstance: lockedFn(removeInstance), hostVerb: lockedFn(hostVerb),
-  shippedRole, writeRoot, roleDirOf, HOST_FIELDS,
+  shippedRole, writeRoot, roleDirOf, HOST_FIELDS, raiseNeeds,
 };
 
 // set-named-tests and set-test-command take these flags and nothing else, each with its value; only --files more than once

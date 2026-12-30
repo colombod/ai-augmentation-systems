@@ -132,7 +132,7 @@ accounts for, when that is not the folder that holds `.delivery/`.
 Reading it: a **possible** one is a question, not a finding. Read the named line and say whether the change alters what
 that code relies on; many will not. **Shares data** is a weaker sign than a use, and **in the same file** is none: tell nobody from it that something is affected. It is one step,
 by function where that can be told, else by the whole file. Two readings by
-hand, twenty merges each: "Changed" named every capability changed on purpose (68 of 68, then 64 of 64), and some that were
+hand, twenty merges each: "Changed" named every capability changed on purpose (68 of 68, then 64 of 64), with one known limit: a capability changed only through a function that no capability claims stands under "Uses it, one step", not under "Changed" (read by hand on sixty merges: ten capabilities on three merges, none left out of the answer). It also names some that were
 only edited, with no difference in what they do. "Uses it, one step", on this version: for the delivery plugin 62 of 65 real
 ties found and 49 of 96 names real, for another product 15 of 17 and 7 of 21. The plugin's figures were read with its capability list as it stood before 0.65.127; the list has since given some capabilities a smaller part of the ready command, which moves a few names between "Changed" and "Uses it, one step" and adds some to the second. It is a list to look at, not a finding. So never say that nothing is affected because it names nothing. "At least" before the count means that some changed file
 belongs to nobody. A line of **widely shared data** is no tie and no all-clear: check whether the change alters what that data holds.

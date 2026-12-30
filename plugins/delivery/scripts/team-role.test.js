@@ -162,7 +162,7 @@ test('team-role add builder --count: refuses above builders_cap, naming it, and 
   const over = cli(p.root, 'add', 'builder', '--count', '4');
   assert.equal(over.status, 1);
   assert.match(over.stderr, /4 builders is above builders_cap 3/);
-  assert.match(over.stderr, /set-cap builders 4 --record <dec-id>/);
+  assert.match(over.stderr, /set-cap builders 4 --record <dec-id>; a raise needs the owner's Yes in a question box to the logged question "Do you want the team to run up to 4 builders\?"/);
   for (const bad of ['0', '-1', '2.5', 'two', '']) {
     const r = cli(p.root, 'add', 'builder', '--count', bad);
     assert.equal(r.status, 1, `--count ${JSON.stringify(bad)}`);
@@ -343,6 +343,74 @@ test('team-role set-cap builders: the owner\'s Yes to the logged question raises
   const r = set('7', yes);
   assert.equal(r.status, 0, r.stderr);
   assert.equal(p.team().budget.builders_cap, 7);
+});
+
+test('team-role set-cap builders: a lowering spends every Yes said before it, and a new Yes raises again', () => {
+  const made = capProject((g) => {
+    const old = answered(g, upTo(5), 'Yes');
+    return { old, down: g.decide(g.say('Run two builders.'), 'Run two builders.'), again: () => answered(g, upTo(5), 'Yes') };
+  });
+  const p = made.p;
+  const { old, down, again } = p.extra;
+  const set = (n, id) => cli(p.root, 'set-cap', 'builders', n, '--record', id);
+  assert.equal(set('5', old).status, 0);
+  assert.equal(set('2', down).status, 0);
+  for (const id of [old, made.five]) {
+    const r = set('5', id);
+    assert.equal(r.status, 1, r.stdout);
+    assert.match(r.stderr, /does not raise the cap to 5: the cap was lowered since that Yes/);
+    assert.equal(p.team().budget.builders_cap, 2);
+  }
+  const later = set('5', again());
+  assert.equal(later.status, 0, later.stderr);
+  assert.equal(p.team().budget.builders_cap, 5);
+});
+
+// times set here, not by the fixture: the words a lowering rests on may be older than the Yes it has to spend
+test('team-role set-cap builders: lowering on older words spends a later Yes too, and the time never goes back', () => {
+  const C = require('./lib/confirmation.js');
+  const p = project();
+  const HOUR = 3600e3;
+  const ago = (h) => new Date(Date.now() - h * HOUR).toISOString();
+  const record = (quote, input) => () => ({ ok: true, notes: [], chain: [{ kind: 'decision', quote }, { kind: 'input', source: 'human', ...input }] });
+  const yes = record('Yes', { text: 'Yes', asked: 'box', ts: ago(2) });
+  const lower = record('run two builders', { text: 'run two builders', ts: ago(3) });
+  const set = (n, verifyRecord) => setCap(p.root, 'builders', n, { record: 'dec-x-1', verifyRecord });
+  const lowered = () => Date.parse(p.team().budget.builders_cap_lowered);
+  const { check, fieldsOf } = C;
+  try {
+    C.check = () => ({ verdict: 'verified', major: 1, question: upTo(5) });
+    C.fieldsOf = () => ({ multiSelect: false, choices: ['Yes', 'No'], answer: 'Yes' });
+    assert.equal(set('5', yes).code, 0);
+    assert.equal(set('2', lower).code, 0);
+    const again = set('5', yes);
+    assert.equal(again.code, 1, again.out);
+    assert.match(again.out, /the cap was lowered since that Yes/);
+    const ahead = new Date(Date.now() + HOUR).toISOString();
+    rewrite(p, (t) => ({ ...t, budget: { ...t.budget, builders_cap: 4, builders_cap_lowered: ahead } }));
+    const second = set('2', lower);
+    assert.equal(second.code, 0, second.out);
+    assert.equal(lowered(), Date.parse(ahead));
+  } finally { Object.assign(C, { check, fieldsOf }); }
+});
+
+// a Yes is the owner's only as a box of one choice, between Yes and No, with nothing typed in its place
+test('team-role set-cap builders: a Yes from a box of several choices, with other options or with other words does not raise', () => {
+  const C = require('./lib/confirmation.js');
+  const p = project();
+  const question = upTo(5);
+  const box = { multiSelect: false, choices: ['Yes', 'No'], answer: 'Yes' };
+  const cases = [[box, 'Yes', 0], [{ ...box, multiSelect: true }, 'Yes', 1], [{ ...box, choices: ['Yes', 'No', 'Later'] }, 'Yes', 1], [box, 'Yes, but only three builders', 1]];
+  const { check, fieldsOf } = C;
+  try {
+    C.check = () => ({ verdict: 'verified', major: 1, question });
+    for (const [fields, text, code] of cases) {
+      C.fieldsOf = () => fields;
+      const verifyRecord = () => ({ ok: true, notes: [], chain: [{ kind: 'decision', quote: 'Yes' }, { kind: 'input', source: 'human', text, asked: 'box', ts: new Date().toISOString() }] });
+      const r = setCap(p.root, 'builders', '5', { record: 'dec-x-1', verifyRecord, dryRun: true });
+      assert.equal(r.code, code, `${JSON.stringify(fields)} ${text}: ${r.out}`);
+    }
+  } finally { Object.assign(C, { check, fieldsOf }); }
 });
 
 // the statement is what the recording agent wrote, and the unquoted words say anything: neither counts
