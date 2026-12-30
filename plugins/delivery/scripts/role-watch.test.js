@@ -743,3 +743,12 @@ test('459t.85: read then pass: the open pull requests and their owners come from
   assert.equal(typeof f.passes, 'function');
   assert.ok(f.pause);
 });
+
+test('459t.137: an item that records its merge with no state label is the manager\'s to deploy, and its holder is not restarted for it', () => {
+  const beads = [{ id: 'ex-shipped', status: 'in_progress', assignee: 'dev@pc/builder-1', labels: [], metadata: { merged_pr: '1', merged_at: '2026-11-02T14:00:00Z' }, updated_at: '2026-11-02T14:00:00Z', created_at: '2026-11-02T09:00:00Z' }];
+  const res = RW.pass(facts({ now: '2026-11-02T23:30:00Z', beads, prs: [] }));
+  assert.deepEqual(res.own.map((o) => o.line), ['ex-shipped is merged: deploy it and record it']);
+  const b1 = of(res, 'builder-1');
+  assert.deepEqual(b1.onDm, ['ex-shipped']);
+  assert.equal(b1.action.kind, 'note-block');
+});

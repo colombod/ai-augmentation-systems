@@ -513,7 +513,7 @@ function stalls({ beads = [], ready = [], now, idleMinutes = 30, stallHours = 2,
   // continue, and waking it every two hours spent its whole daily wake budget (dlv-2et). Such a story
   // goes to the Delivery Manager, keyed on the bead alone so the builder's own activity cannot renew
   // it: the key holds still, so its retries back off (1 h, 2 h, 4 h) like every stall's. Verified or cut stories stay with their holder: closing them is its job.
-  const waitingEvidence = (b) => ['merged', 'deployed'].includes(G.stateOf(b));
+  const waitingEvidence = (b) => ['merged', 'deployed'].includes(G.viewState(b));
   // a deployed item with no criteria: no reality check of it can be planned, so none is asked for. The Product
   // Manager, who writes criteria, is told instead, once a day while it lasts (plan()).
   const pm = (() => { try { const i = require('./manifest.js').expandInstances(team).find((x) => x.role.id === 'product-manager' && !x.role.retired); return i ? i.instance : dm; } catch (err) { return dm; } })();
@@ -682,7 +682,7 @@ function stalls({ beads = [], ready = [], now, idleMinutes = 30, stallHours = 2,
     const last = Math.max(ms(b.updated_at), ms(b.created_at));
     const minutes = (t - last) / 60000;
     if (!(minutes > stallHours * 60)) continue;
-    const st = G.stateOf(b);
+    const st = G.viewState(b);
     if (openGroup(b)) continue;
     if (st === 'deployed' && uncheckable(b)) { noCriteria(b); continue; }
     out.push({ kind: 'quiet', key: `evidence:${b.id}:${Number.isFinite(last) ? new Date(last).toISOString() : 'never'}`, bead: b.id, target: dm, due: true,

@@ -53,7 +53,7 @@ function pass({ now, dm = 'delivery-lead', staffing = 'staffing', chief = 'chief
   // work written as blocked, or named by an open owner step, is neither offered nor counted as a builder's next
   const stepped = new Set(openSteps.map((x) => x && x.bead).filter(Boolean));
   const blocked = (b) => stepped.has(b.id) || Boolean(require('./idle.js').blockerOf(byId.get(b.id) || b));
-  const shipped = (b) => ['merged', 'deployed'].includes(G.stateOf(b));
+  const shipped = (b) => ['merged', 'deployed'].includes(G.viewState(b));
   const openPrOf = (id) => prs.find((p) => p.state !== 'merged' && (p.beads || []).includes(id)) || null;
 
   // ---- 1. the Delivery Manager's own waiting work ----
@@ -67,7 +67,7 @@ function pass({ now, dm = 'delivery-lead', staffing = 'staffing', chief = 'chief
   for (const m of messages.filter((x) => x && (x.to === dm || retired[x.to] === dm) && x.entries && x.entries.length)) own.push({ kind: 'message', ref: m.to, line: `${m.entries.length} message${m.entries.length > 1 ? 's' : ''} waiting for ${m.to === dm ? 'you' : `${m.to}, which is retired: you answer for it`}; read and act on them` });
   for (const r of reds.filter((x) => !x.owner)) own.push({ kind: 'red', ref: `PR ${r.pr}`, line: `PR ${r.pr} (branch "${r.branch}") ${require('./red-prs.js').how(r)} and no role that could mend it has it: hand it to a role, close it or settle why the check fails` });
   for (const p of prs.filter((x) => PR_DM[x.state])) own.push({ kind: 'pr', ref: `PR ${p.pr}`, line: `PR ${p.pr} (${(p.beads || []).join(', ') || 'no bead'}) is ${p.state}${p.held ? ` and held, not to be merged: ${p.held}. Send that check to the role that runs it` : `: ${PR_DM[p.state]}`}` });
-  for (const b of beads.filter((x) => x && x.status === 'in_progress' && shipped(x) && !blocked(x)).filter((x) => !own.some((o) => o.ref === x.id))) own.push({ kind: 'evidence', ref: b.id, line: `${b.id} is ${G.stateOf(b)}: ${G.stateOf(b) === 'merged' ? groupLine(b.id) || 'deploy it and record it' : asks(b.id, 'dispatch its reality check or record its evidence')}` });
+  for (const b of beads.filter((x) => x && x.status === 'in_progress' && shipped(x) && !blocked(x)).filter((x) => !own.some((o) => o.ref === x.id))) own.push({ kind: 'evidence', ref: b.id, line: `${b.id} is ${G.viewState(b)}: ${G.viewState(b) === 'merged' ? groupLine(b.id) || 'deploy it and record it' : asks(b.id, 'dispatch its reality check or record its evidence')}` });
 
   // ---- 2. every role instance holding in-progress work ----
   const holding = new Map();

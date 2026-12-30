@@ -119,16 +119,14 @@ function readProduct(root, deps = {}) {
   out.prefix = team.prefix || null;
   out.repo = team.product_github || null;
 
-  // beads: every bead not closed, and the stories in a shipping state, open or closed
+  // beads: every bead not closed, and those in a shipping state by label or by their own record, open or closed
   let beads = null;
   let shipping = null;
   let bd = null;
   try {
     bd = (deps.bdFor || defaultBdFor)(abs, team);
     beads = bd.list({}) || [];
-    const seen = new Map();
-    for (const label of [G.STATE.merged, G.STATE.deployed]) for (const b of bd.list({ label, all: true }) || []) seen.set(b.id, b);
-    shipping = [...seen.values()];
+    shipping = (bd.list({ all: true }) || []).filter((b) => G.viewState(b));
   } catch (err) { miss('bd', 'open work, merged not installed, installed not checked, blockers', err); }
 
   if (beads) {
@@ -173,7 +171,7 @@ function readProduct(root, deps = {}) {
     const unchecked = [];
     for (const b of shipping.sort((x, y) => byStr(x.id, y.id))) {
       const m = b.metadata || {};
-      const state = G.stateOf(b);
+      const state = G.viewState(b);
       // the story's latest merge, judged against the install, whatever was deployed before it
       const pr = prNumber(m.merged_pr);
       let merge = null;

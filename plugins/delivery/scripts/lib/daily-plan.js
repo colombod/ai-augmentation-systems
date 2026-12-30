@@ -420,7 +420,7 @@ function items(f) {
 // the state of each story and fix on the record; fixes are tracked since the briefing first said what
 // shipped (a plan row without them names no fix, so none counts as shipped against it)
 function snapshot(stories, fixes = []) {
-  return Object.fromEntries([...stories, ...fixes].map((b) => [b.id, G.stateOf(b) || (b.status === 'closed' ? 'closed' : 'open')]));
+  return Object.fromEntries([...stories, ...fixes].map((b) => [b.id, G.viewState(b) || (b.status === 'closed' ? 'closed' : 'open')]));
 }
 
 // ---- the append-only record ----
@@ -449,7 +449,7 @@ function previous(root, date) {
 function record(root, f, { by, now } = {}) {
   const at = now || new Date().toISOString();
   const page = f.page && pageNow(f.page, previous(root, today(at))).map((r) => ({ state: r.state, items: r.items }));
-  return append(root, today(at), { type: 'plan', at, by: by || null, items: items(f), states: snapshot(f.stories, f.fixes), tracks: ['story', 'fix'], ...(page ? { page } : {}), ...asksKept(root, f, at) });
+  return append(root, today(at), { type: 'plan', at, by: by || null, items: items(f), states: snapshot(f.stories, f.fixes), tracks: ['story', 'fix', 'record'], ...(page ? { page } : {}), ...asksKept(root, f, at) });
 }
 
 // ---- routing: which plan items a message carries, and to whom ----
@@ -535,17 +535,23 @@ function shipped(f, prev) {
   const before = (prev && prev.states) || {};
   // a plan row from before fixes were tracked names none, so no fix counts as shipped against it
   const fixesTracked = !prev || (prev.tracks || []).includes('fix');
+  // a row from before the records counted called an item with its label off open: that is not news now
+  const labelled = Boolean(prev) && !(prev.tracks || []).includes('record');
+  // (a merge or deploy recorded after that row is news all the same)
+  const newSince = (b) => ['merged_at', 'deployed_at'].some((k) => Date.parse((b.metadata || {})[k]) > Date.parse(prev.at));
+  const known = (b) => labelled && !G.stateOf(b) && b.id in before && !newSince(b);
   const out = [];
   for (const b of f.stories) {
-    const now = RANK[G.stateOf(b) || 'open'];
+    if (known(b)) continue;
+    const now = RANK[G.viewState(b) || 'open'];
     const was = RANK[before[b.id] || 'open'] || 0;
     // checked only by the done gate's own verdict on the evidence (B1); otherwise it is at most live
     const reached = now === 3 && !f.checked(b) ? Math.min(now, 2) : now;
     if (now >= 1 && was < reached) out.push({ id: b.id, title: named(b) || f.titles.get(String((b.metadata || {}).story || '')) || plainTitle(b.title), now, was, reached });
   }
   for (const b of f.fixes || []) {
-    if (!fixesTracked && !(b.id in before)) continue;
-    const now = RANK[G.stateOf(b) || 'open'];
+    if (known(b) || (!fixesTracked && !(b.id in before))) continue;
+    const now = RANK[G.viewState(b) || 'open'];
     const was = RANK[before[b.id] || 'open'] || 0;
     if (now >= 1 && was < now) out.push({ id: b.id, title: named(b) || plainTitle(b.title), now, was, reached: now });
   }

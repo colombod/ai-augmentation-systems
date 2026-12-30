@@ -1290,7 +1290,7 @@ test('product map: a row stands as a whole, with what is proven on which item an
   live(w, 'ex-c.1', '2026-10-15', ['one', 'two']); pass(w, 'ex-c.1', 2);
   verify(w, 'ex-c.2');
   run(w);
-  assert.equal(stands(w, 'Guides').where, 'in part; put off by the team. Item a: criterion 1 passed, criterion 3 passed only in a test run, criterion 2 has no pass; item a.1: live, criterion 1 passed only in a test run; item a.2: put off by the team, names nothing to check it by');
+  assert.equal(stands(w, 'Guides').where, 'in part; put off by the team. Item a: live, criterion 1 passed, criterion 3 passed only in a test run, criterion 2 has no pass; item a.1: live, criterion 1 passed only in a test run; item a.2: put off by the team, names nothing to check it by');
   assert.equal(stands(w, 'Comes back').where, 'in part. Item b: started, none of its 2 criteria has a pass; item b.1: live, criterion 1 passed');
   assert.equal(stands(w, 'One front').where, 'in part; closed, and not all of it proven. Item c: names nothing to check it by, under it c.3 not started; item c.1: live, criterion 2 passed, criterion 1 has no pass, under it c.1.9 not started; item c.2: live, closed, criterion 1 passed');
   assert.match(askedLine(briefing(w)), /Guides \(asked 12 days ago, in part, put off by the team\)/, 'the briefing leaves the reason to the page');
@@ -1993,4 +1993,215 @@ test('product map: a product with no plugin install on this machine reads its wa
   fs.writeFileSync(path.join(env.CLAUDE_CONFIG_DIR, 'plugins', 'known_marketplaces.json'), JSON.stringify({ market: { source: { source: 'github', repo: 'someone/else' } } }));
   assert.equal(run(w, { env }).changed, undefined, 'nothing to write');
   assert.deepEqual(proofs(), said);
+});
+
+test('product map: state labels taken off items that record their merge and deploy change nothing a view says', () => {
+  const read = (off) => {
+    const w = asksWorld([ask('Lend to a friend', 'ex-a'), ask('Scan a spine', 'ex-b, ex-c'), ask('Sort by colour', 'ex-d, ex-h')],
+      [storyBead({ id: 'ex-a', metadata: { story_file: undefined } }), bare('ex-b'), bare('ex-c'), bare('ex-d'), bare('ex-d.1'), bare('ex-e'), bare('ex-f'), bare('ex-g'), bare('ex-h'), bare('ex-h.1')],
+      row('Import a collection', 'planned', '', '', 'ex-e; cap=import'));
+    // a planned row whose item is built moves up, and an asked item says where the work under it stands
+    elsewhere(w, (t) => t.replace('| How far |', '| Where it stands |').replace('| after ex-planned | F9 |', '| after ex-planned | F9 | <!-- items: ex-g -->'));
+    pull(w);
+    live(w, 'ex-g'); live(w, 'ex-h.1');
+    live(w, 'ex-a'); pass(w, 'ex-a', 1);
+    live(w, 'ex-b'); set(w, 'ex-c', mergedAt('2026-10-15T06:00:00Z'), 'merged');
+    set(w, 'ex-d.1', mergedAt('2026-10-15T06:00:00Z'), 'merged');
+    set(w, 'ex-e', mergedAt('2026-10-15T06:00:00Z'), 'merged');
+    live(w, 'ex-f');
+    if (off) for (const id of ['ex-a', 'ex-b', 'ex-c', 'ex-d.1', 'ex-e', 'ex-f', 'ex-g', 'ex-h.1']) unlabel(w, id, 'merged', 'deployed');
+    assert.equal(run(w).ok, true);
+    return { page: onMain(w), unnamed: M.look(w.root, { bd: w.bd, team: w.team, now: NOW }).named.unnamed, briefing: briefing(w, { states: {}, tracks: ['story', 'fix', 'record'] }) };
+  };
+  const labelled = read(false);
+  assert.deepEqual(labelled.unnamed.map((x) => x.id), ['ex-d.1', 'ex-f', 'ex-h.1']);
+  assert.match(labelled.page, /under it h\.1 live/);
+  assert.doesNotMatch(labelled.page.split('## Later')[1], /Lend a title/, 'the built planned row moved up');
+  assert.deepEqual(read(true), labelled);
+});
+
+test('product map: the briefing does not call new what an older plan row held as open only for its missing label', () => {
+  const w = asksWorld([ask('Lend to a friend', 'ex-a')], [storyBead({ id: 'ex-a', metadata: { story_file: undefined } })]);
+  live(w, 'ex-a'); unlabel(w, 'ex-a', 'merged', 'deployed');
+  const after = (prev) => briefing(w, prev).join('\n');
+  assert.match(after({ states: { 'ex-a': 'open' }, tracks: ['story', 'fix'] }), /nothing new merged, live or checked/i);
+  assert.doesNotMatch(after({ states: { 'ex-a': 'open' }, tracks: ['story', 'fix', 'record'] }), /nothing new merged, live or checked/i);
+  // recorded after that row was written: news, whatever the row called it
+  assert.doesNotMatch(after({ at: '2026-10-14T00:00:00Z', states: { 'ex-a': 'open' }, tracks: ['story', 'fix'] }), /nothing new merged, live or checked/i);
+  assert.match(after({ at: '2026-10-16T00:00:00Z', states: { 'ex-a': 'open' }, tracks: ['story', 'fix'] }), /nothing new merged, live or checked/i);
+});
+
+// ---- the records of the project whose Chief of Staff serves this one ----
+
+// a project served by another, with that one's own records, verified as anywhere: said(quote, items) records the owner's words there
+function served(asks, beads) {
+  const R = require('./lib/operator-records.js');
+  const { goalProject, COS } = require('./testing/goal-fixture.js');
+  const home = goalProject({ git: true });
+  const edit = (root, change) => { const file = path.join(root, '.delivery', 'team', 'team.json'); const team = JSON.parse(fs.readFileSync(file, 'utf8')); change(team); fs.writeFileSync(file, JSON.stringify(team)); git(root, 'add', '--', '.delivery/team'); git(root, 'commit', '-q', '-m', 'team'); };
+  edit(home.root, (t) => Object.assign(t, { project: 'house', prefix: 'house' }));
+  const said = (quote, items, supersedes) => R.recordDecision({ projectRoot: home.root, supersedes, cite: home.say(quote), quote, statement: 'lending', scope: { beads: items, labels: [], initiatives: [] }, by: COS }).id;
+  const make = () => {
+    const w = world1(beads, asks(said));
+    w.words = undefined;
+    edit(w.root, (t) => Object.assign(t.roles.find((r) => r.id === 'chief-of-staff'), { retired: true, served_by: home.root }));
+    git(w.root, 'push', '-q');
+    return w;
+  };
+  return { home, said, R, w: make() };
+}
+
+test('product map: a record of the serving project about another item counts for an ask whose own item holds its quote word for word', () => {
+  const { w } = served((said) => { const id = said(LEND, ['house-7']); return [ask('One', `ex-a; src=${id}; later=${id}`), ask('Cut', `ex-b; src=${id}; dropped=${said('leave the lending out of it for good now', ['house-7'])}`)]; },
+    [bare('ex-a', { description: `Asked: "${LEND}"` }), bare('ex-b', { description: `Asked: "${LEND}", then: leave the lending out of it for good now` })]);
+  assert.equal(run(w).ok, true);
+  const c = command(w, 'check').out;
+  assert.match(c, /"One": (dec-\S+) counts by its words, which ex-a holds; it was recorded for house-7\./);
+  assert.doesNotMatch(c, /"One": its source|"One": \S+ is no word/);
+  assert.match(stands(w, 'One').where, /^not started; put off by you, on your word of \d{4}-\d\d-\d\d \(dec-/);
+  // taking an ask back still needs a record that names the item
+  assert.match(c, /"Cut": \S+ does not take it back \(.*is not about ex-b/);
+  assert.equal(stands(w, 'Cut').where, 'not started');
+});
+
+test('product map: a record of the serving project whose quote the ask\'s own item has with another word is named', () => {
+  const { w } = served((said) => [ask('One', `ex-a; src=${said(LEND, ['house-7'])}`), ask('Short', `ex-b; src=${said('lend a title to a friend', ['house-7'])}`), ask('Same', `ex-c; src=${said(LEND, ['house-7'])}`)],
+    [bare('ex-a', { description: `Asked: "${LEND.replace('friend', 'neighbour')}"` }), bare('ex-b', { description: `Asked: "${LEND}"` }), bare('ex-c', { description: `Asked: "${LEND}"` })]);
+  run(w);
+  const c = command(w, 'check');
+  assert.equal(c.code, 1);
+  for (const [x, id] of [['One', 'ex-a'], ['Short', 'ex-b']]) assert.match(c.out, new RegExp(`"${x}": its source dec-\\S+ does not name it: .*is not about ${id}: its scope has to name it`));
+  assert.deepEqual(c.out.match(/"\w+": \S+ counts by its words/g).map((x) => x.split(':')[0]), ['"Same"']);
+});
+
+test('product map: a record of the serving project that does not verify, or in records that are damaged, counts for nothing', () => {
+  const { w, home, R } = served((said) => [ask('One', `ex-a; src=${said(LEND, ['house-7'])}`)], [bare('ex-a', { description: LEND })]);
+  w.words = (root, id) => (root === home.root ? { ok: false, error: 'it was changed after it was written' } : R.verifyRecord(root, id));
+  let c = command(w, 'check').out;
+  assert.match(c, /"One": its source \S+ does not hold \(\S+ does not verify \(it was changed after it was written\)/);
+  assert.doesNotMatch(c, /counts by its words/);
+  // a peer's words are not the owner's
+  w.words = (root, id) => { const v = R.verifyRecord(root, id); return root === home.root ? { ...v, chain: v.chain.map((h) => (h.kind === 'input' ? { ...h, source: 'peer' } : h)) } : v; };
+  assert.match(command(w, 'check').out, /"One": its source \S+ does not hold \(\S+ rests on a peer message/);
+  w.words = undefined;
+  assert.match(command(w, 'check').out, /counts by its words/);
+  const dir = path.join(require('./lib/operator-log.js').opDir(home.root), 'records');
+  const [file] = fs.readdirSync(dir).filter((f) => f.startsWith('chief-of-staff'));
+  const at = path.join(dir, file);
+  const text = fs.readFileSync(at, 'utf8');
+  assert.ok(text.includes('"lending"'));
+  fs.writeFileSync(at, text.replace('"lending"', '"lent"'));
+  c = command(w, 'check').out;
+  assert.match(c, /"One": \S+ was not checked: .*could not be read/);
+  assert.doesNotMatch(c, /counts by its words/);
+});
+
+test('product map: a second record of the serving project with the asking words cuts nothing', () => {
+  let second;
+  const { w } = served((said) => { const id = said(LEND, ['house-7']); second = said(LEND, ['ex-a']); return [ask('One', `ex-a; src=${id}`)]; }, [bare('ex-a', { description: LEND })]);
+  cutOn(w, 'ex-a', second);
+  run(w);
+  assert.match(stands(w, 'One').where, /cut, and not on your word/);
+  assert.match(command(w, 'check').out, /it holds the same words as dec-\S+, which it was asked with/);
+});
+
+test('product map: an ask whose record of the serving project was replaced since is not settled away', () => {
+  const { w, said } = served((say) => [ask('One', `ex-a; src=${say(LEND, ['house-7'])}`), ask('Two', 'ex-b')], [bare('ex-a'), bare('ex-b')]);
+  run(w);
+  const first = 'dec-chief-of-staff-000001';
+  drop(w, 'One');
+  assert.match(command(w, 'settle', 'ex-a').out, new RegExp(`ex-a rests on ${first}: it leaves only with proof`));
+  const second = said(LEND, ['house-7'], first);
+  let r = command(w, 'settle', 'ex-a');
+  assert.deepEqual([r.code, /rests on dec-\S+: it leaves only with proof/.test(r.out)], [1, true], r.out);
+  // nor when that one was replaced by other words
+  said('lend whatever I own to the people next door', ['house-7'], second);
+  r = command(w, 'settle', 'ex-a');
+  assert.equal(r.code, 1, r.out);
+  assert.match(command(w, 'check').out, /ex-a Item ex-a: its row was taken out/);
+});
+
+test('product map: an ask whose record of this project was replaced since is not settled away', () => {
+  const w = world1(['ex-a', 'ex-b', 'ex-c'].map((id) => bare(id)), [ask('Replaced', 'ex-a; src=dec-owner-000501'), ask('Taken back', 'ex-b; src=dec-owner-000502'), ask('A teammate', 'ex-c; src=dec-owner-000503')]);
+  const plain = recorded({ 'dec-owner-000501': [LEND, 'ex-a'], 'dec-owner-000502': [LEND, 'ex-b'], 'dec-owner-000503': [LEND, 'ex-c'] });
+  const notes = {};
+  w.words = (root, id) => {
+    const v = plain(root, id);
+    if (id === 'dec-owner-000503') v.chain[1].source = 'peer';
+    return v.ok ? { ...v, notes: notes[id] || [] } : v;
+  };
+  run(w);
+  for (const [n, how] of [[1, 'superseded'], [2, 'revoked'], [3, 'superseded']]) notes[`dec-owner-00050${n}`] = [`dec-owner-00050${n} was ${how} by dec-owner-000509 at 2026-10-12T08:00:00Z`];
+  for (const x of ['Replaced', 'Taken back', 'A teammate']) drop(w, x);
+  assert.match(command(w, 'settle', 'ex-a').out, /ex-a rests on dec-owner-000501: it leaves only with proof/);
+  // one that the owner took back, and one that never was their word, hold nothing, replaced or not
+  assert.equal(command(w, 'settle', 'ex-b').code, 0);
+  assert.equal(command(w, 'settle', 'ex-c').code, 0);
+});
+
+test('product map: a short answer recorded again in the place of the one an ask rests on cuts nothing', () => {
+  const w = world1([bare('ex-d')], [ask('Short', 'ex-d; src=dec-owner-000504')]);
+  const plain = recorded({ 'dec-owner-000504': ['yes please', 'ex-d', { input: 'in-9', statement: 'lend' }], 'dec-owner-000505': ['yes please', 'ex-d', { input: 'in-9', statement: 'the same, written better' }] });
+  let notes = [];
+  w.words = (root, id) => { const v = plain(root, id); return v.ok && id === 'dec-owner-000504' ? { ...v, notes } : v; };
+  cutOn(w, 'ex-d', 'dec-owner-000505');
+  run(w);
+  assert.match(stands(w, 'Short').where, /cut, and not on your word/);
+  notes = ['dec-owner-000504 was superseded by dec-owner-000505 at 2026-10-12T08:00:00Z'];
+  run(w);
+  assert.match(stands(w, 'Short').where, /cut, and not on your word/);
+});
+
+// ---- through the commands themselves ----
+
+const PLAN = require('./plan.js');
+const planBrief = async (w) => {
+  const r = await PLAN.main(['brief'], { who: { ...who(w), roleId: 'chief-of-staff', instance: 'chief-of-staff', actor: 'dev@pc/chief-of-staff' }, bd: w.bd, now: NOW, gh: () => '[]', building: { live: [], bd: () => ({ list: () => [] }), roster: () => ({}) } });
+  assert.equal(r.code, 0, r.out);
+  return askedLine(r.out.split('\n'));
+};
+
+test('product map: an ask that is only merged and taken out by hand is named by check, and counted in the brief as gone', async () => {
+  const w = asksWorld([ask('Lend to a friend', 'ex-a'), ask('Search by smell', 'ex-b')], [bare('ex-a'), bare('ex-b')]);
+  set(w, 'ex-a', { ...mergedAt('2026-10-15T06:00:00Z'), criteria: ['a customer lends one'] }, 'merged');
+  assert.equal(command(w, 'apply').code, 0);
+  pull(w);
+  assert.match(stands(w, 'Lend to a friend').where, /^merged/);
+  assert.doesNotMatch(command(w, 'check').out, /was taken out/);
+  const before = await planBrief(w);
+  assert.match(before, /^You asked, not working yet: 2\. /);
+  assert.doesNotMatch(before, /Gone from the page/);
+  drop(w, 'Lend to a friend');
+  // the next run of the tool changes nothing of it
+  for (let i = 0; i < 2; i++) {
+    const c = command(w, 'check');
+    assert.equal(c.code, 1);
+    assert.match(c.out, /ex-a Item ex-a: its row was taken out of "You asked, not working yet" with no proof that it works: put it back/);
+    assert.doesNotMatch(c.out, /ex-b Item ex-b: its row/);
+    assert.match(await planBrief(w), /^You asked, not working yet: 2\. .*Gone from the page with no proof: Item ex-a\./);
+    assert.equal(command(w, 'apply').code, 0);
+    pull(w);
+  }
+});
+
+test('product map: an ask that stands under what is planned too is named until it stands in one place, whatever apply does', () => {
+  const PLANNED = '\n## What is planned\n\n| Area | Feature | Where it stands |\n|---|---|---|\n| shelf | Lending | next | <!-- items: ex-a -->\n| shelf | Smells | next | <!-- items: ex-b -->\n';
+  const twice = (w, words) => new RegExp(`"${words}": it stands under what is planned too \\(line \\d+\\): leave it in one of the two`).test(command(w, 'check').out);
+  const w = asksWorld([ask('Lend to a friend', 'ex-a'), ask('Search by smell', 'ex-b')], [bare('ex-a'), bare('ex-b')]);
+  elsewhere(w, (t) => `${t}${PLANNED}`);
+  pull(w);
+  for (let i = 0; i < 3; i++) {
+    assert.deepEqual([command(w, 'check').code, twice(w, 'Lend to a friend'), twice(w, 'Search by smell')], [1, true, true], `after ${i} runs of apply`);
+    assert.equal(command(w, 'apply').code, 0);
+    pull(w);
+  }
+  for (const words of ['Lending', 'Smells', 'Lend to a friend', 'Search by smell']) assert.ok(cells(onMain(w), words), `${words} is where it was`);
+  // the copy under what is planned goes from one, the ask's own row from the other
+  drop(w, 'Lending');
+  assert.deepEqual([twice(w, 'Lend to a friend'), twice(w, 'Search by smell')], [false, true]);
+  drop(w, 'Search by smell');
+  const c = command(w, 'check').out;
+  assert.doesNotMatch(c, /it stands under what is planned too/);
+  // which is no way out for an ask
+  assert.match(c, /ex-b Item ex-b: its row was taken out/);
 });

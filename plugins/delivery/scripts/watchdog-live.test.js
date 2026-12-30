@@ -571,3 +571,13 @@ test('whether a ready check may be claimed is asked for as the Reality Checker\'
   const r = check(h, [open(h, RC, 's-r', 'idle', NOW - 15 * MIN)], { ci: { red: true, since: iso(NOW - H) } });
   assert.deepEqual(r.stalls.filter((s) => s.kind === 'started').map((s) => s.target), [RC], lines(r));
 });
+
+test('an item whose records say deployed, with no state label, waits on the roles as a labelled one does', () => {
+  const metadata = { merged_pr: '7', merged_at: iso(NOW - 9 * H), deployed_sha: 'a'.repeat(40), deployed_at: iso(NOW - 8 * H) };
+  const old = { type: 'bug', labels: [], updated_at: iso(NOW - 8 * H), created_at: iso(NOW - 9 * H) };
+  const h = team([held('ex-bare', 'builder-1', { ...old, metadata }),
+    held('ex-good', 'builder-1', { ...old, metadata: { ...metadata, criteria: ['it answers'] } })]);
+  const stalls = check(h, []).stalls.filter((s) => ['criteria', 'quiet'].includes(s.kind));
+  assert.deepEqual(stalls.map((s) => [s.kind, s.bead, s.target]), [['criteria', 'ex-bare', 'product-manager'], ['quiet', 'ex-good', DM]]);
+  assert.match(stalls[1].line, /^Waiting on evidence: ex-good is deployed /);
+});
