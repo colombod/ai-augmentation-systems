@@ -9,6 +9,7 @@
 const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
+const { inTurn } = require('./index-turn.js');
 
 // { ok: true } | { ok: false, reason }
 function publish(root, paths, message, { env = process.env, timeoutMs = 20000 } = {}) {
@@ -18,12 +19,14 @@ function publish(root, paths, message, { env = process.env, timeoutMs = 20000 } 
     const rel = paths.map((p) => (path.isAbsolute(p) ? path.relative(root, p) : p)).filter((p) => fs.existsSync(path.join(root, p)));
     if (!rel.length) return { ok: false, reason: 'nothing was written' };
     // only the named paths are staged and committed; anything else staged or modified in the root stays as it is
-    if (git('status', '--porcelain', '--', ...rel).stdout.trim()) {
+    const failed = inTurn(root, () => {
+      if (!git('status', '--porcelain', '--', ...rel).stdout.trim()) return null;
       const add = git('add', '--', ...rel);
-      if (add.status !== 0) return { ok: false, reason: `git add failed: ${(add.stderr || add.stdout).trim().slice(0, 160)}` };
+      if (add.status !== 0) return `git add failed: ${(add.stderr || add.stdout).trim().slice(0, 160)}`;
       const c = git('commit', '-q', '-m', message, '--', ...rel);
-      if (c.status !== 0) return { ok: false, reason: `git commit failed: ${(c.stderr || c.stdout).trim().slice(0, 160)}` };
-    }
+      return c.status === 0 ? null : `git commit failed: ${(c.stderr || c.stdout).trim().slice(0, 160)}`;
+    });
+    if (failed) return { ok: false, reason: failed };
     if (git('remote', 'get-url', 'origin').status !== 0) return { ok: false, reason: 'the project repo has no origin remote' };
     const branch = (git('rev-parse', '--abbrev-ref', 'HEAD').stdout || '').trim();
     if (!branch || branch === 'HEAD') return { ok: false, reason: 'the project root is not on a branch' };

@@ -20,6 +20,7 @@ const path = require('path');
 const { spawnSync } = require('child_process');
 const { loadManifest, validateManifest, manifestWarnings, expandInstances, roleRetired, TEAM_REL, HOSTS_REL, RUNNERS } = require('./lib/manifest.js');
 const { sessionName } = require('./lib/session-name.js');
+const { inTurn } = require('./lib/index-turn.js');
 
 const PLUGIN_ROOT = path.join(__dirname, '..');
 const PLUGIN_ID = 'delivery@ai-augmentation-systems';
@@ -418,7 +419,8 @@ function doltUrlOf(url) {
 // A failed publish is reported with its fix and does not stop the scaffold: the database works
 // locally, and the --check "beads sync" row keeps saying what is missing.
 // Commit only the named beads paths, never anything else the customer has staged.
-function commitBeadsFiles({ projectRoot, env, say, paths, message }) {
+function commitBeadsFiles(how) { inTurn(how.projectRoot, () => commitNamed(how)); }
+function commitNamed({ projectRoot, env, say, paths, message }) {
   const existing = paths.filter((p) => fs.existsSync(path.join(projectRoot, p)));
   if (!existing.length) return;
   run('git', ['add', '--', ...existing], { cwd: projectRoot, env });
@@ -431,7 +433,8 @@ function commitBeadsFiles({ projectRoot, env, say, paths, message }) {
 // modified, and git refuses a role clone's push into a checked-out project folder while a tracked file is.
 // It is a local log: stop tracking it, keep the file. Moved aside for the commit, because a commit of named
 // paths would take a file that is there again, and a commit of everything staged could take the customer's.
-function untrackBeadsLog({ projectRoot, env, say }) {
+function untrackBeadsLog(how) { inTurn(how.projectRoot, () => untrack(how)); }
+function untrack({ projectRoot, env, say }) {
   const log = '.beads/interactions.jsonl';
   const git = (...args) => run('git', args, { cwd: projectRoot, env });
   if (!git('ls-files', '--error-unmatch', '--', log).ok) return;
@@ -900,8 +903,10 @@ function scaffold(opts) {
 
   // 4. commit the manifest this run wrote, so the role clones carry it
   if (wroteManifest) {
-    run('git', ['add', '--', TEAM_REL, HOSTS_REL], { cwd: projectRoot, env: gitEnv });
-    const c = run('git', ['commit', '-q', '-m', 'team: manifest from /delivery:start', '--', TEAM_REL, HOSTS_REL], { cwd: projectRoot, env: gitEnv });
+    const c = inTurn(projectRoot, () => {
+      run('git', ['add', '--', TEAM_REL, HOSTS_REL], { cwd: projectRoot, env: gitEnv });
+      return run('git', ['commit', '-q', '-m', 'team: manifest from /delivery:start', '--', TEAM_REL, HOSTS_REL], { cwd: projectRoot, env: gitEnv });
+    });
     if (c.ok) {
       const sha = run('git', ['rev-parse', '--short', 'HEAD'], { cwd: projectRoot, env: gitEnv }).out;
       say(`  manifest: committed (${sha})`);

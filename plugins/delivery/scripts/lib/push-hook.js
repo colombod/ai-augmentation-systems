@@ -27,15 +27,40 @@ undo() { # takes nothing out when a file of that push was edited or deleted here
   [ -z "$({ git -c core.quotePath=false diff-index --cached --name-only HEAD --; d=$(git -c core.quotePath=false diff-index --cached --name-only "$2" --); printf '%s\\n' "$d" "$d" "$names" "$names"; } | sort | uniq -u)" ] || return 1
   n=0; until why=$(git read-tree -u -m "$2" HEAD 2>&1); do case $why in *index.lock*) again || return 1 ;; *) return 1 ;; esac; done
 }
+# A commit of named paths reads the index before it locks it, and writes what it read back over a push that landed in
+# between: a file then holds one side of the push and the index the other. Nobody made that, so the index follows the file.
+# A push that landed is put right only one way: the other way is somebody's undoing of it in the file, not yet staged.
+heal() { # $1 the commit a push began from, $2 the one it brought, $3 how it ended
+  how=$3 fix=$(GIT_DIR=$(git rev-parse --absolute-git-dir); export GIT_DIR GIT_WORK_TREE="$folder"; cd "$folder" || exit # this hook runs in the git directory
+  git -c core.quotePath=false diff-tree -r --no-renames "$1" "$2" | while IFS="$(printf '\\t')" read -r meta path; do
+    set -- $meta
+    zero=$(echo "$3" | tr 0-9a-f 0) file=
+    [ -e "$path" ] && file=$(git hash-object -- "$path" 2>/dev/null)
+    idx=$(git --literal-pathspecs ls-files -s -- "$path" | cut -d' ' -f2)
+    if [ "\${idx:-$zero}" = "$3" ] && [ "\${file:-$zero}" = "$4" ]; then printf '%s %s\\t%s\\n' "$2" "$4" "$path"
+    elif [ "$how" = refused ] && [ "\${idx:-$zero}" = "$4" ] && [ "\${file:-$zero}" = "$3" ]; then printf '%s %s\\t%s\\n' "\${1#:}" "$3" "$path"; fi
+  done)
+  [ -z "$fix" ] || printf '%s\\n' "$fix" | git update-index --index-info >/dev/null 2>&1
+}
+# one writer of the index at a time with the plugin's own commits here (lib/index-turn.js); not had in time, done without
+turn=$(git rev-parse --absolute-git-dir)/delivery-turn n=-70
+until (set -C; echo $$ > "$turn") 2>/dev/null; do
+  holder=$(cat "$turn" 2>/dev/null)
+  if { [ -n "$holder" ] && ! kill -0 "$holder" 2>/dev/null; } || [ -n "$(find "$turn" -mmin +1 2>/dev/null)" ]; then rm -f "$turn"; fi
+  again || break
+done
+trap '[ "$(cat "$turn" 2>/dev/null)" != $$ ] || rm -f "$turn"' EXIT
 old=$(cat "$mark" 2>/dev/null)
 printf '%s\\n' "$old" | grep -qvE '^([0-9a-f]{40,64} [0-9a-f]{40,64} [0-9]+ [.])?$' && old= # none, or damaged: touch nothing
 while read -r began brought pid end; do
   [ -n "$end" ] && git cat-file -e "$brought" 2>/dev/null || continue # gone after a git gc: nothing to go by
   n=0; while [ "$(git rev-parse HEAD)" = "$began" ] && kill -0 "$pid" 2>/dev/null && [ -z "$(find "$mark" -mmin +1)" ]; do again || refuse "another push is landing there: push again in a moment"; done
   # the branch's own log, for one that landed and was taken back since: HEAD's log lists refused pushes too
-  git merge-base --is-ancestor "$brought" HEAD 2>/dev/null || git rev-list -g "$(git symbolic-ref -q HEAD)" -- 2>/dev/null | grep -q "$brought" ||
-    undo "$began" "$brought" || left="$left
+  if git merge-base --is-ancestor "$brought" HEAD 2>/dev/null || git rev-list -g "$(git symbolic-ref -q HEAD)" -- 2>/dev/null | grep -q "$brought"; then
+    heal "$began" "$brought" landed
+  else heal "$began" "$brought" refused; undo "$began" "$brought" || left="$left
 $began $brought $pid ."
+  fi
 done <<END
 $old
 END
