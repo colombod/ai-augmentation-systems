@@ -1847,6 +1847,50 @@ test('beside the page: a cut row names nothing, and a cap mark that ties nothing
   assert.match(said.out, /cap=alhpa names no entry/);
 });
 
+const asked = (...rows) => askedOn(ROWS.filter((r) => !r.includes('cap=print')), ...rows);
+const askedOn = (base, ...rows) => page(base).replace('## Later', () => ['## You asked, not working yet', '', '| Area | What you asked for | Where it stands | Asked | Note |', '|---|---|---|---|---|', ...rows, '', '## Later'].join('\n'));
+
+test('beside the page: a capability only asked for is named in the owner\'s words, and a change that touches it says it does not work yet', () => {
+  const w = beside({ text: asked('| run | Print me \\| a receipt | not started | | | <!-- items: shop-4; src=issue-1; cap=print -->') });
+  const said = theirs(w, 'capabilities', '--check');
+  assert.equal(said.code, 0, said.out);
+  assert.match(said.out, /print: Print me \| a receipt/);
+  const { fx } = w;
+  const head = fx.commit({ 'shop/src/print.js': (t) => `${t}\nfunction more() { return 2; }\nmodule.exports.more = more;\n` });
+  assert.match(theirs(w, 'impact', '--by-capability', '--diff', fx.base, head).out, /print: Print me \| a receipt \(asked for, not working yet\)/);
+});
+
+test('beside the page: a capability with no row in either part fails, and one whose ask was dropped has only a cut row', () => {
+  const check = (...rows) => theirs(beside({ text: asked(...rows) }), 'capabilities', '--check');
+  const none = check('| run | Something else | not started | | | <!-- items: shop-8 -->');
+  assert.equal(none.code, 1);
+  assert.match(none.out, /print: its row is not on the page: no row is marked cap=print/);
+  const dropped = check('| run | Print me a receipt | left out by you | | | <!-- items: shop-4; cap=print; dropped=dec-owner-000001 -->');
+  assert.equal(dropped.code, 1);
+  assert.match(dropped.out, /print: its row is not on the page: every row tied to it is cut/);
+  const cut = check('| run | Print me a receipt | left out by you, on your word of 2026-12-01 (dec-owner-000001) | | | <!-- items: shop-4; cap=print; cut=dec-owner-000001 -->');
+  assert.match(cut.out, /print: its row is not on the page: every row tied to it is cut/);
+  // a cut or a drop that does not hold leaves the ask with the owner
+  for (const row of ['| run | Print me a receipt | shop-4: cut, and not on your word | | | <!-- items: shop-4; cap=print; cut=dec-owner-000001 -->', '| run | Print me a receipt | not started | | | <!-- items: shop-4; cap=print; dropped=dec-owner-000001 -->']) {
+    const live = check(row, '| run | Something else | not started | | | <!-- items: shop-8 -->');
+    assert.equal(live.code, 0, live.out);
+    assert.doesNotMatch(live.out, /Something else/);
+  }
+});
+
+test('beside the page: a damaged asks table refuses with its line, a wrong cap on an ask is told, and a working row with an open ask names both', () => {
+  const check = (text) => theirs(beside({ text }), 'capabilities', '--check');
+  const damaged = check(asked('| run | Print me a receipt <!-- items: shop-4; cap=print -->'));
+  assert.notEqual(damaged.code, 0);
+  assert.match(damaged.out + damaged.err, /the page is damaged: line \d+ has not the 5 cells of its table/);
+  const wrong = check(asked('| run | Print me a receipt | not started | | | <!-- items: ; cap=alhpa -->'));
+  assert.equal(wrong.code, 1);
+  assert.match(wrong.out, /cap=alhpa names no entry/);
+  const both = check(askedOn(ROWS, '| run | Printing fails on A5 | not started | | | <!-- items: ; cap=print -->'));
+  assert.equal(both.code, 0, both.out);
+  assert.match(both.out, /print: A receipt is printed; Printing fails on A5 \(asked for, not working yet\)/);
+});
+
 test('beside the page: whose list it is, and whether the project\'s commits hold it', () => {
   const same = beside({ team: { product_github: 'someone/shop' } });
   same.fx.g('remote', 'add', 'origin', 'git@github.com:Someone/Shop.git');

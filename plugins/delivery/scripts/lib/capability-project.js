@@ -126,7 +126,7 @@ function read(at, repo) {
     if (!mine.length) problems.push(`${c.id}: its row is not on the page: ${tied.length ? 'every row tied to it is cut' : `no row is marked cap=${c.id}${items.length ? ` or names ${items.join(', ')}` : ', and the entry names no item'}`}`);
     else for (const i of items) if (!rows.some((r) => r.items.includes(i))) problems.push(`${c.id}: no row of the page names the item ${i}`);
     if (c.name !== undefined || c.area !== undefined) problems.push(`${c.id}: name and area are not written here, they are the page's: take them out`);
-    return { ...c, name: mine.map((r) => r.feature).filter(Boolean).join('; ') || c.id, area: mine.length ? mine[0].area : '' };
+    return { ...c, name: mine.filter((r) => r.feature).map((r) => `${r.feature}${r.ask ? ' (asked for, not working yet)' : ''}`).join('; ') || c.id, area: mine.length ? mine[0].area : '' };
   });
   for (const r of rows) if (!r.cut) for (const cap of r.caps) if (!ids.has(cap)) problems.push(`line ${r.line} of the page: cap=${cap} names no entry of the list`);
 
@@ -135,7 +135,7 @@ function read(at, repo) {
     where: `the project's ${LIST} in ${named(at)}${note ? `; ${note};` : ''}${committed(root)}, names from the rows of ${M.PAGE}${unchecked ? `; not checked against this repository: ${unchecked}` : ''}`,
     root: isText(reg.root) ? reg.root : '',
     problems,
-    rowsWithoutEntry: rows.filter((r) => !r.cut && !used.has(r)).map(({ line, feature, items }) => ({ line, feature, items })),
+    rowsWithoutEntry: rows.filter((r) => !r.cut && !r.ask && !used.has(r)).map(({ line, feature, items }) => ({ line, feature, items })),
   };
 }
 
