@@ -108,7 +108,8 @@ accounts for, when that is not the folder that holds `.delivery/`.
   claims, a pattern that matches nothing or a mistake in the list.
 - `node ${CLAUDE_PLUGIN_ROOT}/scripts/map.js impact --by-capability <path>...` (or `--story`, `--diff`) — first what is
   **certain**, because the change edits it: capabilities changed (with the functions; their own code was edited, meant or
-  not, which does not say that they behave differently), what a role may run (leave for a
+  not, which does not say that they behave differently; a helper edited inside a long function also changes who holds a part
+  of that function that calls it), what a role may run (leave for a
   command this change makes; any other change of that list is a change of the lane rule), only their tests changed, named by
   the changed words of a shared brief, shared ground, the proving tools. Then what is **possible**, because it uses what
   was edited: straight, or through shared ground; or because it reads data that the change writes, with the shared name.

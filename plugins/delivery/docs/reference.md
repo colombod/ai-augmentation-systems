@@ -1002,7 +1002,11 @@ is one knot, every change then reaches the same features. The map by capability 
   each with its files:
   - **Certain**, the change edits it:
     1. **Changed**: a file or a function the capability owns, with the functions named. It says that the capability's own
-       code was edited, whether that was meant for it or not, and not that it behaves differently. An edit that only adds a
+       code was edited, whether that was meant for it or not, and not that it behaves differently. A helper edited inside a
+       long function also changes whoever holds a part of that same function that calls it; between functions or files that
+       is a use, under 6. The helper is matched by its name, so a part that only has a parameter, a local value, a
+       property key or an inner function of that name is named too; a value worked out with an arrow
+       (`const sum = x.map((a) => a + 1)`) counts as a helper. An edit that only adds a
        name to what a file gives out (`module.exports = {…}`, `exports.x = x`, `export { x }`), for something that stood in
        the file before, or puts plain names in another order, changes no capability: the file is listed under 10. Not so
        where somebody goes through all it gives out (`Object.values(x)`, `{ ...x }`, `for (const k in x)`). Any other
