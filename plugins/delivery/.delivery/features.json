@@ -310,6 +310,7 @@
         "plugins/delivery/scripts/lib/plan-sync.js",
         "plugins/delivery/scripts/lib/publish-records.js",
         "plugins/delivery/scripts/lib/push-hook.js",
+        "plugins/delivery/scripts/lib/index-turn.js",
         "plugins/delivery/scripts/merge-gate.js#defaultPlanSync, defaultPlanDrift",
         "plugins/delivery/scripts/materialise.js#registerRows, surfaceIds, planChecks, writeDenylist",
         "plugins/delivery/scripts/lib/plan-sync.js#featureMap, featureMapMd, productSource"

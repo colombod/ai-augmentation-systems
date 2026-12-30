@@ -27,6 +27,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { spawnSync } = require('child_process');
 const G = require('./gates.js');
+const { inTurn } = require('./index-turn.js');
 
 const PAGE = '.delivery/product-map.md';
 const INITIATIVES = '.delivery/initiatives';
@@ -1199,12 +1200,14 @@ function writeHere(root, repo, files) {
     }
     // a project with no remote keeps its history itself; nothing there waits to be pushed
     if (repo.isGit && !repo.remote) {
-      repo.ok(['add', '--', ...rels]);
-      repo.ok(['commit', '-q', '-m', 'product map: brought up to date', '--', ...rels]);
+      inTurn(root, () => {
+        repo.ok(['add', '--', ...rels]);
+        repo.ok(['commit', '-q', '-m', 'product map: brought up to date', '--', ...rels]);
+      });
     }
   } catch (err) {
     // the page and the index go back as they were, whatever is left of the time
-    if (repo.isGit) spawnSync('git', ['-C', root, 'reset', '-q', '--', ...rels], { timeout: 5000 });
+    if (repo.isGit) inTurn(root, () => spawnSync('git', ['-C', root, 'reset', '-q', '--', ...rels], { timeout: 5000 }));
     for (const [rel, text] of before) {
       if (text === null) fs.rmSync(path.join(root, rel), { force: true });
       else fs.writeFileSync(path.join(root, rel), text);

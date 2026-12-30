@@ -13,6 +13,7 @@ const G = require('./lib/gates.js');
 const W = require('./lib/warnings.js');
 const { ensurePushHook } = require('./lib/push-hook.js');
 const { publish } = require('./lib/publish-records.js');
+const { inTurn, NAME: TURN } = require('./lib/index-turn.js');
 
 const run = (cwd, ...args) => spawnSync('git', args, { cwd, encoding: 'utf8' });
 const git = (cwd, ...args) => { const r = run(cwd, ...args); assert.equal(r.status, 0, `git ${args.join(' ')}: ${r.stderr}`); return r.stdout.trim(); };
@@ -313,6 +314,76 @@ test('a refused push whose commit git has since thrown away is forgotten without
   assert.equal(p.status, 0, p.stderr);
   assert.doesNotMatch(p.stderr, /fatal|bad object/);
   assert.ok(!fs.readFileSync(record(root), 'utf8').includes(sent));
+});
+
+// What `git commit -- <paths>` does when a push lands between its read of the index and its lock: the commit is made and
+// the index it read is written back. Here the copy is taken before the push writes and put back over it.
+const STALE = (keep) => ({
+  git: `git() { if [ "$1" = read-tree ] && [ ! -e "$0.once" ]; then cp "$GIT_DIR/index" "$0.idx"; command git "$@" || return; : > "$0.once"; cp "$0.idx" "$GIT_DIR/index"; ${keep}
+else command git "$@"; fi; }`,
+});
+
+test('an index that a commit there wrote back over a push is put right by the next push, refused or landed', () => {
+  for (const how of ['refused', 'landed']) {
+    const { root, clone } = folder();
+    at(root, STALE(how === 'refused' ? 'tool' : ''));
+    assert.equal(change(clone, 'x\n').status, how === 'refused' ? 1 : 0, how);
+    assert.notEqual(status(root), '', `${how}: the window was hit`);
+    git(clone, 'pull', '-q', '--rebase');
+    const q = change(clone, 'more\n');
+    assert.equal(q.status, 0, `${how}: ${q.stderr}`);
+    assert.equal(status(root), '', how);
+    assert.equal(fs.readFileSync(path.join(root, 'a.txt'), 'utf8'), 'one\nx\nmore\n', how);
+    assert.ok(!fs.existsSync(path.join(root, 'c.txt')), how);
+  }
+});
+
+test('an index written back over the undoing of a refused push is put right too; a landed change undone in a file there stays unstaged', () => {
+  const one = refused();
+  // the files were taken out, and then the index the push had written came back
+  git(one.root, 'restore', '--source=HEAD', '--worktree', '--', 'a.txt', 'c.txt', 'plan.md', 'd\u00e9 1.txt');
+  assert.match(status(one.root), /^MM a\.txt$/m);
+  assert.equal(run(one.clone, 'push', 'origin', 'HEAD:main').status, 0);
+  assert.equal(status(one.root), '');
+  const two = folder();
+  assert.equal(push(two.clone, 'a.txt', 'x\n').status, 0);
+  fs.writeFileSync(path.join(two.root, 'a.txt'), 'one\n');
+  assert.equal(push(two.clone, 'other.md').status, 0);
+  assert.equal(status(two.root), ' M a.txt\n');
+});
+
+test('the push and the plugin\'s commits there write the index in turns', () => {
+  const { base, root, clone } = folder();
+  const turn = path.join(root, '.git', TURN);
+  at(root, { git: AFTER_READ_TREE(`cp '${turn}' '${base}/held'`) });
+  assert.equal(push(clone).status, 0);
+  assert.match(fs.readFileSync(path.join(base, 'held'), 'utf8'), /^\d+\n$/, 'held while the hook writes');
+  assert.ok(!fs.existsSync(turn), 'and given back');
+  // held by a live process, a commit waits its time; left by a dead one, or too old, it is taken at once
+  const waited = (waitMs) => { const t = Date.now(); inTurn(root, () => null, { waitMs }); return Date.now() - t; };
+  fs.writeFileSync(turn, `${process.pid}\n`);
+  assert.ok(waited(300) >= 300);
+  assert.ok(fs.existsSync(turn), 'somebody else\'s is left');
+  fs.utimesSync(turn, new Date(1e12), new Date(1e12));
+  assert.ok(waited(5000) < 4000);
+  fs.writeFileSync(turn, `${spawnSync(process.execPath, ['-e', '0']).pid}\n`);
+  assert.ok(waited(5000) < 4000);
+  assert.ok(!fs.existsSync(turn));
+  // the push itself takes one left behind
+  fs.writeFileSync(turn, `${spawnSync(process.execPath, ['-e', '0']).pid}\n`);
+  assert.equal(push(clone).status, 0);
+  assert.ok(!fs.existsSync(turn));
+});
+
+test('every commit and reset of named paths in the shared folder runs in a turn', () => {
+  const dir = __dirname;
+  const files = ['start.js', 'team-role.js', 'lib/publish-records.js', 'lib/owner-map.js'];
+  // these commit in a directory of their own that nobody pushes into
+  const own = ['lib/front-door.js', 'check.js'];
+  const all = [...fs.readdirSync(dir), ...fs.readdirSync(path.join(dir, 'lib')).map((f) => `lib/${f}`)].filter((f) => f.endsWith('.js') && !f.endsWith('.test.js'));
+  const commits = all.filter((f) => /['"](commit)['"],/.test(fs.readFileSync(path.join(dir, f), 'utf8')) && !own.includes(f));
+  assert.deepEqual(commits.sort(), files.sort(), 'a new one runs in lib/index-turn.js inTurn, and is listed here');
+  for (const f of files) assert.match(fs.readFileSync(path.join(dir, f), 'utf8'), /inTurn\(/, f);
 });
 
 test('a damaged or unreadable record of a refused push means that nothing is touched', () => {

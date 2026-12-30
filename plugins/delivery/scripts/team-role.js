@@ -54,6 +54,7 @@
 // default branch, where git reconciles it with any other roster change. Outside a role session (the
 // operator's own checkout) it writes the project found from the working directory, or --project.
 const fs = require('fs');
+const { inTurn } = require('./lib/index-turn.js');
 const path = require('path');
 const { execFileSync } = require('child_process');
 const { findProjectRoot, validateManifest, canonicalRoleId, instanceNames, expandInstances, roleRetired, briefExists, knownBriefs, defaultModelFor, TEAM_REL, HOSTS_REL, MODELS } = require('./lib/manifest.js');
@@ -139,14 +140,18 @@ function writeManifest(projectRoot, { team, hosts, rel = TEAM_REL }, { line, sub
   const done = line.split('\n').map((l) => `team-role: ${l.replace(/^(\w+)/, (v) => PAST[v] || v)}`).join('\n');
   const was = fs.readFileSync(path.join(projectRoot, rel));
   fs.writeFileSync(path.join(projectRoot, rel), `${JSON.stringify(rel === TEAM_REL ? team : hosts, null, 2)}\n`);
-  try {
-    execFileSync('git', ['-C', projectRoot, 'add', '--', rel], { stdio: 'pipe' });
-    execFileSync('git', ['-C', projectRoot, 'commit', '-q', '-m', `${subject} (team-role.js)`, ...(body ? ['-m', body] : []), '--', rel], { stdio: 'pipe' });
-  } catch (err) {
-    fs.writeFileSync(path.join(projectRoot, rel), was);
-    try { execFileSync('git', ['-C', projectRoot, 'reset', '-q', '--', rel], { stdio: 'pipe' }); } catch (e) { /* the file itself is as it was */ }
-    return { code: 1, out: `team-role: nothing was changed, since the commit failed: ${String(err.stderr || err.message).trim().slice(0, 300)}` };
-  }
+  const failed = inTurn(projectRoot, () => {
+    try {
+      execFileSync('git', ['-C', projectRoot, 'add', '--', rel], { stdio: 'pipe' });
+      execFileSync('git', ['-C', projectRoot, 'commit', '-q', '-m', `${subject} (team-role.js)`, ...(body ? ['-m', body] : []), '--', rel], { stdio: 'pipe' });
+    } catch (err) {
+      fs.writeFileSync(path.join(projectRoot, rel), was);
+      try { execFileSync('git', ['-C', projectRoot, 'reset', '-q', '--', rel], { stdio: 'pipe' }); } catch (e) { /* the file itself is as it was */ }
+      return { code: 1, out: `team-role: nothing was changed, since the commit failed: ${String(err.stderr || err.message).trim().slice(0, 300)}` };
+    }
+    return null;
+  });
+  if (failed) return failed;
   // a retired role has no folder to prepare: a session of it still open is ended by whoever may, and the upgrade then
   // takes the plugin out of the folder it had
   const then = next || (/^retire /m.test(line) ? 'its folder and records stay: once no session of it is open, upgrade-teams.js removes the plugin from that folder' : clone ? 'start.js prepares the role once it is there' : 'prepare its directory with start.js');
