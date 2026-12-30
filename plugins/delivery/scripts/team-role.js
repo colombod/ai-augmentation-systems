@@ -44,6 +44,7 @@
 // naming the cap. No verb retires a builder that holds a live claim or an open pull request (busyProblem). The cap is the
 // owner's to raise: `set-cap builders <n>` takes a decision record and writes the cap only when that
 // record verifies as the owner's own decision (lib/gate-context.js ownerRecord), not taken back or replaced.
+// A raise further takes the owner's Yes in a question box to the question that names <n> builders.
 //
 // Where it writes: in a role session (a directory holding .delivery-role.json), the role's own clone
 // (<role dir>/project), never the shared checkout the marker and DELIVERY_PROJECT_ROOT name: every role
@@ -420,22 +421,18 @@ function capRecordProblem(root, record, verifyRecord, n, raises) {
   if (owner.head.kind !== 'decision') return `${record} is not an owner decision`;
   // The authority is the owner's input (ownerRecord), never what the recording agent wrote: not the statement,
   // and not the scope. A scope label `budget:builders_cap=<n>` only narrows the record to that number. A raise
-  // takes the owner's Yes in a question box to capQuestion(n), or words they typed that name n builders with no
-  // negation; a lowering adds nothing, so words about the builders are enough.
+  // takes the owner's Yes in a question box to capQuestion(n) and nothing else: typed words are never read for
+  // one, since a refusal or a remark can name a number too. A lowering adds nothing, so their words about the
+  // builders are enough.
   const labels = (owner.head.scope && owner.head.scope.labels) || [];
   const numbers = labels.filter((l) => /^budget:builders_cap=/.test(l)).map((l) => l.slice(l.indexOf('=') + 1));
   if (numbers.length && !numbers.includes(String(n))) return `${record} is scoped to ${numbers.join(', ')} builders, not ${n}`;
-  const yes = saidYes(owner, owner.home || root, n);
-  if (!yes && !/\bbuilders?\b/i.test(owner.quote)) return `${record} is not about the builders (the owner's quoted words do not name builders)`;
-  if (!raises) return null;
-  const never = require('./lib/gate-context.js').cannotAdd(record, owner);
-  if (never) return never;
-  if (yes || typedRaise(owner, n)) return null;
-  return `${record} does not decide on ${n} builders: the owner's typed words must name "${n} builders" with no "no" or "not", or be their Yes in a question box to the logged question "${capQuestion(n)}" (\`operator.js ask --text "${capQuestion(n)}" --asker chief-of-staff --options "Yes|No" --approves Yes\`, then record the Yes with --answers)`;
+  if (saidYes(owner, owner.home || root, n)) return null;
+  if (raises) return `${record} does not raise the cap to ${n}: only the owner's Yes in a question box to the logged question "${capQuestion(n)}" does (\`operator.js ask --text "${capQuestion(n)}" --asker chief-of-staff --options "Yes|No" --approves Yes\`, then record the Yes with --answers)`;
+  return /\bbuilders?\b/i.test(owner.quote) ? null : `${record} is not about the builders (the owner's quoted words do not name builders)`;
 }
 
 const capQuestion = (n) => `Do you want the team to run up to ${n} builders?`;
-const NUMBER_WORDS = ['one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve'];
 
 // Whether the record is the owner's Yes, tapped in a question box, to capQuestion(n) and nothing else
 function saidYes(owner, store, n) {
@@ -448,14 +445,6 @@ function saidYes(owner, store, n) {
     const a = C.fieldsOf(input.asked);
     return a.multiSelect === false && String(a.choices) === 'Yes,No' && a.answer === 'Yes' && input.text === 'Yes';
   });
-}
-
-// Whether words the owner typed (never a box's option labels, which an agent wrote) name n builders, with no negation
-function typedRaise(owner, n) {
-  if (owner.inputs.some((input) => input.asked)) return false;
-  const count = [n, NUMBER_WORDS[n - 1]].filter(Boolean).join('|');
-  if (!new RegExp(`(?<![\\w.-])(${count})\\s+builders?\\b`, 'i').test(owner.quote)) return false;
-  return !require('./lib/operator-records.js').hasNegation(owner.quote.toLowerCase().replace(/[‘’ʼ]/g, "'"), { before: false });
 }
 
 // recordRoot: where the operator records live. In a role session that is the shared project the role
