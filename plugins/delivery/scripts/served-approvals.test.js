@@ -328,8 +328,12 @@ test('a setting of the whole project takes the serving record that names the pro
   // the cap on builders
   const cap = (record) => require('./team-role.js').setCap(root, 'builders', '4', { record, dryRun: true });
   assert.match(cap(say('Yes, run four builders.', [])).out, /builders_cap stays as it is: .*its scope has to name project:example/);
-  assert.match(cap(say('Yes, tidy the plans.', ['project:example'])).out, /is not about the builders/);
-  const four = say('Yes, run four builders.', ['project:example']);
+  assert.match(require('./team-role.js').setCap(root, 'builders', '1', { record: say('Yes, tidy the plans.', ['project:example']), dryRun: true }).out, /is not about the builders/);
+  // a raise takes the owner's Yes to the logged question, put by the serving Chief of Staff; typed words never raise
+  assert.match(cap(say('Yes, run four builders.', ['project:example'])).out, /does not raise the cap to 4/);
+  const text = 'Do you want the team to run up to 4 builders?';
+  const q = R.recordQuestion({ projectRoot: t.home.root, text, asker: { instance: 'chief-of-staff' }, options: ['Yes', 'No'], by: COS }).id;
+  const four = R.recordDecision({ projectRoot: t.home.root, cite: t.home.askUser(text, 'Yes'), quote: 'Yes', statement: 'x', scope: { beads: [], labels: ['project:example'], initiatives: [] }, answers: [q], by: COS }).id;
   assert.match(cap(four).out, new RegExp(`would set builders_cap to 4 under ${four}`));
   assert.match(cap('dec-chief-of-staff-999999').out, /999999 is not in the operator records of|does not verify/);
   // a new area, on a roadmap's row

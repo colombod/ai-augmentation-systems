@@ -44,6 +44,7 @@
 // naming the cap. No verb retires a builder that holds a live claim or an open pull request (busyProblem). The cap is the
 // owner's to raise: `set-cap builders <n>` takes a decision record and writes the cap only when that
 // record verifies as the owner's own decision (lib/gate-context.js ownerRecord), not taken back or replaced.
+// A raise further takes the owner's Yes in a question box to the question that names <n> builders.
 //
 // Where it writes: in a role session (a directory holding .delivery-role.json), the role's own clone
 // (<role dir>/project), never the shared checkout the marker and DELIVERY_PROJECT_ROOT name: every role
@@ -408,7 +409,7 @@ function setBuilderCount(projectRoot, id, rawCount, { team, hosts, roles, host, 
 
 
 // Why `record` cannot raise the cap, or null: it must verify, stand, and be the owner's own decision.
-function capRecordProblem(root, record, verifyRecord, raises) {
+function capRecordProblem(root, record, verifyRecord, n, raises) {
   if (!/^dec-/.test(String(record || ''))) return 'the cap changes only on an owner decision record: --record <dec-id>';
   const verify = verifyRecord || require('./lib/operator-records.js').verifyRecord;
   let v = null; // what this project's own store says
@@ -418,13 +419,32 @@ function capRecordProblem(root, record, verifyRecord, raises) {
   }
   if (!owner.ok) return owner.why;
   if (owner.head.kind !== 'decision') return `${record} is not an owner decision`;
-  // The authority is the owner's input (ownerRecord); this only checks the decision is about the builders,
-  // so an unrelated decision (say, on how team.json is edited) cannot raise the cap. The scope label is the
-  // precise form; a decision whose words name the builders also counts, as dec-chief-of-staff-000215 does.
+  // The authority is the owner's input (ownerRecord), never what the recording agent wrote: not the statement,
+  // and not the scope. A scope label `budget:builders_cap=<n>` only narrows the record to that number. A raise
+  // takes the owner's Yes in a question box to capQuestion(n) and nothing else: typed words are never read for
+  // one, since a refusal or a remark can name a number too. A lowering adds nothing, so their words about the
+  // builders are enough.
   const labels = (owner.head.scope && owner.head.scope.labels) || [];
-  const words = [owner.head.statement, owner.text].filter(Boolean).join(' ');
-  if (!labels.includes('budget:builders_cap') && !/\bbuilders?\b/i.test(words)) return `${record} is not about the builders (no budget:builders_cap scope, and its words do not name builders)`;
-  return raises ? require('./lib/gate-context.js').cannotAdd(record, owner) : null;
+  const numbers = labels.filter((l) => /^budget:builders_cap=/.test(l)).map((l) => l.slice(l.indexOf('=') + 1));
+  if (numbers.length && !numbers.includes(String(n))) return `${record} is scoped to ${numbers.join(', ')} builders, not ${n}`;
+  if (saidYes(owner, owner.home || root, n)) return null;
+  if (raises) return `${record} does not raise the cap to ${n}: only the owner's Yes in a question box to the logged question "${capQuestion(n)}" does (\`operator.js ask --text "${capQuestion(n)}" --asker chief-of-staff --options "Yes|No" --approves Yes\`, then record the Yes with --answers)`;
+  return /\bbuilders?\b/i.test(owner.quote) ? null : `${record} is not about the builders (the owner's quoted words do not name builders)`;
+}
+
+const capQuestion = (n) => `Do you want the team to run up to ${n} builders?`;
+
+// Whether the record is the owner's Yes, tapped in a question box, to capQuestion(n) and nothing else
+function saidYes(owner, store, n) {
+  const text = capQuestion(n);
+  return owner.inputs.some((input) => {
+    if (!input.asked) return false;
+    const C = require('./lib/confirmation.js');
+    const c = C.check(store, input);
+    if (c.verdict !== 'verified' || !(c.major > 0) || c.question !== text) return false;
+    const a = C.fieldsOf(input.asked);
+    return a.multiSelect === false && String(a.choices) === 'Yes,No' && a.answer === 'Yes' && input.text === 'Yes';
+  });
 }
 
 // recordRoot: where the operator records live. In a role session that is the shared project the role
@@ -434,7 +454,7 @@ function setCap(projectRoot, what, rawN, { record, verifyRecord, recordRoot, dry
   const n = countArg(rawN);
   if (n === null) return { code: 1, out: `team-role: the cap must be a whole number from 1, not ${rawN}` };
   const { team, hosts } = readTeam(projectRoot);
-  const why = capRecordProblem(recordRoot || projectRoot, record, verifyRecord, n > (capOf(team) ?? Infinity));
+  const why = capRecordProblem(recordRoot || projectRoot, record, verifyRecord, n, n > (capOf(team) ?? Infinity));
   if (why) return { code: 1, out: `team-role: builders_cap stays as it is: ${why}` };
   if (capOf(team) === n) return { code: 1, out: `team-role: builders_cap is already ${n}` };
   return writeTeam(projectRoot, { ...team, budget: { ...(team.budget || {}), builders_cap: n } }, hosts,
