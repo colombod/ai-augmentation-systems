@@ -143,13 +143,16 @@ test('evidence add keeps its row and warns when bd fails after the row is on dis
   assert.equal(again.code, 0, again.out);
   assert.doesNotMatch(again.out, /not recorded/);
   assert.equal(G.headProblem(G.readEvidenceChecked(root, BEAD), good.show(BEAD)), null);
-  // every write failing from the start: the bead is not told of the row, so none is added
+  // every write failing from the start: the row is kept all the same, unannounced, and is refused until a later write
   good.update(BEAD, { removeLabels: [G.STATE.verified] });
   const count = G.readEvidence(root, BEAD).length;
   const none = second({ ...good, update: (id) => { throw new Error(`bd update ${id}: Error: database is locked`); } });
-  assert.equal(none.code, 1, none.out);
-  assert.equal(G.readEvidence(root, BEAD).length, count);
-  assert.match(none.out, /nothing is added to the evidence of ex-vault-0n9-3/);
+  assert.equal(none.code, 0, none.out);
+  assert.equal(G.readEvidence(root, BEAD).length, count + 1);
+  assert.match(none.out, /its evidence_head is not recorded/);
+  assert.match(G.headProblem(G.readEvidenceChecked(root, BEAD), good.show(BEAD)), /not the recorded row/);
+  assert.equal(second(good).code, 0);
+  assert.equal(G.headProblem(G.readEvidenceChecked(root, BEAD), good.show(BEAD)), null);
   // the read after the row fails: the bead answers until a row has been added, then no more
   const held = G.readEvidence(root, BEAD).length;
   const blind = second({ ...good, show: (id) => { if (G.readEvidence(root, BEAD).length > held) throw new Error(`bd show ${id} --json: Error: database is locked`); return good.show(id); } });
@@ -163,7 +166,7 @@ test('evidence add keeps its row and warns when bd fails after the row is on dis
   assert.match(side.out, /Kept as side arm ev-ex-vault-0n9-3-\d+\.\nwarning: ev-ex-vault-0n9-3-\d+ is written, but bd did not take the write \(Error: database is locked\), so its evidence_head is not recorded/);
 });
 
-// 8l1.4.1.2.1.1: the bead is told of a row before it is appended, and a head write that fails after it refuses nothing
+// 8l1.4.1.2.1.1: the bead is told of a row before it is appended, so a head write that fails after it refuses nothing
 function ledgerFixture() {
   const evidence = require('./evidence.js');
   const G = require('./lib/gates.js');
@@ -172,7 +175,7 @@ function ledgerFixture() {
   const good = memBd([storyBead({ metadata: { deployed_sha: sha, deployed_at: '2026-11-14T09:00:00.000Z' } })]);
   const owner = require('./testing/gate-fixture.js').ownerVerify('dec-chief-of-staff-1');
   const run = (bd, args) => evidence.main(args, { cwd: root, env: {}, bd, now: '2026-11-14T10:00:00.000Z', who: who('delivery-lead'), verifyRecord: owner });
-  const add = (criterion, bd = good) => run(bd, ['add', BEAD, '--criterion', criterion, '--result', 'pass', '--surface', 'S1', '--sha', sha, '--record', 'dec-chief-of-staff-1']);
+  const add = (criterion, bd = good, result = 'pass') => run(bd, ['add', BEAD, '--criterion', criterion, '--result', result, '--surface', 'S1', '--sha', sha, '--record', 'dec-chief-of-staff-1']);
   const deploy = () => run(good, ['state', BEAD, 'deployed', '--sha', sha]);
   // a store that refuses the writes of one field, so many times
   const failing = (key, times = Infinity) => {
@@ -191,13 +194,65 @@ function ledgerFixture() {
   return { G, root, good, add, deploy, failing, problem, meta, file, lines, byHand };
 }
 
-test('evidence add: nothing is appended where the bead cannot be told of the row first', () => {
-  const { G, root, add, failing, problem } = ledgerFixture();
-  const r = add('1', failing('evidence_pending'));
-  assert.equal(r.code, 1, r.out);
-  assert.match(r.out, /nothing is added to the evidence of ex-vault-0n9-3: bd did not take the write/);
-  assert.equal(G.readEvidence(root, BEAD).length, 0);
+test('evidence add: a fail result is kept where the bead cannot be told of the row first', () => {
+  const { G, root, add, failing, problem, meta } = ledgerFixture();
+  const r = add('1', failing('evidence_pending'), 'fail');
+  assert.equal(r.code, 0, r.out);
+  assert.equal(G.readEvidence(root, BEAD)[0].result, 'fail');
+  assert.equal(meta().evidence_head.seq, 1);
   assert.equal(problem(), null);
+});
+
+test('an andon on a row whose head write failed stops all the same', () => {
+  const { root, add, failing, good } = ledgerFixture();
+  const { triggerState } = require('./lib/goal.js');
+  add('1');
+  add('2', failing('evidence_head'), 'fail');
+  assert.equal(triggerState(root, `andon:ev-${BEAD}-2`, { bead: good.show(BEAD) }).open, true);
+  // the first row of a bead, with no head recorded at all
+  const first = ledgerFixture();
+  first.add('1', first.failing('evidence_head'), 'fail');
+  assert.equal(triggerState(first.root, `andon:ev-${BEAD}-1`, { bead: first.good.show(BEAD) }).open, true);
+});
+
+test('an announced row that never lands leaves a head already behind accepted', () => {
+  const { G, add, failing, problem, meta, file, lines } = ledgerFixture();
+  add('1');
+  add('2', failing('evidence_head'));
+  // the next row is announced and the process stops before it is written
+  const append = fs.appendFileSync;
+  fs.appendFileSync = (f, ...rest) => { if (f === file) throw new Error('killed'); return append(f, ...rest); };
+  try { assert.throws(() => add('1'), /killed/); } finally { fs.appendFileSync = append; }
+  assert.equal(lines().length, 2);
+  assert.equal(meta().evidence_head.seq, 2);
+  assert.equal(problem(), null);
+  assert.equal(G.readEvidence(require('path').resolve(file, '../../..'), BEAD).length, 2);
+});
+
+test('an announcement still standing in for the head is not replaced where that head cannot be recorded', () => {
+  const { add, failing, problem, meta, file, lines } = ledgerFixture();
+  add('1');
+  add('2', failing('evidence_head'));
+  const append = fs.appendFileSync;
+  fs.appendFileSync = (f, ...rest) => { if (f === file) throw new Error('killed'); return append(f, ...rest); };
+  try { assert.throws(() => add('1', failing('evidence_head')), /killed/); } finally { fs.appendFileSync = append; }
+  assert.equal(lines().length, 2);
+  assert.equal(meta().evidence_pending.seq, 2);
+  assert.equal(problem(), null);
+});
+
+test('the ledger lock is kept while its holder runs, and broken once the holder is gone', () => {
+  const { G, root, add, file } = ledgerFixture();
+  add('1');
+  const lock = `${file}.lock`;
+  const old = () => fs.utimesSync(lock, new Date(Date.now() - 600000), new Date(Date.now() - 600000));
+  fs.writeFileSync(lock, String(process.pid));
+  old();
+  const { withLock } = require('./lib/lock.js');
+  assert.throws(() => withLock(lock, () => 1, { strict: true, waitMs: 20, staleMs: 30 * 60000, owner: true }), (err) => err.code === 'LOCK_HELD');
+  const dead = require('child_process').spawnSync(process.execPath, ['-e', '0']).pid;
+  fs.writeFileSync(lock, String(dead));
+  assert.equal(G.ledgerLock(root, BEAD, () => fs.readFileSync(lock, 'utf8')), String(process.pid));
 });
 
 test('evidence add: a failed head write is retried, and a head left behind is not refused and is recorded by the next command', () => {

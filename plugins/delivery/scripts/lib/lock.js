@@ -5,20 +5,29 @@
 const fs = require('fs');
 const path = require('path');
 
-function withLock(lockFile, fn, { waitMs = 500, staleMs = 5000, strict = false } = {}) {
+// owner: the lock names its holder's process, and is broken as soon as that process is gone; a running holder keeps it
+// until staleMs.
+const gone = (lockFile) => {
+  const pid = Number(fs.readFileSync(lockFile, 'utf8'));
+  if (!pid) return false;
+  try { process.kill(pid, 0); return false; } catch (err) { return err.code === 'ESRCH'; }
+};
+
+function withLock(lockFile, fn, { waitMs = 500, staleMs = 5000, strict = false, owner = false } = {}) {
   fs.mkdirSync(path.dirname(lockFile), { recursive: true });
   const until = Date.now() + waitMs;
   let fd = null;
   while (fd === null) {
     try { fd = fs.openSync(lockFile, 'wx'); } catch (err) {
-      try { if (Date.now() - fs.statSync(lockFile).mtimeMs > staleMs) fs.unlinkSync(lockFile); } catch (e) { /* gone */ }
+      try { if (Date.now() - fs.statSync(lockFile).mtimeMs > staleMs || (owner && gone(lockFile))) fs.unlinkSync(lockFile); } catch (e) { /* gone */ }
       if (Date.now() > until) {
-        if (strict) throw new Error(`${path.basename(lockFile)} is held by another writer; retry in a moment`, { cause: err });
+        if (strict) throw Object.assign(new Error(`${path.basename(lockFile)} is held by another writer; retry in a moment`, { cause: err }), { code: 'LOCK_HELD' });
         break;
       }
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
     }
   }
+  if (owner) fs.writeSync(fd, String(process.pid));
   try { return fn(); } finally { if (fd !== null) { try { fs.closeSync(fd); fs.unlinkSync(lockFile); } catch (e) { /* gone */ } } }
 }
 

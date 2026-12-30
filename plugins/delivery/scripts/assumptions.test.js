@@ -809,7 +809,7 @@ test('a probe row is recorded by hand: it names the machine team.json gives the 
 });
 
 // 8l1.4.1.2.1.1: a probe's head that cannot be written is tried again, and the row stands on the announced one
-test('a probe whose head write fails is retried, counts, and nothing is added where the bead cannot be told first', () => {
+test('a probe whose head write fails is retried and counts, and one whose bead cannot be told first is kept', () => {
   const G = require('./lib/gates.js');
   const t = setup([A8()]);
   const spike = 'ex-vault-spike-a-8';
@@ -830,6 +830,7 @@ test('a probe whose head write fails is retried, counts, and nothing is added wh
   assert.equal(G.headProblem(G.readEvidenceChecked(t.root, spike), t.bd.show(spike)), null);
   refused = 0;
   failing('evidence_pending', Infinity);
-  assert.throws(() => t.rcProbe('third'), /nothing is added/);
-  assert.equal(G.readEvidence(t.root, spike).length, 2);
+  t.rcProbe('third');
+  assert.equal(G.readEvidence(t.root, spike).length, 3);
+  assert.equal(G.headProblem(G.readEvidenceChecked(t.root, spike), t.bd.show(spike)), null);
 });

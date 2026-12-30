@@ -431,8 +431,9 @@ function headProblem(checked, bead) {
 }
 
 // One writer at a time, from the announcement of a row to the record of its head, so that a later head is never
-// overwritten by an earlier one. Long times: the tracker is written while the lock is held.
-const ledgerLock = (root, bead, fn) => withLock(`${evidenceFile(root, bead)}.lock`, fn, { strict: true, waitMs: 60000, staleMs: 200000 });
+// overwritten by an earlier one. The tracker is written while the lock is held, which can take minutes, so the lock is
+// the holder's for as long as its process runs.
+const ledgerLock = (root, bead, fn) => withLock(`${evidenceFile(root, bead)}.lock`, fn, { strict: true, waitMs: 60000, staleMs: 30 * 60000, owner: true });
 
 // A field of the bead's metadata written from a fresh read, tried three times since a busy tracker answers the next
 // call: null, or why it was not written.
@@ -452,14 +453,24 @@ function writeHeadField(store, id, key, head) {
   return why;
 }
 
-// appendEvidence for a script that records the head in the tracker: the row to come is announced first, and nothing is
-// appended when that fails. after(full) runs under the same lock; without one the head is written, and full.unrecorded
-// says why where it was not (the announced head then stands in for it, headBehind).
+// Records a head that is behind the file only by an announced row: { head } as recorded, {} where there is nothing to
+// record, { failed: true } where the tracker could not be read or written.
+function catchUp(store, root, id) {
+  const bead = require('./bd.js').lookupBead(store, id).bead;
+  if (!bead) return { failed: true };
+  const m = bead.metadata || {};
+  const checked = readEvidenceChecked(root, id);
+  if (!headBehind(checked, m.evidence_head, m.evidence_pending) || (m.evidence_head && m.evidence_head.hash === checked.head.hash)) return {};
+  return writeHeadField(store, id, 'evidence_head', checked.head) ? { failed: true } : { head: checked.head };
+}
+
+// appendEvidence for a script that records the head in the tracker: the row to come is announced first, so that a head
+// left behind it is not taken for a change by hand (headBehind). The row is appended whether or not the tracker takes
+// the announcement: a result is never lost to a busy tracker. An announcement that still stands in for an unrecorded
+// head is not replaced. after(full) runs under the same lock; without one the head is written, and full.unrecorded says
+// why where it was not.
 function appendRecorded(store, root, id, row, { recorded = null, after = null } = {}) {
-  const announce = (head) => {
-    const why = writeHeadField(store, id, 'evidence_pending', head);
-    if (why) throw Object.assign(new Error(`nothing is added to the evidence of ${id}: ${why}. Run the same command again once bd answers, or message the Delivery Manager`), { code: 'EVIDENCE_CHANGED', notTaken: why });
-  };
+  const announce = (head) => { if (!catchUp(store, root, id).failed) writeHeadField(store, id, 'evidence_pending', head); };
   const record = (full) => {
     const why = writeHeadField(store, id, 'evidence_head', full.head);
     return why ? Object.assign(full, { unrecorded: why }) : full;
@@ -635,4 +646,4 @@ function recordedOn(who) {
 const byHandText = (row) => (row.recorded_on ? `recorded by hand on this machine (${row.recorded_on})` : row.no_machine ? `no machine declared: ${row.no_machine}` : null);
 
 module.exports = { recordedOn, byHandText, byRealityCheck, checkCovered, checkedAreas, checkScriptGap, checkScriptCommandless, parseStory, storyFromBead, beadCriteriaDrift, storyHash, criterionHash, storySurface, isStoryBead, isStoryChild, openUnder, childAsRead, readyFindings, shippableState, scopeDrift, claimDivergence, stateOf, viewState, unrecorded, stateText, provenAt, stateCounts, unverifiedOver, areaOf,
-  readEvidence, readEvidenceChecked, headProblem, appendEvidence, appendRecorded, ledgerLock, writeHeadField, evidenceFile, roleOfActor, authorsOf, shaMatch, rowProblem, waiversOf, doneCheck, initiativeOf, STATE, DEFAULT_MAX_UNVERIFIED };
+  readEvidence, readEvidenceChecked, headProblem, appendEvidence, appendRecorded, ledgerLock, catchUp, headBehind, evidenceFile, roleOfActor, authorsOf, shaMatch, rowProblem, waiversOf, doneCheck, initiativeOf, STATE, DEFAULT_MAX_UNVERIFIED };

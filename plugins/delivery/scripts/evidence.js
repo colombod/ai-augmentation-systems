@@ -63,11 +63,10 @@ function done(bead, inp) {
 
 // Append a row and record the new chain head in the bead (evidence_head), so the gate can tell a row
 // written here from one written by hand, the last row included.
-// The bead is told of the row before it is appended, so one that cannot be written to gets no row. Where the head
-// itself is then not recorded, the row stands and the caller says so (headProblem).
+// Where the head is not recorded, the row stands and the caller says so (headProblem).
 function record(store, root, id, row, recorded) {
   const full = G.appendRecorded(store, root, id, row, { recorded });
-  return full.unrecorded ? Object.assign(full, { headProblem: `warning: ${full.id} is written, but ${full.unrecorded}, so its evidence_head is not recorded: the row counts all the same, and the next evidence.js command that writes to ${id} records it` }) : full;
+  return full.unrecorded ? Object.assign(full, { headProblem: `warning: ${full.id} is written, but ${full.unrecorded}, so its evidence_head is not recorded: run an evidence.js command that writes to ${id} once bd answers, or message the Delivery Manager` }) : full;
 }
 // The same for a tie. Where the tracker did not take the new head, the row is taken out again, so that the pass rows beside
 // it go on counting: { full } or { undone: why }. unsure: whether the tracker took it cannot be read, so the row stays.
@@ -94,21 +93,14 @@ function recordTie(store, root, id, row, recorded) {
     }
     return { full };
   };
-  try { return G.appendRecorded(store, root, id, row, { recorded, after }); } catch (err) {
-    if (err.notTaken) return { undone: err.notTaken };
-    throw err;
-  }
+  return G.appendRecorded(store, root, id, row, { recorded, after });
 }
 // A head left behind by an earlier failed write is recorded by the next command that writes.
 function repairHead(store, root, bead) {
   if (!(bead.metadata || {}).evidence_pending) return;
   G.ledgerLock(root, bead.id, () => {
-    const fresh = require('./lib/bd.js').lookupBead(store, bead.id).bead;
-    if (!fresh) return;
-    const ev = G.readEvidenceChecked(root, bead.id);
-    const want = (fresh.metadata || {}).evidence_head;
-    if (!ev.head || (want && want.hash === ev.head.hash) || G.headProblem(ev, fresh)) return;
-    if (!G.writeHeadField(store, bead.id, 'evidence_head', ev.head)) bead.metadata = { ...bead.metadata, evidence_head: ev.head };
+    const { head } = G.catchUp(store, root, bead.id);
+    if (head) bead.metadata = { ...bead.metadata, evidence_head: head };
   });
 }
 const headNote = (row) => (row.headProblem ? `\n${row.headProblem}` : '');
@@ -190,7 +182,7 @@ function tie(cmd, a, { who, store, bead, inp, by, actor, at, verifyRecord }) {
 
 // via: { by: 'reality-check', capture, observed_version, step_hash, run_steps, overrides } when reality-check.js run-record writes the row
 function main(argv, opts) {
-  try { return run(argv, opts); } catch (err) { if (err.code === 'EVIDENCE_CHANGED') return refuse(err.message); throw err; }
+  try { return run(argv, opts); } catch (err) { if (err.code === 'EVIDENCE_CHANGED' || err.code === 'LOCK_HELD') return refuse(err.message); throw err; }
 }
 function run(argv, { cwd = process.cwd(), env = process.env, bd, storeFor, now, verifyRecord, who: given, via, live, roster } = {}) {
   const a = parse(argv);

@@ -1573,7 +1573,7 @@ test('trace: a tie the tracker did not take leaves the evidence as it was', () =
     return [text, fs.readFileSync(file, 'utf8')];
   };
   const w = finished();
-  const [was, is] = same(w, (bd) => { bd.update = () => { throw new Error('database is locked'); }; }, /nothing is changed for ex-vault-01: bd did not take the write \(database is locked\)\. Run the same command again/);
+  const [was, is] = same(w, (bd) => { bd.update = () => { throw new Error('database is locked'); }; }, /nothing is changed for ex-vault-01: the tracker did not take it: database is locked\. Run the same command again/);
   assert.equal(is, was);
   assert.deepEqual(answers(w), { 'FR-1': 'proven', 'FR-2': 'no story names it' });
   // it answered no more: what it holds is not known, so the row stays and that is said

@@ -383,7 +383,9 @@ function andonState(root, rowId, { bead, atPause } = {}) {
     const problem = bead ? G.headProblem(ev, bead) : ev.problem;
     if (problem) return { open: false, why: `the evidence of ${m[1]} does not verify: ${problem}` };
   } else {
-    const want = bead.metadata && bead.metadata.evidence_head;
+    // a head behind by an announced row stands in for it, as for the gates (gates.js headBehind)
+    const recorded = bead.metadata && bead.metadata.evidence_head;
+    const want = G.headBehind(ev, recorded, bead.metadata && bead.metadata.evidence_pending) ? ev.head : recorded;
     const n = want ? want.seq : 0;
     const hashAt = n === ev.rows.length ? ev.head && ev.head.hash : (ev.rows[n] && ev.rows[n].prev);
     if (!want || !Number.isInteger(n) || hashAt !== want.hash) return { open: true, bead: m[1], held: 'the evidence no longer matches its recorded head' };
