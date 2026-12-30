@@ -1578,7 +1578,7 @@ test('trace: a tie the tracker did not take leaves the evidence as it was', () =
   assert.deepEqual(answers(w), { 'FR-1': 'proven', 'FR-2': 'no story names it' });
   // it answered no more: what it holds is not known, so the row stays and that is said
   const u = finished();
-  const [a, b] = same(u, (bd) => { bd.update = () => { bd.show = () => { throw new Error('gone'); }; throw new Error('gone'); }; }, /whether the tracker recorded it is not known .*run evidence\.js check ex-vault-01/);
+  const [a, b] = same(u, (bd) => { const { update } = bd; let n = 0; bd.update = (...x) => { if (!n++) return update(...x); bd.show = () => { throw new Error('gone'); }; throw new Error('gone'); }; }, /whether the tracker recorded it is not known .*run evidence\.js check ex-vault-01/);
   assert.ok(b.length > a.length);
   // taken although it answered with an error
   const t = finished(); const { update } = t.bd;

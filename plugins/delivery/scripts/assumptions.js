@@ -120,9 +120,8 @@ function add(root, who, a) {
 
 function appendRow(root, store, id, row) {
   const held = (showOf(store, id) || {}).metadata || {};
-  const full = G.appendEvidence(root, id, row, { recorded: held.evidence_head });
-  store.update(id, { metadata: { ...held, evidence_head: full.head } });
-  return full;
+  // a head that is not recorded does not undo the row: the announced one stands in for it (gates.js)
+  return G.appendRecorded(store, root, id, row, { recorded: held.evidence_head });
 }
 // where a probe row was recorded, said wherever the row is read; a row from before this was kept says so
 const recordedWhere = (row) => G.byHandText(row) || 'where it was recorded: not kept';
@@ -313,7 +312,7 @@ module.exports = { main, isSpike };
 
 if (require.main === module) {
   let r;
-  try { r = main(process.argv.slice(2)); } catch (err) { r = err.code === 'EVIDENCE_CHANGED' ? { code: 1, out: `assumptions.js: ${err.message}` } : { code: 2, out: `assumptions.js: ${err.message}\n${USAGE}` }; }
+  try { r = main(process.argv.slice(2)); } catch (err) { r = err.code === 'EVIDENCE_CHANGED' || err.code === 'LOCK_HELD' ? { code: 1, out: `assumptions.js: ${err.message}` } : { code: 2, out: `assumptions.js: ${err.message}\n${USAGE}` }; }
   process.stdout.write(`${r.out}\n`);
   process.exitCode = r.code;
 }

@@ -63,42 +63,45 @@ function done(bead, inp) {
 
 // Append a row and record the new chain head in the bead (evidence_head), so the gate can tell a row
 // written here from one written by hand, the last row included.
-// A bead that cannot be read back is not written to: nothing says it is there, or what it holds.
-// The row stands, the head is left unrecorded, and the caller says so (headProblem).
+// Where the head is not recorded, the row stands and the caller says so (headProblem).
 function record(store, root, id, row, recorded) {
-  const full = G.appendEvidence(root, id, row, { recorded });
-  const fresh = require('./lib/bd.js').lookupBead(store, id);
-  const unrecorded = (why) => Object.assign(full, { headProblem: `warning: ${full.id} is written, but ${why}, so its evidence_head is not recorded: run the same command again once bd answers, or message the Delivery Manager` });
-  if (!fresh.bead) return unrecorded(require('./lib/bd.js').lookupProblem(id, fresh));
-  try { store.update(id, { metadata: { ...(fresh.bead.metadata || {}), evidence_head: full.head } }); } catch (err) { return unrecorded(`bd did not take the write (${require('./lib/bd.js').readError(err)})`); }
-  return full;
+  const full = G.appendRecorded(store, root, id, row, { recorded });
+  return full.unrecorded ? Object.assign(full, { headProblem: `warning: ${full.id} is written, but ${full.unrecorded}, so its evidence_head is not recorded: run an evidence.js command that writes to ${id} once bd answers, or message the Delivery Manager` }) : full;
 }
 // The same for a tie. Where the tracker did not take the new head, the row is taken out again, so that the pass rows beside
 // it go on counting: { full } or { undone: why }. unsure: whether the tracker took it cannot be read, so the row stays.
 function recordTie(store, root, id, row, recorded) {
   const B = require('./lib/bd.js');
   const fs = require('fs');
-  const full = G.appendEvidence(root, id, row, { recorded });
-  const undo = (why) => {
-    const file = G.evidenceFile(root, id);
-    const line = `${JSON.stringify(full)}\n`;
-    return require('./lib/lock.js').withLock(`${file}.lock`, () => {
+  const after = (full) => {
+    const undo = (why) => {
+      const file = G.evidenceFile(root, id);
+      const line = `${JSON.stringify(full)}\n`;
       const text = fs.readFileSync(file, 'utf8');
       if (!text.endsWith(line)) return { full, unsure: why };
       if (text === line) fs.rmSync(file); else fs.truncateSync(file, Buffer.byteLength(text) - Buffer.byteLength(line));
       return { undone: why };
-    }, { strict: true, waitMs: 2000 });
+    };
+    const fresh = B.lookupBead(store, id);
+    if (!fresh.bead) return undo(B.lookupProblem(id, fresh));
+    try { store.update(id, { metadata: { ...(fresh.bead.metadata || {}), evidence_head: full.head } }); } catch (err) {
+      const why = `the tracker did not take it: ${String(err.message).split('\n')[0]}`;
+      const back = B.lookupBead(store, id);
+      if (!back.bead) return { full, unsure: why };
+      const head = (back.bead.metadata || {}).evidence_head;
+      if (!head || head.hash !== full.head.hash) return undo(why);
+    }
+    return { full };
   };
-  const fresh = B.lookupBead(store, id);
-  if (!fresh.bead) return undo(B.lookupProblem(id, fresh));
-  try { store.update(id, { metadata: { ...(fresh.bead.metadata || {}), evidence_head: full.head } }); } catch (err) {
-    const why = `the tracker did not take it: ${String(err.message).split('\n')[0]}`;
-    const back = B.lookupBead(store, id);
-    if (!back.bead) return { full, unsure: why };
-    const head = (back.bead.metadata || {}).evidence_head;
-    if (!head || head.hash !== full.head.hash) return undo(why);
-  }
-  return { full };
+  return G.appendRecorded(store, root, id, row, { recorded, after });
+}
+// A head left behind by an earlier failed write is recorded by the next command that writes.
+function repairHead(store, root, bead) {
+  if (!(bead.metadata || {}).evidence_pending) return;
+  G.ledgerLock(root, bead.id, () => {
+    const { head } = G.catchUp(store, root, bead.id);
+    if (head) bead.metadata = { ...bead.metadata, evidence_head: head };
+  });
 }
 const headNote = (row) => (row.headProblem ? `\n${row.headProblem}` : '');
 
@@ -179,7 +182,7 @@ function tie(cmd, a, { who, store, bead, inp, by, actor, at, verifyRecord }) {
 
 // via: { by: 'reality-check', capture, observed_version, step_hash, run_steps, overrides } when reality-check.js run-record writes the row
 function main(argv, opts) {
-  try { return run(argv, opts); } catch (err) { if (err.code === 'EVIDENCE_CHANGED') return refuse(err.message); throw err; }
+  try { return run(argv, opts); } catch (err) { if (err.code === 'EVIDENCE_CHANGED' || err.code === 'LOCK_HELD') return refuse(err.message); throw err; }
 }
 function run(argv, { cwd = process.cwd(), env = process.env, bd, storeFor, now, verifyRecord, who: given, via, live, roster } = {}) {
   const a = parse(argv);
@@ -228,10 +231,11 @@ function run(argv, { cwd = process.cwd(), env = process.env, bd, storeFor, now, 
   const bead = found.bead;
   if (cmd === 'sprint-line') return { code: 0, out: sprintLine(bead).join('\n') || 'nothing to tell the owner' };
   const inp = { ...gateInputs(who.root, bead, { bd: store, team: who.team }), recordOk: recordChecker(who.root, verifyRecord, bead) };
-  const m = bead.metadata || {};
 
   if (cmd === 'list') return { code: 0, out: inp.rows.map((r) => JSON.stringify(r)).join('\n') || `no evidence for ${id}` };
   if (cmd === 'check') { const d = done(bead, inp); return { code: d.ok ? 0 : 1, out: doneText(d) }; }
+  repairHead(store, who.root, bead);
+  const m = bead.metadata || {};
 
   const by = who.roleId;
   const actor = who.actor || who.instance;
