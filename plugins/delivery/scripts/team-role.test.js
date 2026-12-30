@@ -345,6 +345,46 @@ test('team-role set-cap builders: the owner\'s Yes to the logged question raises
   assert.equal(p.team().budget.builders_cap, 7);
 });
 
+test('team-role set-cap builders: a lowering spends every Yes said before it, and a new Yes raises again', () => {
+  const made = capProject((g) => {
+    const old = answered(g, upTo(5), 'Yes');
+    return { old, down: g.decide(g.say('Run two builders.'), 'Run two builders.'), again: () => answered(g, upTo(5), 'Yes') };
+  });
+  const p = made.p;
+  const { old, down, again } = p.extra;
+  const set = (n, id) => cli(p.root, 'set-cap', 'builders', n, '--record', id);
+  assert.equal(set('5', old).status, 0);
+  assert.equal(set('2', down).status, 0);
+  for (const id of [old, made.five]) {
+    const r = set('5', id);
+    assert.equal(r.status, 1, r.stdout);
+    assert.match(r.stderr, /does not raise the cap to 5: the owner lowered the cap after that Yes/);
+    assert.equal(p.team().budget.builders_cap, 2);
+  }
+  const later = set('5', again());
+  assert.equal(later.status, 0, later.stderr);
+  assert.equal(p.team().budget.builders_cap, 5);
+});
+
+// a Yes is the owner's only as a box of one choice, between Yes and No, with nothing typed in its place
+test('team-role set-cap builders: a Yes from a box of several choices, with other options or with other words does not raise', () => {
+  const C = require('./lib/confirmation.js');
+  const p = project();
+  const question = upTo(5);
+  const box = { multiSelect: false, choices: ['Yes', 'No'], answer: 'Yes' };
+  const cases = [[box, 'Yes', 0], [{ ...box, multiSelect: true }, 'Yes', 1], [{ ...box, choices: ['Yes', 'No', 'Later'] }, 'Yes', 1], [box, 'Yes, but only three builders', 1]];
+  const { check, fieldsOf } = C;
+  try {
+    C.check = () => ({ verdict: 'verified', major: 1, question });
+    for (const [fields, text, code] of cases) {
+      C.fieldsOf = () => fields;
+      const verifyRecord = () => ({ ok: true, notes: [], chain: [{ kind: 'decision', quote: 'Yes' }, { kind: 'input', source: 'human', text, asked: 'box', ts: new Date().toISOString() }] });
+      const r = setCap(p.root, 'builders', '5', { record: 'dec-x-1', verifyRecord, dryRun: true });
+      assert.equal(r.code, code, `${JSON.stringify(fields)} ${text}: ${r.out}`);
+    }
+  } finally { Object.assign(C, { check, fieldsOf }); }
+});
+
 // the statement is what the recording agent wrote, and the unquoted words say anything: neither counts
 test('team-role set-cap builders: the recording agent\'s statement and the unquoted words count for nothing', () => {
   const p = project();

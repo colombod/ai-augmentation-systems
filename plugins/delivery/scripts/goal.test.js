@@ -204,7 +204,7 @@ test('goal ask: the number of builders names set-cap', () => {
     assert.equal(r.out.split('\n').length, 1);
     assert.deepEqual(r.calls, []);
   }
-  assert.match(askAs('builders_cap', 'more').out, /set-cap builders <n> --record <dec-id>/);
+  assert.match(askAs('builders_cap', 'more').out, /set-cap builders <n> --record <dec-id>`; a raise needs the owner's Yes in a question box/);
   assert.match(askAs('builders_cap', '2', 'builder').out, /\nMessage the Chief of Staff\.$/);
 });
 

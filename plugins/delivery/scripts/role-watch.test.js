@@ -360,6 +360,7 @@ test('TR-6: at builders_cap the pass raises the cap to the Chief of Staff once i
   assert.equal(inbox('staffing').length, 0, 'no command the roster refuses is queued');
   assert.equal(inbox('cos-1').length, 1);
   assert.match(inbox('cos-1')[0].message, /raise builders_cap to 3/);
+  assert.match(inbox('cos-1')[0].message, /a raise needs the owner's Yes in a question box to the logged question "Do you want the team to run up to 3 builders\?"/);
   assert.match(String(bd.show('ex-p0').notes), /asked cos-1 once for the owner to raise builders_cap to 3/);
   const later = '2026-11-03T02:16:00Z';
   RW.record(h.root, RW.pass(facts({ now: later, ready, cap: 2, chief: 'cos-1', wakes: nightWakes(later) })), { bd, actor: 'dev@pc/delivery-lead' });

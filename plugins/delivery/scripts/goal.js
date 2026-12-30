@@ -104,7 +104,7 @@ function main(argv, { cwd = process.cwd(), env = process.env, now, who: given, v
     if (!Goal.isField(field)) {
       // the number of builders is not a goal setting: the refusal names the one command that changes it
       const builders = ['builders_cap', 'budget.builders_cap'].includes(field)
-        ? ` The number of builders is changed on the owner's recorded words with \`${require('./lib/launcher.js').scriptCommand('team-role.js', who.root)} set-cap builders ${/^[1-9]\d*$/.test(value) ? value : '<n>'} --record <dec-id>\`.` : '';
+        ? ` The number of builders is changed on the owner's recorded words with \`${require('./lib/launcher.js').scriptCommand('team-role.js', who.root)} set-cap builders ${/^[1-9]\d*$/.test(value) ? value : '<n>'} --record <dec-id>\`; ${require('./team-role.js').raiseNeeds(/^[1-9]\d*$/.test(value) ? value : '<n>')}.` : '';
       return { code: 1, out: `goal.js: refused: ${field} is not a goal setting, so nothing was asked. The settings are: ${Object.keys(Goal.FIELDS).join(', ')}.${builders}` };
     }
     const text = Goal.questionText(field, value, { product: resuming ? asked : null, name: Goal.projectName(who.root) });
