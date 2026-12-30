@@ -134,7 +134,7 @@ test('evidence add keeps its row and warns when bd fails after the row is on dis
   assert.match(second(good).out, /all criteria verified: state-verified/);
   // the write before that one, of the row's head on the bead, can fail the same way
   const rows = G.readEvidence(root, BEAD).length;
-  const noHead = second({ ...good, update: (id, change) => { if ((change.metadata || {}).evidence_head) throw new Error(`bd update ${id}: Error: database is locked`); good.update(id, change); } });
+  const noHead = second({ ...good, update: (id, change) => { if (JSON.stringify((change.metadata || {}).evidence_head) !== JSON.stringify(good.show(id).metadata.evidence_head) && change.metadata) throw new Error(`bd update ${id}: Error: database is locked`); good.update(id, change); } });
   assert.equal(noHead.code, 0, noHead.out);
   assert.equal(G.readEvidence(root, BEAD).length, rows + 1);
   assert.match(noHead.out, /is written, but bd did not take the write \(Error: database is locked\), so its evidence_head is not recorded/);
@@ -143,14 +143,13 @@ test('evidence add keeps its row and warns when bd fails after the row is on dis
   assert.equal(again.code, 0, again.out);
   assert.doesNotMatch(again.out, /not recorded/);
   assert.equal(G.headProblem(G.readEvidenceChecked(root, BEAD), good.show(BEAD)), null);
-  // every write failing: the head's and then the label's, on a bead that is not yet labelled
+  // every write failing from the start: the bead is not told of the row, so none is added
   good.update(BEAD, { removeLabels: [G.STATE.verified] });
   const count = G.readEvidence(root, BEAD).length;
   const none = second({ ...good, update: (id) => { throw new Error(`bd update ${id}: Error: database is locked`); } });
-  assert.equal(none.code, 0, none.out);
-  assert.equal(G.readEvidence(root, BEAD).length, count + 1);
-  assert.match(none.out, /its evidence_head is not recorded/);
-  assert.match(none.out, /the verified label of ex-vault-0n9-3 was not updated/);
+  assert.equal(none.code, 1, none.out);
+  assert.equal(G.readEvidence(root, BEAD).length, count);
+  assert.match(none.out, /nothing is added to the evidence of ex-vault-0n9-3/);
   // the read after the row fails: the bead answers until a row has been added, then no more
   const held = G.readEvidence(root, BEAD).length;
   const blind = second({ ...good, show: (id) => { if (G.readEvidence(root, BEAD).length > held) throw new Error(`bd show ${id} --json: Error: database is locked`); return good.show(id); } });
@@ -159,48 +158,89 @@ test('evidence add keeps its row and warns when bd fails after the row is on dis
   assert.match(blind.out, /is written, but bead ex-vault-0n9-3 could not be read: .*so its evidence_head is not recorded/);
   // a row kept as a side arm, on another sha than the deployed one, says so too
   const side = evidence.main(['add', BEAD, '--criterion', '2', '--result', 'pass', '--surface', 'S1', '--sha', 'ffffffff', '--record', 'dec-chief-of-staff-1'],
-    { cwd: root, env: {}, bd: { ...good, update: (id) => { throw new Error(`bd update ${id}: Error: database is locked`); } }, now: '2026-11-14T10:00:00.000Z', who: who('delivery-lead'), verifyRecord: require('./testing/gate-fixture.js').ownerVerify('dec-chief-of-staff-1') });
+    { cwd: root, env: {}, bd: { ...good, update: (id, change) => { if (change.metadata && JSON.stringify(change.metadata.evidence_head) !== JSON.stringify(good.show(id).metadata.evidence_head)) throw new Error(`bd update ${id}: Error: database is locked`); good.update(id, change); } }, now: '2026-11-14T10:00:00.000Z', who: who('delivery-lead'), verifyRecord: require('./testing/gate-fixture.js').ownerVerify('dec-chief-of-staff-1') });
   assert.notEqual(side.code, 0, side.out);
   assert.match(side.out, /Kept as side arm ev-ex-vault-0n9-3-\d+\.\nwarning: ev-ex-vault-0n9-3-\d+ is written, but bd did not take the write \(Error: database is locked\), so its evidence_head is not recorded/);
 });
 
-// 8l1.4.1.2.1.1: the row is on disk and the write of its head fails
-test('a failed evidence_head write is retried, and a head left behind is read as written and recorded by the next command', () => {
+// 8l1.4.1.2.1.1: the bead is told of a row before it is appended, and a head write that fails after it refuses nothing
+function ledgerFixture() {
   const evidence = require('./evidence.js');
   const G = require('./lib/gates.js');
-  const fs = require('fs');
   const { root, who } = setup();
   const sha = 'd478aa11';
   const good = memBd([storyBead({ metadata: { deployed_sha: sha, deployed_at: '2026-11-14T09:00:00.000Z' } })]);
-  const add = (criterion, bd) => evidence.main(['add', BEAD, '--criterion', criterion, '--result', 'pass', '--surface', 'S1', '--sha', sha, '--record', 'dec-chief-of-staff-1'],
-    { cwd: root, env: {}, bd, now: '2026-11-14T10:00:00.000Z', who: who('delivery-lead'), verifyRecord: require('./testing/gate-fixture.js').ownerVerify('dec-chief-of-staff-1') });
-  const failing = (times) => ({ ...good, update: (id, change) => { if ((change.metadata || {}).evidence_head && times-- > 0) throw new Error(`bd update ${id}: Error: database is locked`); good.update(id, change); } });
+  const owner = require('./testing/gate-fixture.js').ownerVerify('dec-chief-of-staff-1');
+  const run = (bd, args) => evidence.main(args, { cwd: root, env: {}, bd, now: '2026-11-14T10:00:00.000Z', who: who('delivery-lead'), verifyRecord: owner });
+  const add = (criterion, bd = good) => run(bd, ['add', BEAD, '--criterion', criterion, '--result', 'pass', '--surface', 'S1', '--sha', sha, '--record', 'dec-chief-of-staff-1']);
+  const deploy = () => run(good, ['state', BEAD, 'deployed', '--sha', sha]);
+  // a store that refuses the writes of one field, so many times
+  const failing = (key, times = Infinity) => {
+    const held = () => JSON.stringify(good.show(BEAD).metadata[key] || null);
+    return { ...good, update: (id, change) => {
+      if (change.metadata && change.metadata[key] && JSON.stringify(change.metadata[key]) !== held() && times-- > 0) throw new Error(`bd update ${id}: Error: database is locked`);
+      good.update(id, change);
+    } };
+  };
   const problem = () => G.headProblem(G.readEvidenceChecked(root, BEAD), good.show(BEAD));
-  const recorded = () => (good.show(BEAD).metadata.evidence_head || {}).seq;
+  const meta = () => good.show(BEAD).metadata;
+  const file = G.evidenceFile(root, BEAD);
+  const lines = () => fs.readFileSync(file, 'utf8').split('\n').filter(Boolean);
+  const sha12 = (l) => require('crypto').createHash('sha256').update(l).digest('hex').slice(0, 12);
+  const byHand = () => fs.appendFileSync(file, `${JSON.stringify({ id: `ev-${BEAD}-${lines().length + 1}`, seq: lines().length + 1, prev: sha12(lines().at(-1)) })}\n`);
+  return { G, root, good, add, deploy, failing, problem, meta, file, lines, byHand };
+}
 
-  // twice locked, then taken
-  const retried = add('1', failing(2));
-  assert.doesNotMatch(retried.out, /not recorded/);
-  assert.equal(recorded(), 1);
+test('evidence add: nothing is appended where the bead cannot be told of the row first', () => {
+  const { G, root, add, failing, problem } = ledgerFixture();
+  const r = add('1', failing('evidence_pending'));
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /nothing is added to the evidence of ex-vault-0n9-3: bd did not take the write/);
+  assert.equal(G.readEvidence(root, BEAD).length, 0);
+  assert.equal(problem(), null);
+});
 
-  // never taken: the head stays at row 1, the file ends at row 2, and nothing refuses it
-  const lost = add('2', failing(Infinity));
+test('evidence add: a failed head write is retried, and a head left behind is not refused and is recorded by the next command', () => {
+  const { add, deploy, failing, problem, meta } = ledgerFixture();
+  assert.doesNotMatch(add('1', failing('evidence_head', 2)).out, /not recorded/);
+  assert.equal(meta().evidence_head.seq, 1);
+  const lost = add('2', failing('evidence_head'));
   assert.equal(lost.code, 0, lost.out);
   assert.match(lost.out, /its evidence_head is not recorded/);
-  assert.equal(recorded(), 1);
+  assert.equal(meta().evidence_head.seq, 1);
   assert.equal(problem(), null);
+  deploy();
+  assert.equal(meta().evidence_head.seq, 2);
+  assert.equal(problem(), null);
+});
 
-  // a line added by hand after it is still refused, chained or not
-  const file = G.evidenceFile(root, BEAD);
-  const text = fs.readFileSync(file, 'utf8');
-  const last = text.trim().split('\n').pop();
-  const prev = require('crypto').createHash('sha256').update(last).digest('hex').slice(0, 12);
-  fs.appendFileSync(file, `${JSON.stringify({ id: `ev-${BEAD}-3`, seq: 3, prev })}\n`);
+test('a head behind is accepted only for the announced row, with the recorded row in place, and nothing else is recorded', () => {
+  const { G, good, add, deploy, failing, problem, meta, file, lines, byHand } = ledgerFixture();
+  add('1');
+  add('2', failing('evidence_head'));
+  const whole = fs.readFileSync(file, 'utf8');
+  // a hand-written row after the announced one: refused, and no command records it
+  byHand();
   assert.match(problem(), /the file ends at row 3, not the recorded row 1/);
-  fs.writeFileSync(file, text);
+  deploy();
+  assert.equal(meta().evidence_head.seq, 1);
+  // a hand-written row where the announced one was
+  fs.writeFileSync(file, `${lines()[0]}\n`);
+  byHand();
+  assert.match(problem(), /the file ends at row 2, not the recorded row 1/);
+  // the announced row is there, and the recorded one is not the bead's
+  fs.writeFileSync(file, whole);
+  const bead = (head, pending = meta().evidence_pending) => ({ metadata: { evidence_head: head, evidence_pending: pending } });
+  const read = () => G.readEvidenceChecked(good.root || require('path').resolve(file, '../../..'), BEAD);
+  assert.match(G.headProblem(read(), bead({ seq: 1, hash: 'other' })), /the file ends at row 2/);
+  // rows cut off: the recorded head is ahead of an announced one
+  fs.writeFileSync(file, `${lines()[0]}\n`);
+  assert.match(G.headProblem(read(), bead({ seq: 2, hash: 'x' }, { seq: 1, hash: read().head.hash })), /the file ends at row 1, not the recorded row 2/);
+});
 
-  // the next command that writes records the head, with no row added
-  evidence.main(['state', BEAD, 'deployed', '--sha', sha], { cwd: root, env: {}, bd: good, who: who('delivery-lead') });
-  assert.equal(recorded(), 2);
-  assert.equal(problem(), null);
+test('the head is written under the ledger lock, so a later one is not overwritten by an earlier', () => {
+  const { good, add, file } = ledgerFixture();
+  const held = [];
+  add('1', { ...good, update: (id, change) => { if (change.metadata) held.push(fs.existsSync(`${file}.lock`)); good.update(id, change); } });
+  assert.deepEqual(held.slice(0, 2), [true, true]);
 });

@@ -807,3 +807,29 @@ test('a probe row is recorded by hand: it names the machine team.json gives the 
   assert.match(q.out, /no machine declared: recorded by hand, and team\.json names no host for reality-checker/);
   assert.match(t.run('product-manager', ['refute', 'A-8', '--evidence', q.row.id]).out, /refuted \(ev-\S+, no machine declared: /);
 });
+
+// 8l1.4.1.2.1.1: a probe's head that cannot be written is tried again, and the row stands on the announced one
+test('a probe whose head write fails is retried, counts, and nothing is added where the bead cannot be told first', () => {
+  const G = require('./lib/gates.js');
+  const t = setup([A8()]);
+  const spike = 'ex-vault-spike-a-8';
+  const { update } = t.bd;
+  let refused = 0;
+  const failing = (key, times) => { t.bd.update = (id, change) => {
+    const held = JSON.stringify((t.bd.show(id).metadata || {})[key]);
+    if (change.metadata && JSON.stringify(change.metadata[key]) !== held && refused < times) { refused++; throw new Error('database is locked'); }
+    return update(id, change);
+  }; };
+  failing('evidence_head', 2);
+  t.rcProbe('first');
+  assert.equal(t.bd.show(spike).metadata.evidence_head.seq, 1);
+  refused = 0;
+  failing('evidence_head', Infinity);
+  t.rcProbe('second');
+  assert.equal(t.bd.show(spike).metadata.evidence_head.seq, 1);
+  assert.equal(G.headProblem(G.readEvidenceChecked(t.root, spike), t.bd.show(spike)), null);
+  refused = 0;
+  failing('evidence_pending', Infinity);
+  assert.throws(() => t.rcProbe('third'), /nothing is added/);
+  assert.equal(G.readEvidence(t.root, spike).length, 2);
+});

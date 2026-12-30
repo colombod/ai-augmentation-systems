@@ -393,22 +393,6 @@ function stateCounts(beads, cap = DEFAULT_MAX_UNVERIFIED) {
 const evidenceFile = (root, bead) => path.join(root, '.delivery', 'evidence', `${bead}.ndjson`);
 
 // { rows, problem, head }: problem names the first line that breaks the chain; head is { seq, hash }
-// The head a script could not record, noted when its write failed: what tells that head from rows added by hand. In a
-// folder git ignores, since it says something of this machine's ledger alone.
-const writtenFile = (root, bead) => path.join(root, '.delivery', 'evidence', '.unrecorded', `${bead}.json`);
-function noteUnrecorded(root, bead, head) {
-  const file = writtenFile(root, bead);
-  // without it the old refusal stands, and the write that failed is already being reported
-  try {
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(path.join(path.dirname(file), '.gitignore'), '*\n');
-    fs.writeFileSync(file, `${JSON.stringify(head)}\n`);
-  } catch (err) { /* see above */ }
-}
-function readWritten(root, bead) {
-  try { return JSON.parse(fs.readFileSync(writtenFile(root, bead), 'utf8')); } catch (err) { return null; }
-}
-
 function readEvidenceChecked(root, bead) {
   let text = '';
   try { text = fs.readFileSync(evidenceFile(root, bead), 'utf8'); } catch (err) { return { rows: [], problem: null, head: null }; }
@@ -421,15 +405,16 @@ function readEvidenceChecked(root, bead) {
     rows.push(r);
     prev = sha12(line);
   }
-  return { rows, problem: null, head: rows.length ? { seq: rows.length, hash: prev } : null, written: readWritten(root, bead) };
+  return { rows, problem: null, head: rows.length ? { seq: rows.length, hash: prev } : null };
 }
 const readEvidence = (root, bead) => readEvidenceChecked(root, bead).rows;
 
-// The recorded head is only behind: the file holds the recorded row, and ends at the head whose write failed.
-function headBehind(checked, want) {
-  const { head, written, rows } = checked;
-  if (!head || !written || written.seq !== head.seq || written.hash !== head.hash) return false;
-  return !want || (want.seq < head.seq && Boolean(rows[want.seq]) && rows[want.seq].prev === want.hash);
+// The recorded head is only behind: the file ends at the row a script told the bead it was about to append
+// (evidence_pending, a protected field like evidence_head) and still holds the recorded row.
+function headBehind(checked, want, pending) {
+  const { head, rows } = checked;
+  if (!head || !pending || pending.seq !== head.seq || pending.hash !== head.hash) return false;
+  return !want || (Boolean(rows[want.seq]) && rows[want.seq].prev === want.hash);
 }
 
 // The file against the head recorded in the bead: rows with no recorded head, or a different head,
@@ -439,19 +424,56 @@ function headProblem(checked, bead) {
   const want = bead && bead.metadata && bead.metadata.evidence_head;
   const have = checked.head;
   if (!have && !want) return null;
-  if (headBehind(checked, want)) return null;
+  if (headBehind(checked, want, bead && bead.metadata && bead.metadata.evidence_pending)) return null;
   if (!want) return 'rows exist that evidence.js did not write (no recorded head)';
   if (!have || have.seq !== want.seq || have.hash !== want.hash) return `the file ends at row ${have ? have.seq : 0}, not the recorded row ${want.seq} (rows added, removed or edited by hand)`;
   return null;
+}
+
+// One writer at a time, from the announcement of a row to the record of its head, so that a later head is never
+// overwritten by an earlier one. Long times: the tracker is written while the lock is held.
+const ledgerLock = (root, bead, fn) => withLock(`${evidenceFile(root, bead)}.lock`, fn, { strict: true, waitMs: 60000, staleMs: 200000 });
+
+// A field of the bead's metadata written from a fresh read, tried three times since a busy tracker answers the next
+// call: null, or why it was not written.
+function writeHeadField(store, id, key, head) {
+  const B = require('./bd.js');
+  let why = null;
+  for (let i = 0; i < 3; i++) {
+    const fresh = B.lookupBead(store, id);
+    if (!fresh.bead) { why = B.lookupProblem(id, fresh); continue; }
+    try { store.update(id, { metadata: { ...(fresh.bead.metadata || {}), [key]: head } }); return null; } catch (err) {
+      why = `bd did not take the write (${B.readError(err)})`;
+      // a write that timed out may have landed
+      const back = B.lookupBead(store, id).bead;
+      if (back && back.metadata && back.metadata[key] && back.metadata[key].hash === head.hash) return null;
+    }
+  }
+  return why;
+}
+
+// appendEvidence for a script that records the head in the tracker: the row to come is announced first, and nothing is
+// appended when that fails. after(full) runs under the same lock; without one the head is written, and full.unrecorded
+// says why where it was not (the announced head then stands in for it, headBehind).
+function appendRecorded(store, root, id, row, { recorded = null, after = null } = {}) {
+  const announce = (head) => {
+    const why = writeHeadField(store, id, 'evidence_pending', head);
+    if (why) throw Object.assign(new Error(`nothing is added to the evidence of ${id}: ${why}. Run the same command again once bd answers, or message the Delivery Manager`), { code: 'EVIDENCE_CHANGED', notTaken: why });
+  };
+  const record = (full) => {
+    const why = writeHeadField(store, id, 'evidence_head', full.head);
+    return why ? Object.assign(full, { unrecorded: why }) : full;
+  };
+  return appendEvidence(root, id, row, { recorded, announce, after: after || record });
 }
 
 // Append one row under a per-bead lock (strict: never two writers on one chain); returns the row and
 // the new head for the caller to record in the bead. recorded: the head the bead holds. A file that no longer has that
 // row lost rows or was changed, and a row added to it would make it look whole again, so it is refused. No file at all is
 // another host's case (provenAt), and rows after the recorded one are an append whose head could not be recorded.
-function appendEvidence(root, bead, row, { recorded = null } = {}) {
+function appendEvidence(root, bead, row, { recorded = null, announce = null, after = null } = {}) {
   const file = evidenceFile(root, bead);
-  return withLock(`${file}.lock`, () => {
+  return ledgerLock(root, bead, () => {
     let lines = [];
     let there = true;
     try { lines = fs.readFileSync(file, 'utf8').split('\n').filter((l) => l.trim()); } catch (err) { there = err.code !== 'ENOENT'; }
@@ -463,10 +485,13 @@ function appendEvidence(root, bead, row, { recorded = null } = {}) {
     const seq = lines.length + 1;
     const full = { id: `ev-${bead}-${seq}`, bead, seq, prev: lines.length ? sha12(lines[lines.length - 1]) : 'start', ...require('./pii.js').scrubDeep(row) };
     const line = JSON.stringify(full);
+    const head = { seq, hash: sha12(line) };
+    if (announce) announce(head);
     fs.appendFileSync(file, `${line}\n`);
     // the new head travels with the row, not in it
-    return Object.defineProperty(full, 'head', { value: { seq, hash: sha12(line) }, enumerable: false });
-  }, { strict: true, waitMs: 2000 });
+    Object.defineProperty(full, 'head', { value: head, enumerable: false });
+    return after ? after(full) : full;
+  });
 }
 
 // The role of an actor string (user@host/instance): the manifest's role for that instance, else the
@@ -610,4 +635,4 @@ function recordedOn(who) {
 const byHandText = (row) => (row.recorded_on ? `recorded by hand on this machine (${row.recorded_on})` : row.no_machine ? `no machine declared: ${row.no_machine}` : null);
 
 module.exports = { recordedOn, byHandText, byRealityCheck, checkCovered, checkedAreas, checkScriptGap, checkScriptCommandless, parseStory, storyFromBead, beadCriteriaDrift, storyHash, criterionHash, storySurface, isStoryBead, isStoryChild, openUnder, childAsRead, readyFindings, shippableState, scopeDrift, claimDivergence, stateOf, viewState, unrecorded, stateText, provenAt, stateCounts, unverifiedOver, areaOf,
-  readEvidence, readEvidenceChecked, headProblem, noteUnrecorded, appendEvidence, evidenceFile, roleOfActor, authorsOf, shaMatch, rowProblem, waiversOf, doneCheck, initiativeOf, STATE, DEFAULT_MAX_UNVERIFIED };
+  readEvidence, readEvidenceChecked, headProblem, appendEvidence, appendRecorded, ledgerLock, writeHeadField, evidenceFile, roleOfActor, authorsOf, shaMatch, rowProblem, waiversOf, doneCheck, initiativeOf, STATE, DEFAULT_MAX_UNVERIFIED };

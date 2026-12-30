@@ -421,9 +421,9 @@ time and the criterion's own hash. Files rather than bead notes: notes are free 
 append to, while a row here is structured, append-only and readable by the role gate without bd. Each row
 carries `seq` and a hash of the line before it, and evidence.js records the chain head (row count and
 the last line's hash) in the bead's `evidence_head`, so an edited, inserted, deleted or appended line,
-the last one included, refuses the close. A head write that fails is tried three times, then noted in
-`.delivery/evidence/.unrecorded/` (ignored by git): a recorded head that is only behind the noted one, with the
-recorded row still in place, does not refuse, and the next evidence.js command that writes to the bead records it. Appends take a per-bead lock, so two writers never fork the
+the last one included, refuses the close. Before a row is appended the bead is told of it (`evidence_pending`); where
+that write fails, nothing is added. A recorded head that is behind only the row so announced, with the recorded row
+still in place, does not refuse, and the next `evidence.js` command that writes to the bead records it. Appends take a per-bead lock, so two writers never fork the
 chain. A row
 counts for a criterion when it is a pass, for that criterion's current wording, on the story's
 surface and tuple, on the deployed sha (case-insensitive; a prefix of 7 or more characters matches),
@@ -525,7 +525,7 @@ sha, a criterion not in the script or reworded since it was planned, a script pl
 deploy, and a run past the cap (runs on the wrong surface do not count against it); a second run
 after a fail on the same sha is a `reality-retry` warning. The observed tuple is the script's (what
 was set up) unless the checker says otherwise, so a surface declaration changed after planning makes
-the run a side arm. `deployed_version` and `evidence_head` are gate fields only the Delivery Manager's
+the run a side arm. `deployed_version`, `evidence_head` and `evidence_pending` are gate fields only the Delivery Manager's
 scripts write. The row goes
 through `evidence.js` with `via: reality-check`, the observed version and the capture's path and hash,
 so the tuple and sha rules above apply: a run on Codex mode for a plain-chat surface is a side arm. A

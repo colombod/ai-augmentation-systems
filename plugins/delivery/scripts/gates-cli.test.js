@@ -479,7 +479,9 @@ test('evidence.js: a row whose bead cannot be read back keeps the bead\'s metada
   bd.show = show;
   assert.equal(G.readEvidence(root, ID).length, rowsBefore + 1, 'the row stands');
   assert.match(r.out, /warning: ev-\S+ is written, but bead ex-vault-0n9-3 could not be read: Error: database is locked; try again in a moment, so its evidence_head is not recorded/);
-  assert.deepEqual(bead().metadata, before, 'the metadata is not replaced by the head alone');
+  const { evidence_pending: announced, ...held } = bead().metadata;
+  const { evidence_pending: earlier, ...was } = before;
+  assert.deepEqual(held, was, 'the metadata is not replaced by the head alone');
 });
 
 test('evidence.js: a deploy whose bead cannot be read back after the state write is refused by name, not thrown on', () => {

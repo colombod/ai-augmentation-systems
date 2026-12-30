@@ -400,6 +400,9 @@ test('1a authority: state and story labels, gate fields in any shape, set-labels
     'bd update mine --metadata not-json',
     'bd update mine --unset-metadata ready_hash',
     'bd update mine --set-metadata surface=S2',
+    // evidence_pending stands in for a recorded head that is behind: a role writing it could pass rows it typed
+    `bd update mine --metadata '{"evidence_pending":{"seq":2,"hash":"abc"}}'`,
+    'bd update mine --unset-metadata evidence_pending',
     'bd update mine --unset-metadata record_from',
     // merged_at decides whether a follow-up merge's deploy is done (lib/handoff.js): a builder setting it
     // back would close the pending handoff without a wake (Copilot, #86)
