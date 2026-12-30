@@ -26,6 +26,8 @@ const HOUR = 3600e3;
 const BY = { instance: 'chief-of-staff', role: 'chief-of-staff', session_id: 'sess-cos', host: 'pc' };
 const recordsFile = (root) => path.join(log.opDir(root), 'records', 'chief-of-staff.ndjson');
 
+const nextMs = () => { const now = Date.now(); while (Date.now() <= now); };
+
 // a project with its Chief of Staff, the logged question, and Claude Code's folder with the outside session's file
 function setup({ options = OPTIONS, text = Q, asked = 0, by = BY, recommendation, ...more } = {}) {
   const approves = 'approves' in more ? more.approves : [OPTIONS[0]];
@@ -41,7 +43,9 @@ function setup({ options = OPTIONS, text = Q, asked = 0, by = BY, recommendation
   const config = mk('outside-config-');
   process.env.CLAUDE_CONFIG_DIR = config;
   const s = { root, cos, config, cwd: mk('outside-plain-') };
-  s.logged = (o = {}) => R.recordQuestion({ projectRoot: root, text, options, approves, recommendation, asker: { instance: 'chief-of-staff' }, scope: { beads: ['ex-1'] }, by, now: Date.now() - asked, ...o }).id;
+  // the question gets a millisecond of its own: an answer counts only when said after its question, and a fast machine
+  // stamps what a test does in a row with one time
+  s.logged = (o = {}) => { nextMs(); const { id } = R.recordQuestion({ projectRoot: root, text, options, approves, recommendation, asker: { instance: 'chief-of-staff' }, scope: { beads: ['ex-1'] }, by, now: Date.now() - asked, ...o }); nextMs(); return id; };
   s.q = s.logged();
   s.op = (...args) => {
     const r = spawnInSession(cos, 'node', [path.join(__dirname, 'operator.js'), ...args, '--project', root], { env: { ...process.env, PATH: `${path.join(__dirname, 'testing')}${path.delimiter}${process.env.PATH}`, BD_FAKE_STORE: path.join(config, 'bd.json') } });
