@@ -420,6 +420,11 @@ function impact({ repo, head, base = null, changes, at, ambiguous = [], every = 
       if (!l.length) { if (pl.ground) ground = true; else r.unclaimed.push(`${p} (${u.name})`); }
       for (const o of l) { if (!mine.has(o)) mine.set(o, new Set()); if (u.names.length) mine.get(o).add(u.name); }
     }
+    // a helper inside a long function is a part of what calls it there: who holds such a caller is changed with it
+    if (cu) for (const u of cu.reached) if (N.standsFor(u)) for (const x of N.callsInFile(cu.side.get(u), u)) {
+      if (x.kind !== 'local' || N.standsFor(x) !== N.standsFor(u) || !/=>|\bfunction\b/.test(x.code) || !cu.units.some((y) => y.name === x.name)) continue;
+      for (const o of ownersOf(u)) { if (!mine.has(o)) mine.set(o, new Set()); mine.get(o).add(x.name); }
+    }
     // only what the file brings in, or a loose line, changed: nobody's in particular
     if (cu && !mine.size && !ground) for (const o of pl.whole.length ? pl.whole : pl.owners) mine.set(o, new Set());
     if (ground) r.shared.push(p);

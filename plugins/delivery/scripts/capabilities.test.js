@@ -505,14 +505,14 @@ test('a file of several capabilities: a change names whose function it changed, 
   // a command of a script is a part of its main
   assert.deepEqual([till((t) => t.replace('return offer(1)', 'return offer(2)')).c, till((t) => t.replace('return 2;', 'return 3;')).c], [[['offers', ['main:offer']]], [['pay', ['main:ring']]]]);
   // who calls main may call any of its commands; a helper inside a long function belongs with the function, is changed
-  // with it, and one helper is used by another
+  // with it, and is a part of whichever helper there calls it
   const by = { 'shop/src/web.js': `const T = ${REQ}('./till.js');\nfunction b() { return T.main('ring'); }\nmodule.exports = { b };\n` };
   assert.deepEqual(till((t) => t.replace('return 2;', 'return 3;'), SEVERAL(by, (r) => { r.capabilities[4].anchors.pop(); })).r, [['web', [[W, 'b']]]]);
   const pad = Array.from({ length: 60 }, (_, i) => `  // ${i}`).join('\n');
   const long = { 'shop/src/till.js': `${TILL}\nfunction day(x) {\n  const twice = x * 2;\n  const early = () => x + 1;\n  const late = () => early() + twice;\n${pad}\n  return late();\n}\n` };
   const day = (l) => till((t) => t.replace('=> x + 1;\n  const late', '=> x + 2;\n  const late'), SEVERAL(long, (r) => { r.capabilities[4].anchors.push(...l); }));
   assert.deepEqual([day([`${T}#day`]).c, day([`${T}#day`]).r], [[['offers', ['day:early']]], []], 'the helper is of who claims the function');
-  assert.deepEqual([day([`${T}#day:late`]).c, day([`${T}#day:late`]).r], [[['pay', ['day:early']]], [['offers', [[T, 'day:late']]]]]);
+  assert.deepEqual([day([`${T}#day:late`]).c, day([`${T}#day:late`]).r], [[['pay', ['day:early']], ['offers', ['day:early']]], []], 'and of who claims a part that calls it');
   assert.deepEqual(till((t) => t.replace('x * 2', 'x * 3'), SEVERAL(long, (r) => { r.capabilities[4].anchors.push(`${T}#day:late`); })).r, [], 'a value is not a function that somebody uses');
   // only a comment: nobody's behaviour, and said. What the file brings in, from the same place: its users change by themselves
   const quiet = till((t) => t.replace('function ring', '// rings\nfunction ring'));
@@ -1889,6 +1889,26 @@ test('beside the page: a damaged asks table refuses with its line, a wrong cap o
   const both = check(askedOn(ROWS, '| run | Printing fails on A5 | not started | | | <!-- items: ; cap=print -->'));
   assert.equal(both.code, 0, both.out);
   assert.match(both.out, /print: A receipt is printed; Printing fails on A5 \(asked for, not working yet\)/);
+});
+
+test('the plugin\'s own list: a helper of a long function changes who holds a part that calls it', () => {
+  const root = ['plugins', 'delivery', ''].join('/'); const list = fs.readFileSync(path.join(__dirname, '../.delivery/features.json'), 'utf8');
+  const { place } = require('./lib/capabilities.js').compile({ reg: JSON.parse(list), root });
+  const files = { [`${root}.delivery/features.json`]: list }; const edits = {}; const want = new Set();
+  for (const f of fs.readdirSync(__dirname, { recursive: true }).filter((x) => /(?<!\.test)\.js$/.test(x))) {
+    const p = `${root}scripts/${f}`; const text = fs.readFileSync(path.join(__dirname, f), 'utf8'); const an = N.analyse(text); const lines = text.split('\n'); const of = place(p).of;
+    for (const u of an ? an.units : []) for (const x of N.standsFor(u) ? N.callsInFile(an, u) : []) {
+      const more = of(u).filter((o) => !of(x).includes(o));
+      if (x.kind !== 'local' || N.standsFor(x) !== N.standsFor(u) || !/=>/.test(x.code) || !more.length) continue;
+      for (const o of more) want.add(`${o} ${p} ${x.name}`);
+      const at = lines.findIndex((l, i) => i >= x.start - 1 && l.includes('=>'));
+      if (!lines[at].includes('=> 0 ||') && !lines[at].includes('void 0;')) lines[at] = lines[at].replace(/=> ?(\{$)?/, (_, b) => (b ? '=> { void 0;' : '=> 0 || '));
+      files[p] = text; edits[p] = lines.join('\n');
+    }
+  }
+  const got = new Set(touch(repo(files), edits).changed.flatMap((c) => Object.entries(c.functions).flatMap(([p, l]) => l.map((n) => `${c.id} ${p} ${n}`))));
+  assert.ok(want.size > 0);
+  assert.deepEqual([...want].filter((w) => !got.has(w)), [], `of ${want.size}`);
 });
 
 test('beside the page: whose list it is, and whether the project\'s commits hold it', () => {
