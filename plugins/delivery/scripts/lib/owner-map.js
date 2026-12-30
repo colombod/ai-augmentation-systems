@@ -40,7 +40,7 @@ const UNTOLD = 'this machine cannot tell whether the installed version holds the
 const WAITING = [WAITS, UNTOLD];
 const UNCOUNTED = 'count not on this machine';
 // how much a state claims; any other word claims nothing
-const RANK = { merged: 1, live: 2, checked: 3 };
+const RANK = { merged: 1, live: 2, 'tests only': 3, checked: 4 };
 const NOTHING = 'product_map_none';
 
 const hash = (s) => crypto.createHash('sha1').update(String(s)).digest('hex').slice(0, 8);
@@ -56,10 +56,12 @@ const COMMENT = /<!--\s*items:\s*([^>]*?)\s*-->/;
 const AS_OF = /<!--\s*product-map(?:;\s*read-around=([0-9a-f]+))?\s*-->/;
 const DATED = /True as of \d{4}-\d{2}-\d{2}\./;
 // the state a State cell begins with; what stands behind it was written by hand
-const STATE_WORD = /^[*_`\s]*(checked|live|merged|planned|cut)\b[*_`]*/i;
+const STATE_WORD = /^[*_`\s]*(checked|tests only|live|merged|planned|cut)\b[*_`]*/i;
 const WORDS = /[A-Za-z0-9](?:[A-Za-z0-9_-]|\.(?=[A-Za-z0-9]))*/g;
 // the part for what was asked and does not work yet, its columns, and the tool's list of the asks that stood in it
 const ASKS = 'You asked, not working yet';
+// the part for rows that are built and have no pass at all: a second table with the first one's columns, kept by the tool
+const APART = 'Built, and nobody has checked it';
 const ASKS_HEAD = new RegExp(`^#{2,6}\\s+${ASKS}\\s*$`);
 const ASKS_LIKE = /^(?:what )?you asked(?: for)?(?: and| but)?(?: is| are| it is)? not (?:yet )?working(?: yet)?$/;
 const ASKS_COLS = ['what you asked for', 'where it stands', 'asked', 'note'];
@@ -79,7 +81,31 @@ function parse(text) {
   const lines = text.split('\n');
   const head = headAt(lines);
   if (head < 0) throw new Error('the page is damaged: it has no table with Feature, State, Since and Proof');
-  return { lines, head, ...tableAt(lines, head) };
+  const first = tableAt(lines, head);
+  const title = lines.findIndex((l) => l.trim() === `## ${APART}`);
+  const apart = title < 0 ? -1 : lines.findIndex((l, i) => i > title && isHead(l) && isRule(lines[i + 1]));
+  const second = apart < 0 ? { rows: [] } : tableAt(lines, apart);
+  if (apart >= 0 && second.names.join() !== first.names.join()) throw new Error(`the page is damaged: the table under "${APART}" has not the columns of the first`);
+  return { lines, head, ...first, apart, rows: [...first.rows, ...second.rows.map((r) => ({ ...r, apart: true }))] };
+}
+
+// Each row into the table it belongs to, after the last row of its Area there. apart: for each row, whether nobody has checked it.
+function place(text, apart) {
+  const p = parse(text);
+  if (p.rows.every((r, i) => Boolean(r.apart) === apart[i])) return text;
+  const area = (r) => plain(get(r, p.col.area));
+  const tables = [false, true].map((side) => {
+    const rows = p.rows.filter((r, i) => apart[i] === side && Boolean(r.apart) === side);
+    for (const r of p.rows.filter((x, i) => apart[i] === side && Boolean(x.apart) !== side)) {
+      const like = rows.findLastIndex((x) => area(x) === area(r));
+      rows.splice(like < 0 ? rows.length : like + 1, 0, r);
+    }
+    return rows.map((r) => p.lines[r.at]);
+  });
+  const eol = p.lines[p.head].endsWith('\r') ? '\r' : '';
+  const head = p.lines.slice(p.head, p.head + 2);
+  const out = p.lines.flatMap((l, i) => (p.rows.some((r) => r.at === i) ? [] : i === p.head + 1 ? [l, ...tables[0], ...(p.apart < 0 ? [eol, `## ${APART}${eol}`, eol, ...head, ...tables[1]] : [])] : i === p.apart + 1 && p.apart >= 0 ? [l, ...tables[1]] : [l]));
+  return out.join('\n');
 }
 
 // { col, names, rows, end } of the table whose header is at `head`; end: the line after its last row
@@ -185,7 +211,7 @@ function addNote(p) {
 // A Proof cell in two: the items and counts it begins with, which are the tool's, and whatever else it holds.
 function proofParts(text, known) {
   // a count only where nothing more is said with it: "2 of 3 shelves were counted" is the Product Manager's
-  const forms = [/^\d+ of \d+(?: criteria)?(?=\s*(?:[,;.]|$))/, /^\d+ waived/, new RegExp(`^(?:${WAITING.join('|')})`), new RegExp(`^${UNCOUNTED}`)];
+  const forms = [/^\d+ of \d+(?: criteria)?(?=\s*(?:[,;.]|$))/, /^\d+ (?:waived|by tests only|unclear)/, /^\d+ of the \d+ parts you asked for work/, new RegExp(`^(?:${WAITING.join('|')})`), new RegExp(`^${UNCOUNTED}`)];
   const wordAt = (s) => (new RegExp(`^${WORDS.source}`).exec(s) || [''])[0];
   let end = 0;
   for (;;) {
@@ -371,8 +397,9 @@ function clonesOf(ctx, git) {
 
 // What the records say of a row's items -> { state, since, proof, waits, marks, unread }. An item with no mark is in
 // `unread`; state is what the marked ones say, 'cut' when all are cut, null when none says anything. `had`: the Proof
-// cell's own part, whose counts stand where this machine cannot count and `same(i)` says the marks did not move.
-function stateOfRow(items, byId, had, same, ctx) {
+// cell's own part, whose counts stand where this machine cannot count and `same(i)` says the marks did not move; so does
+// `was`, the page's state. checked: every criterion was seen in the product, as an ask needs it. bare: no pass on record.
+function stateOfRow(items, byId, had, same, ctx, was = '') {
   const all = items.map((id) => ({ id, bead: byId.get(id) })).map((x) => ({ ...x, st: x.bead ? G.viewState(x.bead) : null }));
   const marks = all.map((x) => (x.bead ? marksOf(x.bead) : '0'));
   const counted = all.filter((x) => x.st !== 'cut');
@@ -382,13 +409,19 @@ function stateOfRow(items, byId, had, same, ctx) {
   if (!marked.length) return { state: null, marks, unread };
   const m = (x) => x.bead.metadata || {};
   const deployed = marked.filter((x) => x.st === 'deployed' || x.st === 'verified');
-  const state = !deployed.length ? 'merged' : deployed.every((x) => x.st === 'verified') ? 'checked' : 'live';
+  const facts = marked.map((x) => factsOf(x.id, byId, ctx));
+  const unsure = facts.some((f) => f.unread || f.away.length);
+  const bare = unsure ? null : !facts.some((f) => f.seen.length || f.tests.length || f.files.length || f.untold.length || f.waived.length);
+  const proven = deployed.length > 0 && deployed.every((x) => x.st === 'verified');
+  const state = !deployed.length ? 'merged' : !proven ? 'live' : facts.every((f) => f.looked || !['deployed', 'verified'].includes(f.st)) ? 'checked'
+    : unsure && RANK[was] > 2 && items.every((id, i) => same(i)) ? was : facts.some((f) => f.tests.length) ? 'tests only' : 'live';
   const waiting = deployed.length ? counted.map((x) => waitsOf(x.bead, ctx)) : [];
   const waits = WAITING.find((x) => waiting.includes(x)) || '';
+  const how = (f) => `${f.tests.length ? `, ${f.tests.length} by tests only` : ''}${f.untold.length + f.files.length ? `, ${f.untold.length + f.files.length} unclear` : ''}`;
   const proofs = marked.map((x) => {
     const p = proofOf(ctx.root, x.bead, ctx);
-    const before = new RegExp(`(?:^|[;\\s])${x.id.replace(/\./g, '\\.')},? (\\d+ of \\d+(?: criteria)?(?:, \\d+ waived)?|${UNCOUNTED})`).exec(had);
-    let count = p.unknown || !p.total ? null : `${p.passed} of ${p.total} criteria${p.waived ? `, ${p.waived} waived` : ''}`;
+    const before = new RegExp(`(?:^|[;\\s])${x.id.replace(/\./g, '\\.')},? (\\d+ of \\d+(?: criteria)?(?:, \\d+ (?:waived|by tests only|unclear))*|${UNCOUNTED})`).exec(had);
+    let count = p.unknown || !p.total ? null : `${p.passed} of ${p.total} criteria${p.waived ? `, ${p.waived} waived` : ''}${how(factsOf(x.id, byId, ctx))}`;
     if (!count && before && same(items.indexOf(x.id))) count = before[1].replace(/(\d+ of \d+)(?! criteria)/, '$1 criteria');
     if (!count && p.unknown) count = UNCOUNTED;
     return { at: p.at, text: count ? `${x.id}, ${count}` : x.id };
@@ -396,7 +429,7 @@ function stateOfRow(items, byId, had, same, ctx) {
   const since = state === 'merged' ? newest(marked.map((x) => m(x).merged_at))
     : state === 'live' ? newest(deployed.map((x) => m(x).deployed_at))
       : newest(proofs.map((p) => p.at));
-  return { state, since: day(since), proof: [...proofs.map((p) => p.text), ...unread].join('; '), waits, marks, unread };
+  return { state, since: day(since), proof: [...proofs.map((p) => p.text), ...unread].join('; '), waits, marks, unread, bare };
 }
 
 const stateWord = (cell) => { const m = STATE_WORD.exec(cell); return m ? m[1].toLowerCase() : plain(cell); };
@@ -1003,7 +1036,14 @@ function compute(root, text, beads, { team, verifyRecord, now = new Date().toISO
   const named = { unnamed: [], differs: [], since: [], notes: [], unread: [], cut: [], planned: planned.stays, damaged: planned.damaged, asks: [], askNotes: [], around: false };
   let settled = false;
   let why = null;
+  // a row that is one part of an ask says how many of its parts work
+  const partsOf = (row) => {
+    const ask = (asks ? asks.rows : []).find((a) => !a.works && a.items.length > 1 && row.items.some((id) => id !== a.id && a.items.includes(id)));
+    const parts = ask ? ask.items.filter((id) => id !== ask.id).map((id) => factsOf(id, byId, ctx)).filter((f) => f.st !== 'cut') : [];
+    return parts.length > 1 ? `${parts.filter((f) => f.done).length} of the ${parts.length} parts you asked for work` : '';
+  };
   for (const row of p.rows) {
+    row.to = Boolean(row.apart);
     const state = get(row, p.col.state);
     if (/^before the team\b/.test(plain(state))) continue;
     const page = stateWord(state);
@@ -1014,12 +1054,12 @@ function compute(root, text, beads, { team, verifyRecord, now = new Date().toISO
       row.items = [...new Set([...row.items, ...ids(get(row, p.col.proof))])];
       if (!row.items.length) row.items = [...new Set(ids(row.parts.join(' ')))];
     }
-    if (!row.items.length) continue;
+    if (!row.items.length) { row.to = ['live', 'merged'].includes(page); continue; }
     const settling = row.items.includes(settle);
     const waiting = WAITING.find((x) => get(row, p.col.proof).includes(x)) || '';
     const { kept, rest } = proofParts(get(row, p.col.proof), new Set(row.items));
     const old = (row.flags.m || '').split('+');
-    const r = stateOfRow(row.items, byId, kept, (i) => first || old[i] === marksOf(byId.get(row.items[i])), ctx);
+    const r = stateOfRow(row.items, byId, kept, (i) => first || old[i] === marksOf(byId.get(row.items[i])), ctx, page);
     if (r.unread.length) named.unread.push({ feature, items: r.unread });
     // an item with no mark can stop a row from going up, never from coming down
     const moves = Boolean(r.state) && (!r.unread.length || (RANK[r.state] || 0) < (RANK[page] || 0));
@@ -1060,7 +1100,8 @@ function compute(root, text, beads, { team, verifyRecord, now = new Date().toISO
         else writeSince(row, p.col, r.since);
       }
       if (changes) writeState(row, p.col, r.state);
-      put(row, p.col.proof, r.waits ? `${r.proof}; ${r.waits}` : r.proof);
+      put(row, p.col.proof, [r.proof, partsOf(row), r.waits].filter(Boolean).join('; '));
+      if (r.bare !== null) row.to = r.bare && ['live', 'merged'].includes(r.state);
       const note = get(row, p.col.note);
       if (changes && state && note && !settling && !first) row.flags.read = hash(note);
     }
@@ -1107,7 +1148,8 @@ function compute(root, text, beads, { team, verifyRecord, now = new Date().toISO
     p.lines.splice(title + 1, 0, ...(title < 0 ? [own, eol] : [eol, own]));
   }
   if (settle && !settled && !why) why = settle !== 'text' && !inRows.has(settle) ? `no row of what the owner has names ${settle}` : `nothing waits to be settled for ${settle}`;
-  return { text: p.lines.join('\n'), named, settled, why };
+  const done = p.lines.join('\n');
+  return { text: first ? done : place(done, p.rows.map((r) => r.to)), named, settled, why };
 }
 
 // ---------- the project's repository ----------
