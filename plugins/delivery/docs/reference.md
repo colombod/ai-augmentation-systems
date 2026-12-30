@@ -421,7 +421,9 @@ time and the criterion's own hash. Files rather than bead notes: notes are free 
 append to, while a row here is structured, append-only and readable by the role gate without bd. Each row
 carries `seq` and a hash of the line before it, and evidence.js records the chain head (row count and
 the last line's hash) in the bead's `evidence_head`, so an edited, inserted, deleted or appended line,
-the last one included, refuses the close. Appends take a per-bead lock, so two writers never fork the
+the last one included, refuses the close. A head write that fails is tried three times, then noted in
+`.delivery/evidence/.unrecorded/` (ignored by git): a recorded head that is only behind the noted one, with the
+recorded row still in place, does not refuse, and the next evidence.js command that writes to the bead records it. Appends take a per-bead lock, so two writers never fork the
 chain. A row
 counts for a criterion when it is a pass, for that criterion's current wording, on the story's
 surface and tuple, on the deployed sha (case-insensitive; a prefix of 7 or more characters matches),

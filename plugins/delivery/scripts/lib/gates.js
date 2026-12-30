@@ -393,6 +393,22 @@ function stateCounts(beads, cap = DEFAULT_MAX_UNVERIFIED) {
 const evidenceFile = (root, bead) => path.join(root, '.delivery', 'evidence', `${bead}.ndjson`);
 
 // { rows, problem, head }: problem names the first line that breaks the chain; head is { seq, hash }
+// The head a script could not record, noted when its write failed: what tells that head from rows added by hand. In a
+// folder git ignores, since it says something of this machine's ledger alone.
+const writtenFile = (root, bead) => path.join(root, '.delivery', 'evidence', '.unrecorded', `${bead}.json`);
+function noteUnrecorded(root, bead, head) {
+  const file = writtenFile(root, bead);
+  // without it the old refusal stands, and the write that failed is already being reported
+  try {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(path.join(path.dirname(file), '.gitignore'), '*\n');
+    fs.writeFileSync(file, `${JSON.stringify(head)}\n`);
+  } catch (err) { /* see above */ }
+}
+function readWritten(root, bead) {
+  try { return JSON.parse(fs.readFileSync(writtenFile(root, bead), 'utf8')); } catch (err) { return null; }
+}
+
 function readEvidenceChecked(root, bead) {
   let text = '';
   try { text = fs.readFileSync(evidenceFile(root, bead), 'utf8'); } catch (err) { return { rows: [], problem: null, head: null }; }
@@ -405,17 +421,25 @@ function readEvidenceChecked(root, bead) {
     rows.push(r);
     prev = sha12(line);
   }
-  return { rows, problem: null, head: rows.length ? { seq: rows.length, hash: prev } : null };
+  return { rows, problem: null, head: rows.length ? { seq: rows.length, hash: prev } : null, written: readWritten(root, bead) };
 }
 const readEvidence = (root, bead) => readEvidenceChecked(root, bead).rows;
 
+// The recorded head is only behind: the file holds the recorded row, and ends at the head whose write failed.
+function headBehind(checked, want) {
+  const { head, written, rows } = checked;
+  if (!head || !written || written.seq !== head.seq || written.hash !== head.hash) return false;
+  return !want || (want.seq < head.seq && Boolean(rows[want.seq]) && rows[want.seq].prev === want.hash);
+}
+
 // The file against the head recorded in the bead: rows with no recorded head, or a different head,
-// were written or changed outside evidence.js.
+// were written or changed outside evidence.js, unless the head is only behind (headBehind).
 function headProblem(checked, bead) {
   if (checked.problem) return checked.problem;
   const want = bead && bead.metadata && bead.metadata.evidence_head;
   const have = checked.head;
   if (!have && !want) return null;
+  if (headBehind(checked, want)) return null;
   if (!want) return 'rows exist that evidence.js did not write (no recorded head)';
   if (!have || have.seq !== want.seq || have.hash !== want.hash) return `the file ends at row ${have ? have.seq : 0}, not the recorded row ${want.seq} (rows added, removed or edited by hand)`;
   return null;
@@ -586,4 +610,4 @@ function recordedOn(who) {
 const byHandText = (row) => (row.recorded_on ? `recorded by hand on this machine (${row.recorded_on})` : row.no_machine ? `no machine declared: ${row.no_machine}` : null);
 
 module.exports = { recordedOn, byHandText, byRealityCheck, checkCovered, checkedAreas, checkScriptGap, checkScriptCommandless, parseStory, storyFromBead, beadCriteriaDrift, storyHash, criterionHash, storySurface, isStoryBead, isStoryChild, openUnder, childAsRead, readyFindings, shippableState, scopeDrift, claimDivergence, stateOf, viewState, unrecorded, stateText, provenAt, stateCounts, unverifiedOver, areaOf,
-  readEvidence, readEvidenceChecked, headProblem, appendEvidence, evidenceFile, roleOfActor, authorsOf, shaMatch, rowProblem, waiversOf, doneCheck, initiativeOf, STATE, DEFAULT_MAX_UNVERIFIED };
+  readEvidence, readEvidenceChecked, headProblem, noteUnrecorded, appendEvidence, evidenceFile, roleOfActor, authorsOf, shaMatch, rowProblem, waiversOf, doneCheck, initiativeOf, STATE, DEFAULT_MAX_UNVERIFIED };

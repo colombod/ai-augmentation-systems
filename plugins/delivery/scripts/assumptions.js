@@ -121,8 +121,11 @@ function add(root, who, a) {
 function appendRow(root, store, id, row) {
   const held = (showOf(store, id) || {}).metadata || {};
   const full = G.appendEvidence(root, id, row, { recorded: held.evidence_head });
-  store.update(id, { metadata: { ...held, evidence_head: full.head } });
-  return full;
+  for (let tries = 1; ; tries++) {
+    try { store.update(id, { metadata: { ...held, evidence_head: full.head } }); return full; } catch (err) {
+      if (tries === 3) { G.noteUnrecorded(root, id, full.head); throw err; }
+    }
+  }
 }
 // where a probe row was recorded, said wherever the row is read; a row from before this was kept says so
 const recordedWhere = (row) => G.byHandText(row) || 'where it was recorded: not kept';
