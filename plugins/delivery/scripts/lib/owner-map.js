@@ -284,13 +284,13 @@ function pageRows(root, list) {
 }
 
 // The rows of what the owner has, then of what was asked and does not work yet (ask), in the page's words: what a list of
-// capabilities in the project is tied to (lib/capability-project.js). caps: the row's cap=<id>[+<id>] mark; an ask dropped or cut on the owner's record is cut
+// capabilities in the project is tied to (lib/capability-project.js). caps: the row's cap=<id>[+<id>] mark; an ask is cut where its row says it was left out on the owner's word
 function rowsOf(text) {
   const p = parse(text);
   const of = (r, col, words, ask, cut) => ({ line: r.at + 1, feature: get(r, col[words]).replace(/\\\|/g, '|'), area: get(r, col.area), items: r.items,
     caps: String(r.flags.cap || '').split('+').map((c) => c.trim()).filter(Boolean), ask, cut });
   return [...p.rows.map((r) => of(r, p.col, 'feature', false, /^cut\b/.test(plain(get(r, p.col.state))))),
-    ...(asksPart(p.lines) || { rows: [] }).rows.map((r) => of(r, r.col, 'what you asked for', true, Boolean(r.flags.dropped || r.flags.cut)))];
+    ...(asksPart(p.lines) || { rows: [] }).rows.map((r) => of(r, r.col, 'what you asked for', true, plain(get(r, r.col['where it stands'])).startsWith(LEFT)))];
 }
 
 // ---------- the records ----------

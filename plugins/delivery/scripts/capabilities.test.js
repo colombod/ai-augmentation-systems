@@ -1868,8 +1868,14 @@ test('beside the page: a capability with no row in either part fails, and one wh
   const dropped = check('| run | Print me a receipt | left out by you | | | <!-- items: shop-4; cap=print; dropped=dec-owner-000001 -->');
   assert.equal(dropped.code, 1);
   assert.match(dropped.out, /print: its row is not on the page: every row tied to it is cut/);
-  const cut = check('| run | Print me a receipt | left out by you | | | <!-- items: shop-4; cap=print; cut=dec-owner-000001 -->');
+  const cut = check('| run | Print me a receipt | left out by you, on your word of 2026-12-01 (dec-owner-000001) | | | <!-- items: shop-4; cap=print; cut=dec-owner-000001 -->');
   assert.match(cut.out, /print: its row is not on the page: every row tied to it is cut/);
+  // a cut or a drop that does not hold leaves the ask with the owner
+  for (const row of ['| run | Print me a receipt | shop-4: cut, and not on your word | | | <!-- items: shop-4; cap=print; cut=dec-owner-000001 -->', '| run | Print me a receipt | not started | | | <!-- items: shop-4; cap=print; dropped=dec-owner-000001 -->']) {
+    const live = check(row, '| run | Something else | not started | | | <!-- items: shop-8 -->');
+    assert.equal(live.code, 0, live.out);
+    assert.doesNotMatch(live.out, /Something else/);
+  }
 });
 
 test('beside the page: a damaged asks table refuses with its line, a wrong cap on an ask is told, and a working row with an open ask names both', () => {
