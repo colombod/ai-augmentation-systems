@@ -3,14 +3,15 @@
 // waitMs, throw instead of running unlocked (evidence must never fork its chain); otherwise run
 // unlocked (a duplicate warning is better than a lost one).
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 
-// owner: the lock names its holder's process, and is broken as soon as that process is gone; a running holder keeps it
-// until staleMs.
+// owner: the lock names its holder's host and process, and is broken as soon as that process is gone; a running holder,
+// or one on another host, keeps it until staleMs.
 const gone = (lockFile) => {
-  const pid = Number(fs.readFileSync(lockFile, 'utf8'));
-  if (!pid) return false;
-  try { process.kill(pid, 0); return false; } catch (err) { return err.code === 'ESRCH'; }
+  const [host, pid] = fs.readFileSync(lockFile, 'utf8').split('\n');
+  if (host !== os.hostname() || !Number(pid)) return false;
+  try { process.kill(Number(pid), 0); return false; } catch (err) { return err.code === 'ESRCH'; }
 };
 
 function withLock(lockFile, fn, { waitMs = 500, staleMs = 5000, strict = false, owner = false } = {}) {
@@ -27,7 +28,7 @@ function withLock(lockFile, fn, { waitMs = 500, staleMs = 5000, strict = false, 
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
     }
   }
-  if (owner) fs.writeSync(fd, String(process.pid));
+  if (owner) fs.writeSync(fd, `${os.hostname()}\n${process.pid}`);
   try { return fn(); } finally { if (fd !== null) { try { fs.closeSync(fd); fs.unlinkSync(lockFile); } catch (e) { /* gone */ } } }
 }
 

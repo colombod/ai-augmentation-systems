@@ -646,4 +646,4 @@ function recordedOn(who) {
 const byHandText = (row) => (row.recorded_on ? `recorded by hand on this machine (${row.recorded_on})` : row.no_machine ? `no machine declared: ${row.no_machine}` : null);
 
 module.exports = { recordedOn, byHandText, byRealityCheck, checkCovered, checkedAreas, checkScriptGap, checkScriptCommandless, parseStory, storyFromBead, beadCriteriaDrift, storyHash, criterionHash, storySurface, isStoryBead, isStoryChild, openUnder, childAsRead, readyFindings, shippableState, scopeDrift, claimDivergence, stateOf, viewState, unrecorded, stateText, provenAt, stateCounts, unverifiedOver, areaOf,
-  readEvidence, readEvidenceChecked, headProblem, appendEvidence, appendRecorded, ledgerLock, catchUp, headBehind, evidenceFile, roleOfActor, authorsOf, shaMatch, rowProblem, waiversOf, doneCheck, initiativeOf, STATE, DEFAULT_MAX_UNVERIFIED };
+  readEvidence, readEvidenceChecked, headProblem, appendEvidence, appendRecorded, ledgerLock, catchUp, evidenceFile, roleOfActor, authorsOf, shaMatch, rowProblem, waiversOf, doneCheck, initiativeOf, STATE, DEFAULT_MAX_UNVERIFIED };

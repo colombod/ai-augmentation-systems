@@ -383,12 +383,18 @@ function andonState(root, rowId, { bead, atPause } = {}) {
     const problem = bead ? G.headProblem(ev, bead) : ev.problem;
     if (problem) return { open: false, why: `the evidence of ${m[1]} does not verify: ${problem}` };
   } else {
-    // a head behind by an announced row stands in for it, as for the gates (gates.js headBehind)
-    const recorded = bead.metadata && bead.metadata.evidence_head;
-    const want = G.headBehind(ev, recorded, bead.metadata && bead.metadata.evidence_pending) ? ev.head : recorded;
-    const n = want ? want.seq : 0;
-    const hashAt = n === ev.rows.length ? ev.head && ev.head.hash : (ev.rows[n] && ev.rows[n].prev);
-    if (!want || !Number.isInteger(n) || hashAt !== want.hash) return { open: true, bead: m[1], held: 'the evidence no longer matches its recorded head' };
+    const { evidence_head: recorded, evidence_pending: pending } = bead.metadata || {};
+    const at = Number(m[2]);
+    const hashAt = (k) => (k === ev.rows.length ? ev.head && ev.head.hash : ev.rows[k] && ev.rows[k].prev);
+    const changed = { open: true, bead: m[1], held: 'the evidence no longer matches its recorded head' };
+    let n = recorded ? recorded.seq : 0;
+    if (recorded ? !Number.isInteger(n) || hashAt(n) !== recorded.hash : !pending) return changed;
+    // a row a script announced counts although its head was not recorded, whatever was written after it (gates.js
+    // headBehind asks for more: nothing after it); while the announcement is ahead and does not match, a row up to it stays
+    if (pending && pending.seq > n) {
+      if (hashAt(pending.seq) === pending.hash) n = pending.seq;
+      else if (at > n && at <= pending.seq) return changed;
+    }
     rows = ev.rows.slice(0, n);
   }
   const row = rows.find((r) => r.id === rowId);

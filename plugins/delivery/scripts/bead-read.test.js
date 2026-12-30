@@ -215,6 +215,39 @@ test('an andon on a row whose head write failed stops all the same', () => {
   assert.equal(triggerState(first.root, `andon:ev-${BEAD}-1`, { bead: first.good.show(BEAD) }).open, true);
 });
 
+test('an andon on an announced row stays, whatever is written after it while its head is behind', () => {
+  const { root, good, add, failing, byHand, file, meta } = ledgerFixture();
+  const { triggerState } = require('./lib/goal.js');
+  add('1');
+  add('2', failing('evidence_head'), 'fail');
+  const open = (bead = good.show(BEAD)) => triggerState(root, `andon:ev-${BEAD}-2`, { bead }).open;
+  const whole = fs.readFileSync(file, 'utf8');
+  byHand();
+  assert.equal(open(), true);
+  fs.writeFileSync(file, `${whole}junk\n`);
+  assert.equal(open(), true);
+  fs.writeFileSync(file, whole);
+  add('1', failing('evidence_head'));
+  assert.equal(meta().evidence_head.seq, 1);
+  assert.equal(open(), true);
+  // announced further on, and that row never written
+  assert.equal(open({ metadata: { ...meta(), evidence_pending: { seq: 9, hash: 'x' } } }), true);
+});
+
+test('an announced row is read as what it is: a pass is no andon, although its head is behind', () => {
+  const { triggerState } = require('./lib/goal.js');
+  // the first row of a bead, with no head recorded
+  const first = ledgerFixture();
+  first.add('1', first.failing('evidence_head'));
+  assert.match(triggerState(first.root, `andon:ev-${BEAD}-1`, { bead: first.good.show(BEAD) }).why, /not a failed check row/);
+  // a recorded head, the announced row, and a row after it
+  const { root, good, add, failing, byHand } = ledgerFixture();
+  add('1');
+  add('2', failing('evidence_head'));
+  byHand();
+  assert.match(triggerState(root, `andon:ev-${BEAD}-2`, { bead: good.show(BEAD) }).why, /not a failed check row/);
+});
+
 test('an announced row that never lands leaves a head already behind accepted', () => {
   const { G, add, failing, problem, meta, file, lines } = ledgerFixture();
   add('1');
@@ -246,13 +279,17 @@ test('the ledger lock is kept while its holder runs, and broken once the holder 
   add('1');
   const lock = `${file}.lock`;
   const old = () => fs.utimesSync(lock, new Date(Date.now() - 600000), new Date(Date.now() - 600000));
-  fs.writeFileSync(lock, String(process.pid));
+  const held = (pid, host = require('os').hostname()) => fs.writeFileSync(lock, `${host}\n${pid}`);
+  held(process.pid);
   old();
   const { withLock } = require('./lib/lock.js');
   assert.throws(() => withLock(lock, () => 1, { strict: true, waitMs: 20, staleMs: 30 * 60000, owner: true }), (err) => err.code === 'LOCK_HELD');
   const dead = require('child_process').spawnSync(process.execPath, ['-e', '0']).pid;
-  fs.writeFileSync(lock, String(dead));
-  assert.equal(G.ledgerLock(root, BEAD, () => fs.readFileSync(lock, 'utf8')), String(process.pid));
+  // the same process number on another host says nothing here
+  held(dead, 'another-host');
+  assert.throws(() => withLock(lock, () => 1, { strict: true, waitMs: 20, staleMs: 30 * 60000, owner: true }), (err) => err.code === 'LOCK_HELD');
+  held(dead);
+  assert.equal(G.ledgerLock(root, BEAD, () => fs.readFileSync(lock, 'utf8')), `${require('os').hostname()}\n${process.pid}`);
 });
 
 test('evidence add: a failed head write is retried, and a head left behind is not refused and is recorded by the next command', () => {

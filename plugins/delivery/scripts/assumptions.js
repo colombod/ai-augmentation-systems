@@ -312,7 +312,7 @@ module.exports = { main, isSpike };
 
 if (require.main === module) {
   let r;
-  try { r = main(process.argv.slice(2)); } catch (err) { r = err.code === 'EVIDENCE_CHANGED' ? { code: 1, out: `assumptions.js: ${err.message}` } : { code: 2, out: `assumptions.js: ${err.message}\n${USAGE}` }; }
+  try { r = main(process.argv.slice(2)); } catch (err) { r = err.code === 'EVIDENCE_CHANGED' || err.code === 'LOCK_HELD' ? { code: 1, out: `assumptions.js: ${err.message}` } : { code: 2, out: `assumptions.js: ${err.message}\n${USAGE}` }; }
   process.stdout.write(`${r.out}\n`);
   process.exitCode = r.code;
 }
