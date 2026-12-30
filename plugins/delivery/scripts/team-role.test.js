@@ -7,6 +7,8 @@ const os = require('os');
 const path = require('path');
 const { execFileSync, spawnSync } = require('child_process');
 const { addRole, setCap } = require('./team-role.js');
+const R = require('./lib/operator-records.js');
+const { COS } = require('./testing/goal-fixture.js');
 
 const MANIFEST_FIXTURE = path.join(__dirname, 'testing', 'manifest');
 function project() {
@@ -187,14 +189,13 @@ function capProject(more = () => null) {
   const dec = g.decide(g.say('Yes, run four or five builders.'), 'Yes, run four or five builders.');
   // decisions the owner made: about something else, and about the cap in words that do not name it
   const unrelated = g.decide(g.say('Yes, only through a validated command.'), 'Yes, only through a validated command.');
-  const labelled = g.decide(g.say('Yes, raise it.'), 'Yes, raise it.', 'budget:builders_cap=4');
   const extra = more(g);
   git('init', '-q'); git('config', 'user.email', 't@t'); git('config', 'user.name', 't');
   fs.copyFileSync(path.join(MANIFEST_FIXTURE, 'team.json'), path.join(g.root, '.delivery', 'team', 'team.json'));
   fs.copyFileSync(path.join(MANIFEST_FIXTURE, 'hosts.json'), path.join(g.root, '.delivery', 'team', 'hosts.json'));
   git('add', '--', path.join('.delivery', 'team')); git('commit', '-q', '-m', 'init');
   const p = { root: g.root, git, extra, team: () => JSON.parse(fs.readFileSync(path.join(g.root, '.delivery', 'team', 'team.json'), 'utf8')) };
-  return { p, dec, unrelated, labelled };
+  return { p, dec, unrelated };
 }
 
 test('team-role set-cap builders: words that say what not to do lower the cap and never raise it', () => {
@@ -282,43 +283,79 @@ test('team-role set-cap builders: a revoked record, an agent\'s words and a bare
   assert.equal(fs.readFileSync(path.join(p.root, '.delivery', 'team', 'team.json'), 'utf8'), before);
 });
 
-test('team-role set-cap builders: a raise is to the number the owner decided', () => {
+test('team-role set-cap builders: typed words raise only to the builders they name, without a no', () => {
   const made = capProject((g) => ({
     two: g.decide(g.say('Yes, run two builders.'), 'Yes, run two builders.'),
-    part: g.decide(g.say('Run builders, not 15 and not 5.5 of them.'), 'Run builders, not 15 and not 5.5 of them.'),
+    part: g.decide(g.say('Run 15 builders, or 5.5 builders.'), 'Run 15 builders, or 5.5 builders.'),
+    stray: g.decide(g.say('Builders are slow, give it five minutes.'), 'Builders are slow, give it five minutes.'),
+    against: g.decide(g.say('Not five builders, keep three.'), 'Not five builders, keep three.'),
+    later: g.decide(g.say('Five builders is not what I want.'), 'Five builders is not what I want.'),
+    refusal: g.decide(g.say('No, I will not raise the cap.'), 'No, I will not raise the cap.', 'budget:builders_cap=9'),
     pinned: g.decide(g.say('Yes, five builders is fine.'), 'Yes, five builders is fine.', 'budget:builders_cap=6'),
-    numbered: g.decide(g.say('Yes, go up.'), 'Yes, go up.', 'budget:builders_cap=4'),
+    labelled: g.decide(g.say('Yes, raise it.'), 'Yes, raise it.', 'budget:builders_cap=5'),
+    narrowed: g.decide(g.say('Yes, nine builders.'), 'Yes, nine builders.', 'budget:builders_cap=9'),
   }));
   const p = made.p;
-  const { two, part, pinned, numbered } = p.extra;
+  const { two, part, stray, against, later, refusal, pinned, labelled, narrowed } = p.extra;
   const set = (n, id) => cli(p.root, 'set-cap', 'builders', n, '--record', id);
   const refused = (n, id, re) => { const r = set(n, id); assert.equal(r.status, 1, r.stdout); assert.match(r.stderr, re); assert.equal(p.team().budget.builders_cap, 3); };
-  refused('5', two, /does not decide on 5 builders \(the owner's words do not name 5\): record the owner's decision with --scope label:budget:builders_cap=5/);
-  refused('5', part, /do not name 5|say what not to do/);
-  // the scope's number is the precise form: words naming another number do not override it
-  refused('5', pinned, /does not decide on 5 builders \(its scope names 6\)/);
+  refused('5', two, /does not decide on 5 builders.*"Do you want the team to run up to 5 builders\?"/);
+  refused('5', part, /does not decide on 5 builders/);
+  refused('5', stray, /does not decide on 5 builders/);
+  refused('5', against, /does not decide on 5 builders|say what not to do/);
+  refused('5', later, /does not decide on 5 builders/);
+  // a scope label grants nothing, whatever the owner's words are
+  refused('9', refusal, /is not about the builders/);
+  refused('5', labelled, /is not about the builders/);
+  // and it narrows: words naming another number do not override it
+  refused('5', pinned, /is scoped to 6 builders, not 5/);
   // lowering adds nothing, so it needs no number
   assert.equal(set('2', two).status, 0);
-  assert.equal(set('4', numbered).status, 0);
-  assert.equal(p.team().budget.builders_cap, 4);
+  assert.equal(set('9', narrowed).status, 0);
+  assert.equal(p.team().budget.builders_cap, 9);
+});
+
+test('team-role set-cap builders: the owner\'s Yes to the logged question raises to its number only', () => {
+  const made = capProject((g) => {
+    const answer = (text, reply, options = ['Yes', 'No'], approves) => {
+      const q = R.recordQuestion({ projectRoot: g.root, text, asker: { instance: 'chief-of-staff' }, options, approves, by: COS }).id;
+      return g.decide(g.askUser(text, reply, { options }), reply, undefined, [q]);
+    };
+    return {
+      yes: answer('Do you want the team to run up to 7 builders?', 'Yes'),
+      other: answer('Should we stop at 8 builders?', 'Yes'),
+      no: answer('Do you want the team to run up to 8 builders?', 'No'),
+      later: answer('Do you want the team to run up to 8 builders?', 'Ask me next week'),
+      // whoever logs the question says which options approve; only the Yes raises
+      anyway: answer('Do you want the team to run up to 8 builders?', 'No', ['Yes', 'No'], ['Yes', 'No']),
+      option: answer('Which should the team never run?', '8 builders', ['8 builders', 'No']),
+    };
+  });
+  const p = made.p;
+  const { yes, other, no, later, anyway, option } = p.extra;
+  const set = (n, id) => cli(p.root, 'set-cap', 'builders', n, '--record', id);
+  const refused = (n, id) => { const r = set(n, id); assert.equal(r.status, 1, r.stdout); assert.equal(p.team().budget.builders_cap, 3); };
+  refused('8', yes);
+  refused('8', other);
+  refused('8', no);
+  refused('8', later);
+  refused('8', anyway);
+  refused('8', option);
+  const r = set('7', yes);
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(p.team().budget.builders_cap, 7);
 });
 
 // the statement is what the recording agent wrote: it neither makes a record about the builders nor names the number
-test('team-role set-cap builders: the recording agent\'s statement counts for nothing', () => {
+test('team-role set-cap builders: the recording agent\'s statement and the unquoted words count for nothing', () => {
   const p = project();
-  const verifyRecord = (words, statement) => () => ({ ok: true, notes: [], chain: [{ kind: 'decision', quote: words, statement }, { kind: 'input', source: 'human', text: words }] });
-  const set = (words, statement) => setCap(p.root, 'builders', '4', { record: 'dec-x-1', verifyRecord: verifyRecord(words, statement) });
+  const verifyRecord = (words, statement, typed = words) => () => ({ ok: true, notes: [], chain: [{ kind: 'decision', quote: words, statement }, { kind: 'input', source: 'human', text: typed }] });
+  const set = (...words) => setCap(p.root, 'builders', '4', { record: 'dec-x-1', verifyRecord: verifyRecord(...words) });
   assert.match(set('yes, four', 'run four builders').out, /is not about the builders/);
+  assert.match(set('yes, four', 'x', 'yes, four. The builders wait.').out, /is not about the builders/);
   assert.match(set('yes, builders', 'run four builders').out, /does not decide on 4 builders/);
   const ok = set('yes, four builders', 'something else');
   assert.equal(ok.code, 0, ok.out);
-});
-
-test('team-role set-cap builders: a decision scoped budget:builders_cap counts though its words do not name builders', () => {
-  const { p, labelled } = capProject();
-  const r = cli(p.root, 'set-cap', 'builders', '4', '--record', labelled);
-  assert.equal(r.status, 0, r.stderr);
-  assert.equal(p.team().budget.builders_cap, 4);
 });
 
 // a role session writes team.json in its own clone, which has no operator store: the record is verified in

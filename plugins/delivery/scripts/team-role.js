@@ -418,23 +418,45 @@ function capRecordProblem(root, record, verifyRecord, n, raises) {
   }
   if (!owner.ok) return owner.why;
   if (owner.head.kind !== 'decision') return `${record} is not an owner decision`;
-  // The authority is the owner's input (ownerRecord), never the statement the recording agent wrote. The
-  // record has to be about the builders, so an unrelated decision (say, on how team.json is edited) cannot
-  // raise the cap, and a raise has to be to the number decided: the scope label `budget:builders_cap=<n>`
-  // is the precise form, and owner's words that name the number also count.
+  // The authority is the owner's input (ownerRecord), never what the recording agent wrote: not the statement,
+  // and not the scope. A scope label `budget:builders_cap=<n>` only narrows the record to that number. A raise
+  // takes the owner's Yes in a question box to capQuestion(n), or words they typed that name n builders with no
+  // negation; a lowering adds nothing, so words about the builders are enough.
   const labels = (owner.head.scope && owner.head.scope.labels) || [];
-  const scoped = labels.filter((l) => /^budget:builders_cap(=|$)/.test(l));
-  if (!scoped.length && !/\bbuilders?\b/i.test(owner.text)) return `${record} is not about the builders (no budget:builders_cap scope, and the owner's words do not name builders)`;
+  const numbers = labels.filter((l) => /^budget:builders_cap=/.test(l)).map((l) => l.slice(l.indexOf('=') + 1));
+  if (numbers.length && !numbers.includes(String(n))) return `${record} is scoped to ${numbers.join(', ')} builders, not ${n}`;
+  const yes = saidYes(owner, owner.home || root, n);
+  if (!yes && !/\bbuilders?\b/i.test(owner.quote)) return `${record} is not about the builders (the owner's quoted words do not name builders)`;
   if (!raises) return null;
   const never = require('./lib/gate-context.js').cannotAdd(record, owner);
   if (never) return never;
-  const numbers = scoped.filter((l) => l.includes('=')).map((l) => l.slice(l.indexOf('=') + 1));
-  if (numbers.length ? numbers.includes(String(n)) : namesNumber(owner.quote || owner.text, n)) return null;
-  return `${record} does not decide on ${n} builders (${numbers.length ? `its scope names ${numbers.join(', ')}` : `the owner's words do not name ${n}`}): record the owner's decision with --scope label:budget:builders_cap=${n}`;
+  if (yes || typedRaise(owner, n)) return null;
+  return `${record} does not decide on ${n} builders: the owner's typed words must name "${n} builders" with no "no" or "not", or be their Yes in a question box to the logged question "${capQuestion(n)}" (\`operator.js ask --text "${capQuestion(n)}" --asker chief-of-staff --options "Yes|No" --approves Yes\`, then record the Yes with --answers)`;
 }
 
+const capQuestion = (n) => `Do you want the team to run up to ${n} builders?`;
 const NUMBER_WORDS = ['one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve'];
-const namesNumber = (words, n) => new RegExp(`(?<![\\w.-])(${[n, NUMBER_WORDS[n - 1]].filter(Boolean).join('|')})(?![\\w-]|\\.\\d)`, 'i').test(words);
+
+// Whether the record is the owner's Yes, tapped in a question box, to capQuestion(n) and nothing else
+function saidYes(owner, store, n) {
+  const text = capQuestion(n);
+  return owner.inputs.some((input) => {
+    if (!input.asked) return false;
+    const C = require('./lib/confirmation.js');
+    const c = C.check(store, input);
+    if (c.verdict !== 'verified' || !(c.major > 0) || c.question !== text) return false;
+    const a = C.fieldsOf(input.asked);
+    return a.multiSelect === false && String(a.choices) === 'Yes,No' && a.answer === 'Yes' && input.text === 'Yes';
+  });
+}
+
+// Whether words the owner typed (never a box's option labels, which an agent wrote) name n builders, with no negation
+function typedRaise(owner, n) {
+  if (owner.inputs.some((input) => input.asked)) return false;
+  const count = [n, NUMBER_WORDS[n - 1]].filter(Boolean).join('|');
+  if (!new RegExp(`(?<![\\w.-])(${count})\\s+builders?\\b`, 'i').test(owner.quote)) return false;
+  return !require('./lib/operator-records.js').hasNegation(owner.quote.toLowerCase().replace(/[‘’ʼ]/g, "'"), { before: false });
+}
 
 // recordRoot: where the operator records live. In a role session that is the shared project the role
 // marker names, not the role's clone: the clone holds team.json but not the operator store.
