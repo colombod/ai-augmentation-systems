@@ -513,6 +513,10 @@ test('a file of several capabilities: a change names whose function it changed, 
   const day = (l) => till((t) => t.replace('=> x + 1;\n  const late', '=> x + 2;\n  const late'), SEVERAL(long, (r) => { r.capabilities[4].anchors.push(...l); }));
   assert.deepEqual([day([`${T}#day`]).c, day([`${T}#day`]).r], [[['offers', ['day:early']]], []], 'the helper is of who claims the function');
   assert.deepEqual([day([`${T}#day:late`]).c, day([`${T}#day:late`]).r], [[['pay', ['day:early']], ['offers', ['day:early']]], []], 'and of who claims a part that calls it');
+  // a helper that nobody claims is still told to everybody with a part in the file, beside who holds a part that calls it
+  const parts = { 's/t.js': `function f() {\n  const early = () => 1;\n  const late = () => early();\n  const other = () => 2;\n${pad}\n  return late() + other();\n}\n`,
+    [REG]: withReg((r) => { r.capabilities = ['late', 'other'].map((x) => ({ id: x, name: x, anchors: [`s/t.js#f:${x}`] })); }) };
+  assert.deepEqual(touch(repo({ ...FILES(), ...parts }), { 's/t.js': (t) => t.replace('=> 1', '=> 3') }).changed.map((c) => [c.id, c.functions['s/t.js'] || c.unsure]).sort(), [['late', ['f:early']], ['other', ['s/t.js']]]);
   assert.deepEqual(till((t) => t.replace('x * 2', 'x * 3'), SEVERAL(long, (r) => { r.capabilities[4].anchors.push(`${T}#day:late`); })).r, [], 'a value is not a function that somebody uses');
   // only a comment: nobody's behaviour, and said. What the file brings in, from the same place: its users change by themselves
   const quiet = till((t) => t.replace('function ring', '// rings\nfunction ring'));
@@ -1899,10 +1903,10 @@ test('the plugin\'s own list: a helper of a long function changes who holds a pa
     const p = `${root}scripts/${f}`; const text = fs.readFileSync(path.join(__dirname, f), 'utf8'); const an = N.analyse(text); const lines = text.split('\n'); const of = place(p).of;
     for (const u of an ? an.units : []) for (const x of N.standsFor(u) ? N.callsInFile(an, u) : []) {
       const more = of(u).filter((o) => !of(x).includes(o));
-      if (x.kind !== 'local' || N.standsFor(x) !== N.standsFor(u) || !/=>/.test(x.code) || !more.length) continue;
+      if (x.kind !== 'local' || N.standsFor(x) !== N.standsFor(u) || !/=>|\bfunction\b/.test(x.code) || !more.length) continue;
       for (const o of more) want.add(`${o} ${p} ${x.name}`);
-      const at = lines.findIndex((l, i) => i >= x.start - 1 && l.includes('=>'));
-      if (!lines[at].includes('=> 0 ||') && !lines[at].includes('void 0;')) lines[at] = lines[at].replace(/=> ?(\{$)?/, (_, b) => (b ? '=> { void 0;' : '=> 0 || '));
+      const at = lines.findIndex((l, i) => i >= x.start - 1 && /=>|\bfunction\b/.test(l));
+      if (!lines[at].includes('=> 0 ||') && !lines[at].includes('void 0;')) lines[at] = lines[at].replace(/=> ?(?:\{$)?|\bfunction\b[^{]*\{/, (m) => (m.endsWith('{') ? `${m} void 0;` : '=> 0 || '));
       files[p] = text; edits[p] = lines.join('\n');
     }
   }
