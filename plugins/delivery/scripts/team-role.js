@@ -212,7 +212,7 @@ const countArg = (count) => (Number.isInteger(Number(count)) && Number(count) >=
 function capProblem(team, n) {
   const cap = capOf(team);
   if (cap === undefined || n <= cap) return null;
-  return refuse('builders_cap', `${n} builders is above builders_cap ${cap}; the owner raises it: team-role.js set-cap builders ${n} --record <dec-id>`);
+  return refuse('builders_cap', `${n} builders is above builders_cap ${cap}; the owner raises it: team-role.js set-cap builders ${n} --record <dec-id>; ${raiseNeeds(n)}`);
 }
 
 function addRole(projectRoot, rawId, { host, model, count, brief, instance, dryRun, clone = false, recordRoot } = {}) {
@@ -409,7 +409,7 @@ function setBuilderCount(projectRoot, id, rawCount, { team, hosts, roles, host, 
 
 
 // Why `record` cannot raise the cap, or null: it must verify, stand, and be the owner's own decision.
-// `lowered` is when the owner last lowered the cap (budget.builders_cap_lowered): a Yes said before then is spent.
+// `lowered` is when the cap was last lowered (budget.builders_cap_lowered): a Yes said before then is spent.
 function capRecordProblem(root, record, verifyRecord, n, raises, lowered, heard = () => {}) {
   if (!/^dec-/.test(String(record || ''))) return 'the cap changes only on an owner decision record: --record <dec-id>';
   const verify = verifyRecord || require('./lib/operator-records.js').verifyRecord;
@@ -431,7 +431,7 @@ function capRecordProblem(root, record, verifyRecord, n, raises, lowered, heard 
   if (numbers.length && !numbers.includes(String(n))) return `${record} is scoped to ${numbers.join(', ')} builders, not ${n}`;
   const yes = saidYes(owner, owner.home || root, n);
   const spent = raises && yes && lowered && !(Date.parse(yes.ts) > Date.parse(lowered));
-  if (spent) return `${record} does not raise the cap to ${n}: the owner lowered the cap after that Yes, so put the question to them again (\`${askCommand(n)}\`)`;
+  if (spent) return `${record} does not raise the cap to ${n}: the cap was lowered since that Yes, so put the question to them again (\`${askCommand(n)}\`)`;
   if (yes) return null;
   if (raises) return `${record} does not raise the cap to ${n}: only the owner's Yes in a question box to the logged question "${capQuestion(n)}" does (\`${askCommand(n)}\`, then record the Yes with --answers)`;
   return /\bbuilders?\b/i.test(owner.quote) ? null : `${record} is not about the builders (the owner's quoted words do not name builders)`;
@@ -468,8 +468,9 @@ function setCap(projectRoot, what, rawN, { record, verifyRecord, recordRoot, dry
   if (why) return { code: 1, out: `team-role: builders_cap stays as it is: ${why}` };
   if (capOf(team) === n) return { code: 1, out: `team-role: builders_cap is already ${n}` };
   const budget = { ...(team.budget || {}), builders_cap: n };
-  // a lowering spends every Yes said before it, so an older one cannot raise the cap again
-  if (!raises) budget.builders_cap_lowered = new Date(Math.max(said || Date.now(), Date.parse(budget.builders_cap_lowered) || 0)).toISOString();
+  // a lowering spends every Yes said before it, also one said after the words it rests on, so an older record lowers
+  // as finally as a new one. `said` counts too, where the host that heard the owner runs ahead of this one
+  if (!raises) budget.builders_cap_lowered = new Date(Math.max(Date.now(), said || 0, Date.parse(budget.builders_cap_lowered) || 0)).toISOString();
   return writeTeam(projectRoot, { ...team, budget }, hosts,
     { line: `set builders_cap to ${n} under ${record}`, subject: `team: builders_cap ${n} under ${record}`, branch: `builders-cap-${n}`, dryRun, clone });
 }
