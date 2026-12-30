@@ -7,6 +7,8 @@ Obey ${CLAUDE_PLUGIN_ROOT}/templates/writing-standard.md.
 
 # Product storyboard: <initiative>
 
+> **Rests on:** `.delivery/initiatives/<initiative>/prd.md` and `.delivery/initiatives/<initiative>/prioritization.md`.
+
 > Written by /delivery:prd (step 6.7). Owned by Product Owner. The roadmap does not start until
 > the approval below quotes the owner, or the owner waives it in words the roadmap quotes. Last updated: <date> · Version: <n>
 

@@ -92,7 +92,8 @@ Mixed grading within one persona is normal and expected. An `assumed` persona is
 
 ## Write
 
-One file per persona at `.delivery/personas/<slug>.md` using `${CLAUDE_PLUGIN_ROOT}/templates/persona.md`, plus an index at `.delivery/personas/README.md` listing each with its ID and grounding grade.
+One file per persona at `.delivery/personas/<slug>.md` using `${CLAUDE_PLUGIN_ROOT}/templates/persona.md`, plus an index at `.delivery/personas/README.md` listing each with its ID and grounding grade. Each persona file and the index
+carry a line `> **Rests on:**` naming, by path, the `brief.md` and `research.md` they were derived from.
 
 Write this frontmatter literally — reproduced here because the template may not be
 readable from the working directory:
