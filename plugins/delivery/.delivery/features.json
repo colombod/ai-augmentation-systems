@@ -259,13 +259,11 @@
       "anchors": [
         "plugins/delivery/templates/glossary.md",
         "plugins/delivery/references/conventions.md",
-        "plugins/delivery/roles/product-manager.md",
         "plugins/delivery/agents/business-analyst.md",
         "plugins/delivery/agents/chief-of-staff.md",
         "plugins/delivery/agents/delivery-lead.md",
         "plugins/delivery/agents/design-lead.md",
         "plugins/delivery/agents/feature-critic.md",
-        "plugins/delivery/agents/persona-simulator.md",
         "plugins/delivery/agents/product-owner.md",
         "plugins/delivery/agents/program-manager.md",
         "plugins/delivery/agents/qa-strategist.md",
