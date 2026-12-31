@@ -958,6 +958,8 @@ is one knot, every change then reaches the same features. The map by capability 
   | :-- | :-- |
   | `capabilities` | one entry for each thing the owner can do or rely on: `id`, `area`, `name` (their words), `anchors` (its own files), `tests` |
   | `shared` | `anchors` and `tests` of ground that no single capability owns |
+  | `unowned` | the code no capability names yet (`file.js#fn, other`, or a file): a list that only shrinks |
+  | `runs_nowhere` | code of that kind that runs nowhere: neither claimed nor lost |
   | `proving` | `anchors` and `tests` of how the product itself is tested |
   | `none` | documents and version files: they change no capability |
   | `draft` | why the list is not confirmed; every answer repeats it |
@@ -969,6 +971,12 @@ is one knot, every change then reaches the same features. The map by capability 
   part. A function somebody names belongs to those who name it, the rest of the file to who claims the whole file, or to
   the shared ground. JavaScript and TypeScript only. A test file inside a capability's own folder counts as its test. State and
   proof are not kept here: they are read from the records.
+- **Code no entry names.** A list with the key `unowned` is held to it: `capabilities --check` fails on a top-level
+  function or class of shared ground, or a skill, role, agent or hook file, that no capability claims and neither
+  `unowned` nor `runs_nowhere` lists, and on an entry of them that is claimed or gone by now. With `--since <commit>` it
+  also fails when the list grew since that commit (a function moved to another file keeps its place) or was taken out;
+  where the commit is not there, as in a shallow copy, that is said and not held. Values, imports and statements are not
+  listed. A list without the key is not asked.
 - **The list beside the page**, for a product whose repository may not carry the plan's words: the project repository's
   `.delivery/capabilities.json`, next to `.delivery/product-map.md`. It holds no name. An entry has an `id`, `anchors`,
   `tests` and, to tie it to the page, `items`; the other keys are those of the table, and paths are from the product

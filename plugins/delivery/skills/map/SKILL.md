@@ -106,7 +106,9 @@ accounts for, when that is not the folder that holds `.delivery/`.
 - `node ${CLAUDE_PLUGIN_ROOT}/scripts/map.js capabilities` — the list, the tests of each, files nobody claims, patterns
   that match nothing, listed tests that use none of their capability's files, and, for information, code where nothing
   we can read names the file or its folder today, with the limits of the search. With `--check` it exits 1 on a file nobody
-  claims, a pattern that matches nothing or a mistake in the list.
+  claims, a pattern that matches nothing or a mistake in the list. Where the list has the key `unowned`, it also exits 1
+  on a new function of shared ground, or a skill, role, agent or hook file, that nothing names; that list only shrinks
+  (`--since <commit>`). Claim new code for a capability instead of adding it there.
 - `node ${CLAUDE_PLUGIN_ROOT}/scripts/map.js impact --by-capability <path>...` (or `--story`, `--diff`) — first what is
   **certain**, because the change edits it: capabilities changed (with the functions; their own code was edited, meant or
   not, which does not say that they behave differently; a helper edited inside a long function also changes who holds a part
