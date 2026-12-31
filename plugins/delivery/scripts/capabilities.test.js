@@ -1226,6 +1226,38 @@ test("this plugin's own list: a function claimed for one capability more stays w
   }
 });
 
+// An entry names what makes its sentence true, so each code file it claims is run: by what a role or a skill is told,
+// by a documented command (README, docs/reference.md), by CI, or by code that one of these reaches. A file that only
+// its own test or its own usage text names is not one. Named, not proven to run: a mention by name is enough here.
+const REPO = path.join(__dirname, '..', '..', '..');
+test("this plugin's own list: no entry claims code that nothing runs or documents", { skip: !fs.existsSync(path.join(REPO, '.git')) && 'not a checkout of the repository' }, () => {
+  const root = path.join(__dirname, '..');
+  const files = execFileSync('git', ['ls-files', '-z', '--', '.', '../../.github/workflows'], { cwd: root, encoding: 'utf8' }).split('\0').filter(Boolean);
+  const isCode = (f) => /\.(js|sh|py)$/.test(f) && !/\.test\.js$/.test(f);
+  const code = files.filter(isCode);
+  const queue = files.filter((f) => /^(skills|commands|agents|roles|templates|references|hooks)\/.*\.(md|json)$|^README\.md$|^docs\/reference\.md$|\.github\/workflows\/delivery-/.test(f));
+  const seen = new Set();
+  while (queue.length) {
+    const f = queue.shift();
+    const raw = fs.readFileSync(path.join(root, f), 'utf8');
+    const text = isCode(f) ? raw.replace(/^\s*(\/\/|#).*$/gm, '') : raw;
+    const required = new Set(isCode(f) ? [...text.matchAll(/require\(\s*['"](\.[^'"]+)['"]/g)].map((m) => path.posix.join(path.posix.dirname(f), m[1])) : []);
+    for (const c of code) {
+      if (seen.has(c)) continue;
+      const named = new RegExp(`(^|[^\\w.-])${path.basename(c).replace(/\./g, '\\.')}(?![\\w-])`);
+      if (required.has(c) || required.has(c.replace(/\.js$/, '')) || named.test(text)) { seen.add(c); queue.push(c); }
+    }
+  }
+  // spelled in parts: no shipped file names this repository's layout
+  const HERE = ['plugins', 'delivery'].join('/') + '/';
+  const reg = JSON.parse(fs.readFileSync(path.join(root, '.delivery', 'features.json'), 'utf8'));
+  const unrun = [...reg.features, ...reg.capabilities].flatMap((e) => e.anchors
+    .map((a) => a.split('#')[0].replace(HERE, ''))
+    .filter((a) => code.includes(a) && !seen.has(a))
+    .map((a) => `${e.id}: ${a}`));
+  assert.deepEqual(unrun, []);
+});
+
 test('a proving tool that the product uses at run time: its users rest on it, and the whole suite is asked as before', () => {
   const RUN = 'shop/test/run-all.js';
   const files = () => ({ ...FILES(), [RUN]: 'function all() {\n  return 1;\n}\nfunction one() {\n  return 2;\n}\nmodule.exports = { all, one };\n', 'shop/test/other.js': `${REQ}('./run-all.js').all();\n`,

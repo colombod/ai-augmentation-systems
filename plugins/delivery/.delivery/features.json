@@ -40,8 +40,6 @@
       "check": "node plugins/delivery/scripts/testing/run-tests.js plugins/delivery/scripts/assumptions.test.js plugins/delivery/scripts/gates-cli.test.js plugins/delivery/scripts/state-record.test.js",
       "name": "Verified shipping: evidence rows, the invocation ledger, the status report",
       "anchors": [
-        "plugins/delivery/scripts/testing/installed-copy.js",
-        "plugins/delivery/scripts/testing/installed-skips.json",
         "plugins/delivery/skills/status/SKILL.md",
         "plugins/delivery/scripts/evidence.js",
         "plugins/delivery/scripts/lib/before-check.js",
@@ -121,7 +119,6 @@
         "plugins/delivery/hooks/scripts/owner-link.js",
         "plugins/delivery/scripts/testing/first-setup.sh",
         "plugins/delivery/scripts/testing/first-setup-pins.txt",
-        "plugins/delivery/scripts/testing/first-setup-proof.js",
         "plugins/delivery/scripts/host-manager.js",
         "plugins/delivery/scripts/team-status.js",
         "plugins/delivery/scripts/team-join.js",
@@ -161,10 +158,10 @@
       "anchors": [
         "plugins/delivery/skills/brief/**",
         "plugins/delivery/templates/brief.md",
-        "plugins/delivery/templates/findings.md",
         "plugins/delivery/agents/product-owner.md",
         "plugins/delivery/agents/business-analyst.md",
-        "plugins/delivery/agents/feature-critic.md"
+        "plugins/delivery/agents/feature-critic.md",
+        "plugins/delivery/templates/version-history.md"
       ],
       "tests": []
     },
@@ -182,7 +179,8 @@
         "plugins/delivery/templates/persona.md",
         "plugins/delivery/templates/simulation.md",
         "plugins/delivery/agents/user-researcher.md",
-        "plugins/delivery/agents/persona-simulator.md"
+        "plugins/delivery/agents/persona-simulator.md",
+        "plugins/delivery/templates/version-history.md"
       ],
       "tests": []
     },
@@ -195,7 +193,8 @@
         "plugins/delivery/skills/prioritize/**",
         "plugins/delivery/templates/prd.md",
         "plugins/delivery/templates/prioritization.md",
-        "plugins/delivery/templates/storyboard.md"
+        "plugins/delivery/templates/storyboard.md",
+        "plugins/delivery/templates/version-history.md"
       ],
       "tests": [
         "plugins/delivery/scripts/shape-methods.test.js"
@@ -212,7 +211,8 @@
         "plugins/delivery/templates/architecture.md",
         "plugins/delivery/templates/adr.md",
         "plugins/delivery/agents/design-lead.md",
-        "plugins/delivery/agents/solution-architect.md"
+        "plugins/delivery/agents/solution-architect.md",
+        "plugins/delivery/templates/version-history.md"
       ],
       "tests": []
     },
@@ -227,7 +227,8 @@
         "plugins/delivery/templates/story.md",
         "plugins/delivery/agents/program-manager.md",
         "plugins/delivery/agents/qa-strategist.md",
-        "plugins/delivery/scripts/lib/plan-docs.js"
+        "plugins/delivery/scripts/lib/plan-docs.js",
+        "plugins/delivery/templates/version-history.md"
       ],
       "tests": [
         "plugins/delivery/scripts/lib/plan-docs.test.js"
@@ -238,7 +239,9 @@
       "area": "plan",
       "name": "Any plan document can be attacked by independent critics before you rely on it",
       "anchors": [
-        "plugins/delivery/skills/challenge/**"
+        "plugins/delivery/skills/challenge/**",
+        "plugins/delivery/templates/findings.md",
+        "plugins/delivery/templates/version-history.md"
       ],
       "tests": []
     },
@@ -254,7 +257,7 @@
     {
       "id": "glossary",
       "area": "plan",
-      "name": "Each product has one list of its words, and the roles are told to use them; nothing checks that they do",
+      "name": "Each product has one list of its words, and the roles are told to use them; words that drift are looked for only when you ask where the product stands",
       "anchors": [
         "plugins/delivery/templates/glossary.md",
         "plugins/delivery/references/conventions.md",
@@ -267,7 +270,8 @@
         "plugins/delivery/agents/program-manager.md",
         "plugins/delivery/agents/qa-strategist.md",
         "plugins/delivery/agents/solution-architect.md",
-        "plugins/delivery/agents/user-researcher.md"
+        "plugins/delivery/agents/user-researcher.md",
+        "plugins/delivery/skills/status/SKILL.md"
       ],
       "tests": []
     },
@@ -279,7 +283,8 @@
         "plugins/delivery/skills/status/**",
         "plugins/delivery/hooks/scripts/record-invocation.js",
         "plugins/delivery/hooks/hooks.json",
-        "plugins/delivery/scripts/team-status.js#operatorStatus, gateStatus, reviewStatus, idleStatus, andonStatus"
+        "plugins/delivery/scripts/team-status.js#operatorStatus, gateStatus, reviewStatus, idleStatus, andonStatus",
+        "plugins/delivery/templates/version-history.md"
       ],
       "tests": [
         "plugins/delivery/hooks/scripts/record-invocation.test.js",
@@ -368,7 +373,6 @@
         "plugins/delivery/scripts/surface.js",
         "plugins/delivery/scripts/lib/surface.js",
         "plugins/delivery/scripts/lib/impact-decisions.js",
-        "plugins/delivery/scripts/lib/held.js",
         "plugins/delivery/templates/surface.json",
         "plugins/delivery/hooks/scripts/role-gate.js#claimProblem, moveOf*",
         "plugins/delivery/scripts/materialise.js#surfaceIds",
@@ -430,7 +434,8 @@
         "plugins/delivery/scripts/testing/check-proof.js",
         "plugins/delivery/scripts/start.js#sealRow",
         "plugins/delivery/hooks/scripts/gate-push.js#pushProblem",
-        "plugins/delivery/scripts/team-role.js#setTestCommand"
+        "plugins/delivery/scripts/team-role.js#setTestCommand",
+        "plugins/delivery/scripts/team-role.js#setTestedDocs"
       ],
       "tests": [
         "plugins/delivery/scripts/check.test.js",
@@ -502,14 +507,14 @@
         "plugins/delivery/hooks/scripts/gate-push.js#pushProblem, writes",
         "plugins/delivery/hooks/scripts/role-gate.js#isRestMerge, isHttpMerge, isMerge, MCP_MERGE, NO_MERGE, joinedProblem, mergeProblem",
         "plugins/delivery/scripts/merge-gate.js#impactStep, featureStep, heldOf, heldReview, pausedCheck, markMerged, shippedBy, handOver, defaultPlanSync, defaultPlanDrift, versionStep, mergeCommandProblem, restMergeProblem, ghPrCalls",
-        "plugins/delivery/scripts/team-role.js#setTestedDocs",
         "plugins/delivery/scripts/review.js#main:ci",
         "plugins/delivery/scripts/lib/reviews.js#evaluate, ciOf",
         "plugins/delivery/scripts/lib/impact-decisions.js#widened",
         "plugins/delivery/scripts/lib/before-check.js#mergeHold, markHeld, isRevert",
         "plugins/delivery/scripts/lib/feature-checks.js#required, affectedAt",
         "plugins/delivery/hooks/scripts/lane.js#GH_API_*, apiPath, decodeEscapes",
-        "plugins/delivery/scripts/merge-gate.js#defaultPlanSync"
+        "plugins/delivery/scripts/merge-gate.js#defaultPlanSync",
+        "plugins/delivery/scripts/lib/held.js"
       ],
       "tests": [
         "plugins/delivery/scripts/merge-gate.test.js",
@@ -615,7 +620,6 @@
       "anchors": [
         "plugins/delivery/skills/map/**",
         "plugins/delivery/scripts/map.js",
-        "plugins/delivery/scripts/verify-property.js",
         "plugins/delivery/scripts/lib/codemap.js",
         "plugins/delivery/scripts/lib/features.js",
         "plugins/delivery/scripts/lib/capabilities.js",
@@ -631,7 +635,6 @@
         "plugins/delivery/scripts/lib/subcommands.js",
         "plugins/delivery/scripts/lib/data-names.js",
         "plugins/delivery/scripts/lib/feature-checks.js",
-        "plugins/delivery/scripts/lib/retire-property.js",
         "plugins/delivery/scripts/merge-gate.js#impactStep, featureStep",
         "plugins/delivery/scripts/ready.js#reachOf, storyReach, fenceFindings, shippedFeatures, reachLines, main:reach, main:impact",
         "plugins/delivery/scripts/review.js#checksNotRun",
@@ -642,9 +645,7 @@
       ],
       "tests": [
         "plugins/delivery/scripts/map.test.js",
-        "plugins/delivery/scripts/capabilities.test.js",
-        "plugins/delivery/scripts/retire-property.test.js",
-        "plugins/delivery/scripts/verify-property.test.js"
+        "plugins/delivery/scripts/capabilities.test.js"
       ]
     },
     {
@@ -993,7 +994,6 @@
         "plugins/delivery/docs/team-runtime-readme.md",
         "plugins/delivery/scripts/testing/first-setup.sh",
         "plugins/delivery/scripts/testing/first-setup-pins.txt",
-        "plugins/delivery/scripts/testing/first-setup-proof.js",
         "plugins/delivery/scripts/plugin-local.js",
         "plugins/delivery/scripts/lib/launcher.js",
         "plugins/delivery/scripts/lib/plugin-root.js",
@@ -1183,7 +1183,6 @@
         "plugins/delivery/scripts/lib/migrate-proof.js",
         "plugins/delivery/scripts/lib/migrate-bodies.json",
         "plugins/delivery/scripts/testing/version-moves.js",
-        "plugins/delivery/templates/version-history.md",
         "plugins/delivery/scripts/watchdog.js#autoUpgrade, upgradePass",
         "plugins/delivery/scripts/start.js#migrateSetup, migrateApply",
         "plugins/delivery/scripts/merge-gate.js#versionStep",
@@ -1453,7 +1452,10 @@
       "plugins/delivery/scripts/testing/old-unit-bodies.json",
       "plugins/delivery/evals/**",
       ".github/workflows/delivery-*.yml",
-      "plugins/delivery/proofs/**"
+      "plugins/delivery/proofs/**",
+      "plugins/delivery/scripts/verify-property.js",
+      "plugins/delivery/scripts/lib/retire-property.js",
+      "plugins/delivery/scripts/testing/first-setup-proof.js"
     ],
     "tests": [
       "plugins/delivery/scripts/testing/run-tests.test.js",
@@ -1467,7 +1469,9 @@
       "plugins/delivery/scripts/self-contained.test.js",
       "plugins/delivery/scripts/installed-layout.test.js",
       "plugins/delivery/scripts/testing/role-harness.test.js",
-      "plugins/delivery/scripts/testing/permission-rules.test.js"
+      "plugins/delivery/scripts/testing/permission-rules.test.js",
+      "plugins/delivery/scripts/retire-property.test.js",
+      "plugins/delivery/scripts/verify-property.test.js"
     ]
   },
   "none": [
