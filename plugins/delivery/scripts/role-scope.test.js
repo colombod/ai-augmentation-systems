@@ -54,7 +54,6 @@ test('roleCommand finds systemd-run from the environment, as a start does', () =
 const RSP = require('./testing/role-spawns.js');
 const PROCESS_FILES = {
   'scripts/lib/usage.js': 'git worktree list, to find the sessions of the spending report; starts no session',
-  'hooks/scripts/lane.js': 'git, to read a worktree\'s branch for the lane; it names claude only to judge commands',
   'hooks/scripts/role-context.js': 'bd, to read the session\'s claim for its context line',
   'scripts/a3.js': 'git, to read the records commit a stop closes on; it starts no session',
   'scripts/amplifier.js': 'the amplifier command line it hands a machine problem to',
@@ -133,7 +132,6 @@ const PROCESS_FILES = {
 const SESSION_FILES = {
   'scripts/testing/go-back-machine.js': 'writes a made-up claude that installs and lists; it runs only git',
   'scripts/testing/version-moves.js': 'starts none: its claude lets only the plugin commands and the list of sessions through, and a session asked for fails the run',
-  'hooks/scripts/lane.js': 'names claude and remote-control to judge a command; it runs only git',
   'scripts/host-manager.js': 'reads the sessions (claude agents) through the watchdog; runs systemctl',
   'scripts/lib/session-identity.js': 'names claude to recognise a Claude Code process above a command; it runs only ps and lsof',
   'scripts/plugin-local.js': 'runs `claude plugin` at local scope in a role folder; no session',

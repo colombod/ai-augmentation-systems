@@ -945,7 +945,8 @@ function surveyText(s, h, all) {
   const part = (title, l, f = (x) => x) => { t += `${title} (${l.length})${l.length ? ':' : ''}\n${l.map((x) => `  ${f(x)}\n`).join('')}`; };
   // the count is of the names, also where only the first of them are printed
   const brief = (title, l) => { t += `${title} (${l.length}):\n  ${all ? l.join('\n  ') : few(l, 8, all)}\n`; };
-  part('Files nobody claims', s.unclaimed);
+  // each line says what to do, as the one for a function does
+  part('Files nobody claims', s.unclaimed, (f) => `${f}: claim it for a capability`);
   part('Patterns that match nothing', s.dead, (d) => `${d.who}: ${d.pattern}`);
   part('Listed tests that use none of their capability\'s files', s.capabilities.flatMap((c) => c.idleTests.map((x) => `${c.id}: ${x}`)));
   part('Files of several capabilities', s.several, (x) => `${x.file}: ${x.capabilities.join(', ')}`);

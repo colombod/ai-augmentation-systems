@@ -448,8 +448,7 @@
       "area": "work",
       "name": "A role's push straight to the product's main branch, past the review, is refused",
       "anchors": [
-        "plugins/delivery/hooks/scripts/gate-push.js#pushProblem, writes, tagHint",
-        "plugins/delivery/hooks/scripts/lane.js#DEFAULT_BRANCHES, gitIn, defaultBranches"
+        "plugins/delivery/hooks/scripts/gate-push.js#pushProblem, writes, tagHint"
       ],
       "tests": [
         "plugins/delivery/hooks/scripts/gate-push.test.js"
@@ -757,7 +756,6 @@
         "plugins/delivery/scripts/lib/open-questions.js",
         "plugins/delivery/scripts/lib/owner-words.js",
         "plugins/delivery/hooks/scripts/owner-link.js",
-        "plugins/delivery/hooks/scripts/owed-reply.js",
         "plugins/delivery/scripts/lib/daily-plan.js#ownerQuestions",
         "plugins/delivery/scripts/operator.js#handlers:ask, handlers:put, handlers:withdraw, handlers:pending, servingQuestions, boxLines, otherWords",
         "plugins/delivery/scripts/lib/operator-records.js#recordQuestion, withdraw, questionStatus, pending, askedIn, boxQuestion, answersOf, choicesOf, recordAnswer",
@@ -770,8 +768,7 @@
       ],
       "tests": [
         "plugins/delivery/scripts/owner-queue.test.js",
-        "plugins/delivery/hooks/scripts/owner-link.test.js",
-        "plugins/delivery/hooks/scripts/owed-reply.test.js"
+        "plugins/delivery/hooks/scripts/owner-link.test.js"
       ]
     },
     {
@@ -813,7 +810,8 @@
         "plugins/delivery/scripts/goal.js#main:pause, main:stop",
         "plugins/delivery/scripts/lib/goal.js#pauseOnTrigger, triggerState, TRIGGER_WRITERS, newerStop, newerStopThan, activePause, mergePause, stopStands, stopOnOwnerWords, stopProblem, resumeProblem, resumeServed, AGAINST, HELD_RE, STOP_WRITERS, andonState, beadOfTrigger, commitOnce, SERVED, isServed, FIELDS, commit, set, questionText, recordProblem, affirmative, recordQuote, read, writable, write, parseValue, quoteProblem, recordedGoal, bindingOf",
         "plugins/delivery/scripts/lib/andon.js#closedA3For",
-        "plugins/delivery/scripts/lib/owner-words.js#mayStop, STOP_ALL, STOP_MAX_AGE_MIN, clearNo, stopBox, isStopBox, stopRecordFor"
+        "plugins/delivery/scripts/lib/owner-words.js#mayStop, STOP_ALL, STOP_MAX_AGE_MIN, clearNo, stopBox, isStopBox, stopRecordFor",
+        "plugins/delivery/hooks/scripts/owed-reply.js#records, SENDERS"
       ],
       "tests": [
         "plugins/delivery/scripts/goal-stop.test.js",
@@ -1038,15 +1036,18 @@
     {
       "id": "who-is-running",
       "area": "team",
-      "name": "You can see which roles of a team are running, and one role can find another's chat",
+      "name": "You can see which roles of a team are running; one role can find another's chat, and is reminded once when it leaves another's question unanswered",
       "anchors": [
         "plugins/delivery/skills/team/**",
         "plugins/delivery/scripts/team-status.js",
-        "plugins/delivery/scripts/session-address.js"
+        "plugins/delivery/scripts/session-address.js",
+        "plugins/delivery/hooks/scripts/owed-reply.js",
+        "plugins/delivery/hooks/scripts/role-gate.js#stop"
       ],
       "tests": [
         "plugins/delivery/scripts/team-status.test.js",
-        "plugins/delivery/scripts/session-address.test.js"
+        "plugins/delivery/scripts/session-address.test.js",
+        "plugins/delivery/hooks/scripts/owed-reply.test.js"
       ]
     },
     {
@@ -1157,8 +1158,7 @@
         "plugins/delivery/scripts/lib/host-capacity.js",
         "plugins/delivery/roles/host-manager.md",
         "plugins/delivery/scripts/watchdog.js#hostManagerSetup, ensureHostManager, startHostManager",
-        "plugins/delivery/scripts/host-manager.js#installRole, roleUnitFiles, roleTarget, runSession, staleReplace, restart, confirmAll",
-        "plugins/delivery/scripts/team-role.js#hostVerb*"
+        "plugins/delivery/scripts/host-manager.js#installRole, roleUnitFiles, roleTarget, runSession, staleReplace, restart, confirmAll"
       ],
       "tests": [
         "plugins/delivery/scripts/host-manager.test.js",
