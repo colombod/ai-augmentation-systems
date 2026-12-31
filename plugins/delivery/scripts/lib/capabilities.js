@@ -148,7 +148,25 @@ const isProse = (p) => C.langOf(p) === 'doc';
 // What no entry names: the functions of shared ground (a new one there would change the product under no capability's
 // name), and the skill, role, agent and hook files no capability claims. Whole files and functions claimed by a
 // capability are named; so is what the proving tools hold.
-const FUNCTION = /^(?:export\s+)?(?:default\s+)?(?:(?:async\s+)?function\b|class\b|(?:const|let|var)\s+[\w$]+\s*(?::[^=\n]+)?=\s*(?:async\s*)?(?:function\b|[\w$]+\s*=>|\(.*=>|\($))/m;
+// Whether a top-level declaration is a function or class: its whole head is read, up to the `=>`, since a
+// signature wraps over lines; an arrow further on in the value of a constant makes it none
+const DECLARED = /^(?:export\s+)?(?:default\s+)?(?:(?:async\s+)?function\b|class\b)/;
+const BOUND = /^(?:export\s+)?(?:default\s+)?(?:const|let|var)\s+[\w$]+\s*(?::[^=\n]+)?=\s*(?:async\s*)?/;
+function isFunction(code) {
+  if (DECLARED.test(code)) return true;
+  const m = BOUND.exec(code);
+  if (!m) return false;
+  const rest = code.slice(m[0].length);
+  if (/^(?:function\b|[\w$]+\s*=>)/.test(rest)) return true;
+  if (rest[0] !== '(') return false;
+  let depth = 0;
+  // a bracket inside a quoted default is not one of the signature's
+  for (const t of rest.matchAll(/'(?:\\.|[^'\\\n])*'|"(?:\\.|[^"\\\n])*"|`(?:\\.|[^`\\])*`|[()]/g)) {
+    if (t[0] === '(') depth++;
+    else if (t[0] === ')' && !--depth) return /^\s*(?::[^=;]+?)?=>/.test(rest.slice(t.index + 1));
+  }
+  return false;
+}
 const BY_HAND = /(^|\/)(skills|roles|agents|hooks)\//;
 function unnamedCode(map, cmp) {
   const look = U.reader(map); const out = new Set();
@@ -157,13 +175,14 @@ function unnamedCode(map, cmp) {
     if (pl.kind.endsWith('test')) continue;
     if (BY_HAND.test(f.slice(cmp.root.length)) && ['shared', 'none'].includes(pl.kind)) out.add(f);
     if (!pl.ground || !look(f)) continue;
-    for (const u of look(f).units) if (!u.parent && u.kind === 'decl' && FUNCTION.test(u.code.split('\n')[0]) && !pl.of(u).length) out.add(`${f}#${u.names[0]}`);
+    for (const u of look(f).units) if (!u.parent && u.kind === 'decl' && isFunction(u.code) && !pl.of(u).length) out.add(`${f}#${u.names[0]}`);
   }
   return [...out];
 }
 
 // The list against the code, and against the list of an earlier commit (base), which it may not outgrow. A function
-// that moved keeps its place: an entry that left and one of the same name that came count as one.
+// that moved keeps its place: an entry that left and one of the same name that came count as one, where the old
+// function is gone from the old file (claimed where it stands, it did not move).
 function unownedCheck(map, cmp, base) {
   if (!cmp.unowned) return base && base.unowned ? { listed: 0, nowhere: [], wrong: ['the list of code no entry names (unowned) was taken out'] } : null;
   const code = unnamedCode(map, cmp); const found = new Set(code); const listed = new Set([...cmp.unowned, ...cmp.nowhere]);
@@ -174,7 +193,9 @@ function unownedCheck(map, cmp, base) {
   if (base && base.unowned) {
     const before = new Set([...base.unowned, ...base.nowhere]);
     const fnOf = (x) => x.slice(x.indexOf('#') + 1);
-    const left = [...before].filter((x) => !listed.has(x)).map(fnOf);
+    const look = U.reader(map);
+    const stands = (x) => { const an = look(x.slice(0, x.indexOf('#'))); return Boolean(an && an.units.some((u) => !u.parent && u.kind === 'decl' && u.names.includes(fnOf(x)))); };
+    const left = [...before].filter((x) => !listed.has(x) && x.includes('#') && !stands(x)).map(fnOf);
     for (const x of listed) {
       if (before.has(x)) continue;
       const i = x.includes('#') ? left.indexOf(fnOf(x)) : -1;

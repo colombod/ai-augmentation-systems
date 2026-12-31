@@ -2059,3 +2059,22 @@ test('code no entry names: a function moved to another file keeps its place, and
   assert.equal(r.code, 0, r.out);
   assert.match(r.out, /Runs nowhere: neither claimed nor lost \(1\):\n {2}shop\/src\/a\.js#dead/);
 });
+
+test('code no entry names: a function whose signature wraps is one too, and so is a skill, agent or hook file of shared ground', () => {
+  const fx = repo({ ...FILES(), [REG]: withReg((r) => { r.shared.anchors.push('shop/src/util.js', 'shop/roles/**', 'shop/skills/**', 'shop/agents/**', 'shop/hooks/**'); r.unowned = ['shop/roles/clerk.md', 'shop/src/lib/money.js#round, show, total']; }),
+    'shop/roles/clerk.md': '# Clerk\n',
+    'shop/src/util.js': 'const wrapped = (a,\n  b) => a + b;\nexport const typed = async (\n  a = f(")"),\n): number => a;\nconst sum = (1 + 2) * [3].map((y) => y)[0];\n',
+    'shop/skills/go/SKILL.md': '# Go\n', 'shop/agents/a.md': '# A\n', 'shop/hooks/h.json': '{}\n' });
+  const out = run(fx.dir, 'capabilities', '--check').out;
+  for (const x of ['src/util\\.js#wrapped', 'src/util\\.js#typed', 'skills/go/SKILL\\.md', 'agents/a\\.md', 'hooks/h\\.json']) assert.match(out, new RegExp(`no entry names shop/${x}`), x);
+  assert.doesNotMatch(out, /util\.js#sum/);
+});
+
+test('code no entry names: claiming a function where it stays lets no new one of its name onto the list', () => {
+  const list = (unowned, claimed) => withReg((r) => { r.shared.anchors.push('shop/src/a.js', 'shop/src/b.js'); r.unowned = [...unowned, 'shop/roles/clerk.md', 'shop/src/lib/money.js#round, show, total']; r.capabilities[0].anchors.push(...claimed); });
+  const fx = repo({ ...FILES(), [REG]: list(['shop/src/a.js#main'], []), 'shop/src/a.js': 'function main() {}\n' });
+  fx.commit({ [REG]: list(['shop/src/b.js#main'], ['shop/src/a.js#main']), 'shop/src/b.js': 'function main() {}\n' });
+  const r = run(fx.dir, 'capabilities', '--check', '--since', fx.base);
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /shop\/src\/b\.js#main was added to the list/);
+});

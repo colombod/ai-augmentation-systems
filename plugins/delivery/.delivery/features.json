@@ -1331,7 +1331,7 @@
     "plugins/delivery/hooks/scripts/lane.js#unsealedTestText", "plugins/delivery/hooks/scripts/lane.js#usageDirs", "plugins/delivery/hooks/scripts/lane.js#usageShellWrite",
     "plugins/delivery/hooks/scripts/lane.js#viaLauncher", "plugins/delivery/hooks/scripts/lane.js#watchdogAction", "plugins/delivery/hooks/scripts/lane.js#withoutHeredocBodies",
     "plugins/delivery/hooks/scripts/lane.js#writeTargets", "plugins/delivery/hooks/scripts/lane.js#writesFiles",
-    "plugins/delivery/hooks/scripts/message-checks.js#PLUGIN_NAMES", "plugins/delivery/hooks/scripts/message-checks.js#briefTexts",
+    "plugins/delivery/hooks/scripts/message-checks.js#briefTexts",
     "plugins/delivery/hooks/scripts/message-checks.js#catalogueField", "plugins/delivery/hooks/scripts/message-checks.js#catalogueMode",
     "plugins/delivery/hooks/scripts/message-checks.js#evidenceReads", "plugins/delivery/hooks/scripts/message-checks.js#idTokens", "plugins/delivery/hooks/scripts/message-checks.js#isBriefing",
     "plugins/delivery/hooks/scripts/message-checks.js#lineCount", "plugins/delivery/hooks/scripts/message-checks.js#messageFindings",
