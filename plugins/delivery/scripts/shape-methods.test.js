@@ -124,3 +124,20 @@ test('Copilot #92: the storyboard holds the roadmap and what follows it only, un
   assert.match(p, /Until they approve it, the\s+roadmap and the work that follows it \(stories, sprints\) wait, as `\/delivery:roadmap`'s storyboard\s+gate and its exceptions say[\s\S]*design\s+and architecture do not wait for it\./);
   assert.match(p, /the roadmap waits for it unless one of `\/delivery:roadmap`'s exceptions applies/);
 });
+
+// A straight run on 0.65.141: personas, prioritisation, storyboard and design system named no earlier file.
+test('each planning file names the file it rests on: personas, prioritisation, storyboard, design system', () => {
+  const dir = '\\.delivery/initiatives/<initiative>/';
+  const line = (f) => (read(f).match(/^> \*\*Rests on:\*\*.*$/m) || [''])[0];
+  for (const [f, names] of [
+    ['templates/persona.md', ['brief', 'research']],
+    ['templates/prioritization.md', ['prd']],
+    ['templates/storyboard.md', ['prd', 'prioritization']],
+    ['templates/design-system.md', ['brief']],
+  ]) {
+    for (const n of names) assert.match(line(f), new RegExp(`\`${dir}${n}\\.md\``), `${f}: ${n}.md`);
+  }
+  assert.match(line('templates/design-system.md'), /`\.delivery\/personas\/README\.md`/);
+  // the skills say it too: a template may not be readable from the project, and the persona index has none
+  for (const f of ['skills/personas/SKILL.md', 'skills/prd/SKILL.md', 'skills/design/SKILL.md']) assert.match(read(f), /\*\*Rests on:\*\*/, f);
+});

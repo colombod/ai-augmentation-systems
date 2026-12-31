@@ -25,6 +25,8 @@ source: derived | seeded-from:<project> | refined:<date>
 
 # <Persona name>
 
+> **Rests on:** `.delivery/initiatives/<initiative>/brief.md` and `.delivery/initiatives/<initiative>/research.md` (name only those that exist).
+
 > **Grounding: <observed | reported | assumed>.** A persona is a hypothesis about a
 > person. Anything this persona later "says" in an interview or simulation is a
 > prediction, not a research finding, and is worth exactly what the evidence below
