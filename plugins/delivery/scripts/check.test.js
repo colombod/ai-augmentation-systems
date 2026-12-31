@@ -219,6 +219,15 @@ test('the list: a fault main has already holds nothing, a new one fails, a list 
   assert.deepEqual(home.records().pop().flaky, []);
 });
 
+test('the list of code no entry names may not grow in a push', () => {
+  const list = (unowned) => JSON.stringify({ capabilities: [{ id: 'pay', name: 'pays', anchors: ['pay.js'], tests: ['t/a.test.js'] }], shared: { why: 'the list and the page', anchors: ['util.js', 'README.md', '.delivery/**'] }, unowned });
+  const w = world({ 't/a.test.js': OK, 'pay.js': '', 'util.js': 'function a() {}\n', '.delivery/features.json': list(['util.js#a']) });
+  w.commit(w.mine, { 'util.js': 'function a() {}\nfunction b() {}\n', '.delivery/features.json': list(['util.js#a', 'util.js#b']) });
+  const r = w.go(['run']);
+  assert.equal(r.code, 1, r.said);
+  assert.match(r.said, /util\.js#b/);
+});
+
 test('a failure is recorded at once with the command to run again; a later pass of the same files names it as flaky', () => {
   const w = world();
   // fails the first time it is run anywhere, by a count outside the clone
