@@ -1,5 +1,10 @@
 [
   {
+    "file": "scripts/capabilities.test.js",
+    "name": "this plugin's own list: no entry claims code that nothing runs or documents",
+    "reason": "not a checkout of the repository"
+  },
+  {
     "file": "scripts/compounding.test.js",
     "name": "the real bd: a sprint of bugs with hand-linked story files is stopped at --record, answered with the printed command, passed and claimed",
     "reason": "no bd on this machine",
