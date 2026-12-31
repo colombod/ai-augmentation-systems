@@ -62,11 +62,16 @@ async function judgeShippable(story, surface, who, deps) {
   return config.enabled ? J.ask('shippable_unit', G.shippableState(story, surface), { config, projectRoot: who.root, gate: 'ready' }) : null;
 }
 
+// the map's answer by capability for a story file, at the product's HEAD (lib/capabilities.js gateLines)
+function mapLines(who, file) {
+  return require('./lib/capabilities.js').gateLines(['--story', file, '--at', 'HEAD', '--repo', productRepo(who), '--project', who.root], { cwd: who.root });
+}
+
 function render(id, findings, extra, json) {
   if (json) return JSON.stringify({ id, ready: !findings.some((f) => f.level === 'block'), findings, ...extra }, null, 2);
   const blocks = findings.filter((f) => f.level === 'block');
   const head = blocks.length ? `${id}: not ready (${blocks.length} divergence(s))` : `${id}: ready${findings.length ? ` with ${findings.length} warning(s)` : ''}`;
-  return [head, ...findings.map((f) => `  ${f.level} ${f.rule} ${f.code}: ${f.detail}${f.warning ? ` [${f.warning}]` : ''}`), ...(extra.impact ? [`  ${extra.impact}`] : []), ...(extra.owner_record ? [`  under ${extra.owner_record}`] : []), ...(extra.recorded ? [`  recorded criteria hash ${extra.recorded}`] : []), ...(extra.owner ? [`The owner reads: ${extra.owner}`] : []), ...(extra.run ? [`Run: ${extra.run}`] : [])].join('\n');
+  return [head, ...findings.map((f) => `  ${f.level} ${f.rule} ${f.code}: ${f.detail}${f.warning ? ` [${f.warning}]` : ''}`), ...(extra.impact ? [`  ${extra.impact}`] : []), ...(extra.map || []).map((l) => `  ${l}`), ...(extra.owner_record ? [`  under ${extra.owner_record}`] : []), ...(extra.recorded ? [`  recorded criteria hash ${extra.recorded}`] : []), ...(extra.owner ? [`The owner reads: ${extra.owner}`] : []), ...(extra.run ? [`Run: ${extra.run}`] : [])].join('\n');
 }
 
 // What the story's "Files and modules" reach, at the project's HEAD: { sha, features: [{ id, hops }],
@@ -346,8 +351,9 @@ async function main(argv, { cwd = process.cwd(), env = process.env, bd, now, ver
     const reach = storyReach(productRepo(who), storyText);
     const ownerRecord = (rid) => require('./lib/gate-context.js').ownerRecord(who.root, rid, verifyRecord, { about: { items: [] } });
     findings.push(...ID.check({ text: storyText, reach, root: who.root, ownerRecord }), ...ID.share(reach).findings, ...fenceFindings(productRepo(who), reach, storyText, ownerRecord));
+    const map = mapLines(who, path.resolve(cwd, a.story));
     const out = render(path.basename(a.story), findings, { hash: G.storyHash(story) }, a.flags.has('json'));
-    return { code: findings.some((f) => f.level === 'block') ? 1 : 0, out: a.flags.has('json') ? JSON.stringify({ ...JSON.parse(out), reach }) : `${out}\n${reachLines(reach)}` };
+    return { code: findings.some((f) => f.level === 'block') ? 1 : 0, out: a.flags.has('json') ? JSON.stringify({ ...JSON.parse(out), reach, map }) : `${out}\n${reachLines(reach)}\n${map.join('\n')}` };
   }
   const id = a._[0];
   if (!id) return { code: 2, out: USAGE };
@@ -389,6 +395,7 @@ async function main(argv, { cwd = process.cwd(), env = process.env, bd, now, ver
   };
   findings.push(...ID.check({ text: storyText, reach, root: who.root, ownerRecord }), ...impact.findings, ...fenceFindings(productRepo(who), reach, storyText, ownerRecord));
   const extra = impact.line ? { impact: impact.line } : {};
+  extra.map = mapLines(who, path.join(who.root, '.delivery', 'stories', String(sf)));
   // why it is worth doing now, asked once: at the first record of an open item, the step every item with a story passes
   const recording = record && !writerProblem(who);
   const ctx = CW.asked(current) ? whatExists(who, store) : null;
