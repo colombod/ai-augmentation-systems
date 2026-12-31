@@ -1754,15 +1754,23 @@ test('a commit that is not the tip of main is told in one line, with how far off
   fx.commit({ 'shop/src/print.js': (t) => `${t}\n` }); const tip = fx.commit({ 'shop/src/print.js': (t) => `${t}\n` });
   assert.equal(line('capabilities', '--at', fx.base), `The commit read is ${at(fx.base, '2 commits behind main')}`);
   fx.g('checkout', '-q', '-b', 'old', fx.base);
-  for (const args of [['capabilities'], ['relations'], ['impact', '--by-capability', 'shop/src/print.js'], ['retire', '--by-capability', 'print']]) assert.equal(line(...args), `The product folder stands at ${at(fx.base, '2 commits behind main')}`, args[0]);
-  assert.deepEqual([run(fx.dir, 'capabilities', '--check').code, json(fx.dir, 'capabilities').offMain], [code, { commit: fx.base, main: 'main', behind: 2, ahead: 0, here: true }]);
+  const off = { commit: fx.base, main: 'main', behind: 2, ahead: 0, here: true };
+  for (const args of [['capabilities'], ['capabilities', '--check'], ['relations'], ['impact', '--by-capability', 'shop/src/print.js'], ['retire', '--by-capability', 'print'], ['features'], ['blind'], ['impact', 'shop/src/print.js'], ['retire', 'print'], ['impact', '--diff', fx.base]]) {
+    const x = run(fx.dir, ...args);
+    assert.deepEqual([x.code, /refused: The product folder stands at \w{12}, 2 commits behind main, so .*git pull.*--at main/.test(x.out)], [1, true], `${args.join(' ')}: ${x.out}`);
+  }
+  assert.deepEqual([json(fx.dir, 'capabilities').error, json(fx.dir, 'capabilities').offMain], ['behind-main', off]);
+  // a named commit answers, and still says how far off it is
+  for (const args of [['capabilities'], ['relations'], ['impact', '--by-capability', 'shop/src/print.js'], ['retire', '--by-capability', 'print']]) assert.equal(line(...args, '--at', 'HEAD'), `The product folder stands at ${at(fx.base, '2 commits behind main')}`, args[0]);
+  assert.deepEqual([run(fx.dir, 'capabilities', '--check', '--at', 'HEAD').code, json(fx.dir, 'capabilities', '--at', 'HEAD').offMain], [code, off]);
   assert.equal(line('impact', '--by-capability', '--diff', fx.base, fx.base), null, 'a head somebody named');
   // a commit of its own; the remote's main before the local one; the list missing at an old commit; no main known
   const own = fx.commit({ 'shop/src/print.js': (t) => `${t}\n\n` });
-  assert.equal(line('capabilities'), `The product folder stands at ${at(own, '2 commits behind and 1 commit ahead of main')}`);
+  assert.equal(line('capabilities', '--at', 'HEAD'), `The product folder stands at ${at(own, '2 commits behind and 1 commit ahead of main')}`);
   fx.g('update-ref', 'refs/remotes/origin/main', own); assert.equal(line('capabilities'), null);
-  fx.g('update-ref', 'refs/remotes/origin/main', tip); assert.match(line('capabilities'), /1 commit ahead of origin\/main as last fetched:/);
-  const none = fx.commit({ [REG]: null }); const x = run(fx.dir, 'capabilities');
+  fx.g('update-ref', 'refs/remotes/origin/main', tip); assert.match(line('capabilities', '--at', 'HEAD'), /1 commit ahead of origin\/main as last fetched:/);
+  assert.match(run(fx.dir, 'capabilities').out, /refused: .*behind .*as last fetched, so .*--at origin\/main/);
+  const none = fx.commit({ [REG]: null }); const x = run(fx.dir, 'capabilities', '--at', 'HEAD');
   assert.deepEqual([x.code, x.out.includes(`stands at ${none.slice(0, 12)}, 2 commits behind and 2 commits ahead of origin/main`)], [1, true]);
   fx.g('checkout', '-q', '--orphan', 'alone'); fx.commit({ 'a.js': '' }); assert.match(run(fx.dir, 'capabilities').out, /, not on origin\/main as last fetched:/);
   fx.g('update-ref', '-d', 'refs/remotes/origin/main'); fx.g('branch', '-D', 'main'); assert.doesNotMatch(run(fx.dir, 'capabilities').out, /stands at/);

@@ -302,7 +302,7 @@ function run(o, ctx) {
 // project's; a product with neither keeps none. A list that cannot be read is a fail
 function listCheck(w, { root, env, say, rec }) {
   let out = '';
-  const code = require('./map.js').main(['capabilities', '--check', '--json', '--repo', w.dir, '--project', root], { write: (s) => { out += s; }, cwd: root, env });
+  const code = require('./map.js').main(['capabilities', '--check', '--json', '--at', 'HEAD', '--repo', w.dir, '--project', root], { write: (s) => { out += s; }, cwd: root, env });
   if (code === 0) return;
   let r = {};
   try { r = JSON.parse(out); } catch (err) { r = {}; }

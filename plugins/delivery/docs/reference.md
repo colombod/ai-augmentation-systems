@@ -1206,6 +1206,10 @@ is one knot, every change then reaches the same features. The map by capability 
   many commits it is behind or ahead, or that it is not on main (`offMain` in `--json`): a checkout left on an old branch
   makes a right list look wrong. Main is `origin`'s as last fetched, else the local one; nothing is fetched. It is
   not said at the tip, where no main is known, or for a diff whose head is named, and it changes no exit code.
+- **A folder behind its main gets no answer.** With no commit named (`--at`, or both ends of `--diff`), `map.js` refuses
+  to read a folder that main, as last fetched, has commits beyond (`behind-main` in `--json`, exit 1): bring the folder up
+  to date, or name the commit, `--at origin/main` or `--at HEAD`. A folder only ahead of main, or where that cannot be
+  told, answers. CI and the push check name theirs.
 - `--register <file>` refuses the form a project keeps beside its page, which has no names, and says to use `--project`.
   Else it reads the list from that file and not from the commit or the project, for an old commit or a
   draft. It is read as the product's form, with its own names.
