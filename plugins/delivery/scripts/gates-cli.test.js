@@ -123,6 +123,35 @@ test('ready.js --story prints the story\'s reach from the feature map; a reached
   assert.deepEqual(json.reach.features, [{ id: 'p:go', hops: 1 }]);
 });
 
+// the map's answer by capability, at both forms of the ready gate
+test('ready.js prints what the story may change and the shared code, not who may use it; with no answer it says so and goes on', async () => {
+  const story = `${STORY}\n## Files and modules\n\n| Path | What to do |\n| :-- | :-- |\n| \`src/pay.js\` | modify |\n| \`src/util.js\` | modify |\n| \`src/new.js\` | add |\n`;
+  const root = makeProject({ story });
+  const bd = memBd([storyBead({ assignee: 't@pc/builder-1' })]);
+  const file = path.join(root, '.delivery', 'stories', 'vault-0n9-3.md');
+  const ask = async () => [
+    await ready.main(['--story', file, '--initiative', 'vault', '--project', root], { cwd: root, env }),
+    await ready.main([ID], { cwd: root, env, bd, now: NOW, who: whoFor(root, 'delivery-lead') }),
+  ];
+  const g = (...x) => execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', ...x], { cwd: root, stdio: 'ignore' });
+  const put = (p, body) => { fs.mkdirSync(path.dirname(path.join(root, p)), { recursive: true }); fs.writeFileSync(path.join(root, p), body); };
+  put('src/pay.js', 'module.exports = () => 1;\n');
+  put('src/shop.js', "require('./pay.js')();\n");
+  put('src/util.js', '');
+  g('init', '-q', '-b', 'main'); g('add', '-A'); g('commit', '-qm', 'x');
+  for (const r of await ask()) {
+    assert.equal(r.code, 0, r.out);
+    assert.match(r.out, /Map: no answer \(.+\)\. Nothing is stopped by this/);
+  }
+  put('.delivery/features.json', JSON.stringify({ capabilities: [{ id: 'pay', name: 'takes money', anchors: ['src/pay.js'] }, { id: 'shop', name: 'sells', anchors: ['src/shop.js'] }], shared: { why: 'helpers', anchors: ['src/util.js', '.delivery/**'] } }));
+  g('add', '-A'); g('commit', '-qm', 'list');
+  for (const r of await ask()) {
+    assert.equal(r.code, 0, r.out);
+    assert.match(r.out, /Map: may be changed, not certain \(1\)\n( *)  pay: takes money\n *Map: shared code named \(1\): src\/util\.js\n *Map: not in the commit yet, so not in this answer: src\/new\.js/);
+    assert.doesNotMatch(r.out, /shop: sells|Uses it/);
+  }
+});
+
 test('ready.js --story: impact decisions block when absent, block when a reached feature has none, pass when decided', async () => {
   const base = `${STORY}\n## Files and modules\n\n| Path | What to do |\n| :-- | :-- |\n| \`p/scripts/run.js\` | modify |\n`;
   const root = makeProject({ story: base });

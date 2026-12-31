@@ -224,6 +224,7 @@ function run(o, ctx) {
     }
     // before a pass of the same files is taken over: the project's list can change while they do not
     listCheck(w, { root, env, say, rec });
+    mapAnswer(w, { root, env, say });
     const listed = w.tree;
     const known = K.read(folder).filter((r) => r.tree === w.tree && r.command === t.command).pop();
     // a pass on another Node does not stand in for the run that can be made on GitHub's now
@@ -259,7 +260,7 @@ function run(o, ctx) {
     waited = Date.now() - asked;
     // the wait can be long: main as it is when the turn comes; the quick part left files in the clone
     if (!w.merge()) w.at(w.merged);
-    if (w.tree !== listed) listCheck(w, { root, env, say, rec });
+    if (w.tree !== listed) { listCheck(w, { root, env, say, rec }); mapAnswer(w, { root, env, say }); }
     say(`check: ${t.command} (${t.source}) on ${short(head)} merged into ${w.branch} ${short(w.base)}, for up to ${w.minutes} minutes`);
     const outside = T.outsideOf(w.dir, t.command);
     const left = outside && !RR.isolated(env, platform) ? 'the check of the seal is left out: this run is inside a seal already, or on Windows' : null;
@@ -300,6 +301,13 @@ function run(o, ctx) {
 
 // The product's list of what it does is complete on the merged files (map.js capabilities --check), its own list or the
 // project's; a product with neither keeps none. A list that cannot be read is a fail
+// which capabilities the push changes, for the builder to read before it: it decides nothing
+function mapAnswer(w, { root, env, say }) {
+  if (!w.base) return;
+  const args = ['--diff', w.base, 'HEAD', '--repo', w.dir, '--project', root];
+  for (const l of require('./lib/capabilities.js').gateLines(args, { cwd: root, env })) say(`check: ${l}`);
+}
+
 function listCheck(w, { root, env, say, rec }) {
   let out = '';
   const code = require('./map.js').main(['capabilities', '--check', '--json', '--at', 'HEAD', '--repo', w.dir, '--project', root], { write: (s) => { out += s; }, cwd: root, env });

@@ -61,11 +61,15 @@ test('a head is tested merged into the main of now, and the record says what ran
 });
 
 test('a list of what the product does that is not complete on the merged files is a fail; a product with none keeps none', () => {
-  const list = JSON.stringify({ capabilities: [{ id: 'pay', name: 'pays', anchors: ['pay.js'], tests: ['t/a.test.js'] }], shared: { why: 'the list and the page', anchors: ['README.md', '.delivery/**'] } });
-  const w = world({ 't/a.test.js': OK, 'pay.js': '', '.delivery/features.json': list });
-  w.commit(w.mine, { 'pay.js': '// x\n' });
+  const list = JSON.stringify({ capabilities: [{ id: 'pay', name: 'pays', anchors: ['pay.js'], tests: ['t/a.test.js'] }], shared: { why: 'the list and the page', anchors: ['README.md', 'util.js', '.delivery/**'] } });
+  const w = world({ 't/a.test.js': OK, 'pay.js': '', 'util.js': '', '.delivery/features.json': list });
+  w.commit(w.mine, { 'pay.js': 'module.exports = 1;\n' });
   const ok = w.go(['run']);
   assert.equal(ok.code, 0, ok.said);
+  // and the push check prints what the change edits, and the shared code, for the builder to read
+  assert.match(ok.said, /\ncheck: Map: changed \(1\)\ncheck:   pay: pays\ncheck: Map: shared code changed \(0\): none/);
+  w.commit(w.mine, { 'util.js': 'module.exports = 2;\n' });
+  assert.match(w.go(['run']).said, /\ncheck: Map: shared code changed \(1\): util\.js/);
   w.commit(w.mine, { 'stray.js': '' });
   const no = w.go(['run']);
   assert.equal(no.code, 1, no.said);
@@ -79,7 +83,7 @@ test('a list of what the product does that is not complete on the merged files i
   assert.match(r.said, /cannot be read/);
 
   // main moves while the run waits for its turn
-  const moved = world({ 't/a.test.js': OK, 'pay.js': '', '.delivery/features.json': list });
+  const moved = world({ 't/a.test.js': OK, 'pay.js': '', 'util.js': '', '.delivery/features.json': list });
   moved.commit(moved.mine, { 'pay.js': '// x\n' });
   const m = moved.go(['run'], { queue: { take: () => { moved.main({ 'late.js': '' }); return { release() {} }; } } });
   assert.equal(m.code, 1, m.said);

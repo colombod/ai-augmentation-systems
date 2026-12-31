@@ -70,6 +70,7 @@ The `pr-reviewer` is the one lens with rules of its own. With one builder on the
 **Tests before the push.** `check.js run [<commit>] [--in <checkout>]` is a builder's own run, so that a pull request does not go red. It refuses when something is not committed, fetches main, merges the commit into it in a clean clone under `~/.local/state/delivery/checks/`, and runs the product's test command there, sealed as a review's run is. Run it in the background: it takes as long as the suite, after its turn has come.
 
 - **The list of what the product does must be complete** on the merged files: the run makes `map.js capabilities --check`
+- **It prints what the push changes, by capability:** the capabilities whose own code is edited, and the shared code edited (`map.js impact --by-capability --diff`). What merely uses the change is not shown here; ask `map.js` for it. It informs only: where the map gives no answer (a product with no list, say), the run says so and goes on.
   with the product's own list, else the project's, and fails on a file nobody claims, a pattern that matches nothing or a
   list that cannot be read. It asks again when main moved during the wait, and before a pass of the same files is taken
   over. A product with no list is not asked.
@@ -417,6 +418,8 @@ re-recording changed criteria needs `--owner-record <dec-...>` that `operator.js
 drops an earlier `state-verified`. A plain `bd update --claim` is refused only for changed criteria, an
 unknown surface, no planned reality check, or missing answers on a story never made ready ("The three answers"), not for the rest of this check. With the typed judge on, `shippable_unit` is asked too; a `partial` or
 `no` is a warning, never a block.
+
+Both forms of the ready check also print the map's answer for the story's files at the product's HEAD: the capabilities that may be changed (not certain, since a story names files and not lines), the shared code named, and the files not in the commit yet. What uses them is not shown. Where the map gives no answer it says so, and it never makes a story not ready.
 
 **Evidence and the done gate.** `node ${CLAUDE_PLUGIN_ROOT}/scripts/evidence.js add <bead> --criterion <n>
 --result pass|fail --surface <id> --sha <deployed sha> [--run <ref>] [--host|--app|--mode <observed>]`
