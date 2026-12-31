@@ -868,19 +868,13 @@ test('a role with gh-write opens a pull request through REST, and only that', ()
 // Owner ruling 2026-10-18: builders cannot merge; the Delivery Manager merges after independent review.
 test('merging is the Delivery Manager\'s: builder and spike researcher lanes are refused every form of merge', () => {
   const SPIKE = loadPolicy({ pluginRoot: PLUGIN_ROOT, projectRoot: '/nonexistent', briefRef: 'delivery/spike-researcher' });
-  const product = fs.mkdtempSync(path.join(os.tmpdir(), 'lane-merge-'));
-  const g = (...a) => execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', ...a], { cwd: product, stdio: 'ignore' });
-  g('init', '-q', '-b', 'main'); g('commit', '-q', '--allow-empty', '-m', 'init'); g('checkout', '-q', '-b', 'team/builder-1');
-  const run = (policy, command, cwd = product) => decideLane({ toolName: 'Bash', toolInput: { command }, policy, ...ctx(), cwd });
+  const run = (policy, command) => decideLane({ toolName: 'Bash', toolInput: { command }, policy, ...ctx() });
   const refused = [
     'gh pr merge 12 --squash',
     'gh pr merge --auto --merge',
     'gh -R org/repo pr merge 12',
     'gh api -X PUT repos/org/repo/pulls/12/merge',
     'gh api repos/org/repo/merges -f base=main -f head=team/builder-1',
-    'git push origin HEAD:main',
-    'git push origin team/builder-1:refs/heads/main',
-    'git push --force origin +HEAD:master',
   ];
   for (const policy of [POLICIES[BUILDER], SPIKE]) {
     for (const cmd of refused) {
@@ -888,12 +882,8 @@ test('merging is the Delivery Manager\'s: builder and spike researcher lanes are
       assert.equal(d.allow, false, `${policy.roleId}: ${cmd}`);
       assert.match(d.reason, /merging is the Delivery Manager's/, cmd);
     }
-    // on the default branch, a bare push or a merge is a merge into it
-    g('checkout', '-q', 'main');
-    assert.equal(run(policy, 'git push').allow, false, `${policy.roleId}: git push on main`);
-    assert.equal(run(policy, 'git merge team/builder-1').allow, false, `${policy.roleId}: git merge on main`);
-    g('checkout', '-q', 'team/builder-1');
-    // their own branch is theirs to push, and merging main into it (to resolve a conflict) is fine
+    // their own branch is theirs to push, and merging main into it (to resolve a conflict) is fine; what a
+    // push would write is the role gate's to judge (gate-push.js)
     for (const ok of ['git push origin team/builder-1', 'git push -u origin HEAD', 'git push', 'git merge main', 'gh pr create --fill', 'gh pr view 12']) {
       assert.equal(run(policy, ok).allow, true, `${policy.roleId}: ${ok}`);
     }
@@ -993,7 +983,7 @@ test('hjx.1.6.18: the Delivery Manager closes and reopens pull requests; no othe
   // an attached value is a field like any other: the merge guard, which also gates the Delivery Manager's
   // own merges, sees a GraphQL merge sent as -fquery=... (rv-194), and the parser reads -fstate=closed
   const { mergeAttempt, ghApiCall } = require('./lane.js');
-  assert.equal(mergeAttempt("gh api graphql -fquery='mutation { mergePullRequest(input: {pullRequestId: \"X\"}) { x } }'", '/tmp'), true);
+  assert.equal(mergeAttempt("gh api graphql -fquery='mutation { mergePullRequest(input: {pullRequestId: \"X\"}) { x } }'"), true);
   assert.deepEqual(ghApiCall(['gh', 'api', '-XPATCH', 'repos/o/r/pulls/187', '-fstate=closed']).fields, { state: 'closed' });
   // the Delivery Manager's lane pushes nothing to the product repository, so its refusal of a branch
   // deletion is its lane's, never the close guard's (it closes the pull request with gh pr close)

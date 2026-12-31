@@ -1854,21 +1854,6 @@ function hostRefusal(text, roleId, depth = 0) {
 }
 const HOST_REASONS = { units: HOST_UNITS_REASON, start: START_REASON, manager: HOST_MANAGER_REASON, code: HOST_CODE_REASON, drill: DRILL_REASON, power: POWER_REASON };
 const MERGE_REASON = 'merging is the Delivery Manager\'s.\nOpen the pull request and message the Delivery Manager; resolve conflicts when it asks';
-const DEFAULT_BRANCHES = ['main', 'master'];
-
-function gitIn(dir, args) {
-  try {
-    const r = require('child_process').spawnSync('git', args, { cwd: dir, encoding: 'utf8', timeout: 5000 });
-    return r.status === 0 ? String(r.stdout || '').trim() : null;
-  } catch (err) { return null; }
-}
-// main, master, and what origin/HEAD names, for the repository at dir
-function defaultBranches(dir) {
-  const out = new Set(DEFAULT_BRANCHES);
-  const h = gitIn(dir, ['symbolic-ref', '--quiet', '--short', 'refs/remotes/origin/HEAD']);
-  if (h && h.includes('/')) out.add(h.slice(h.indexOf('/') + 1));
-  return out;
-}
 
 // One `gh api` call's endpoint, method and fields, or null when the segment is not `gh api`. Value
 // options are consumed; --input (a body the lane cannot read) and an unknown option make it `bad`.
@@ -2037,7 +2022,7 @@ function closeAttempt(command) {
 }
 const CLOSE_REASON = 'closing or reopening a pull request is the Delivery Manager\'s (dec-chief-of-staff-000314).\nMessage the Delivery Manager with the pull request and why it should close';
 
-function mergeAttempt(command, cwd) {
+function mergeAttempt(command) {
   const text = String(command == null ? '' : command);
   return splitCommand(text).some((seg) => {
     const t = tokens(seg);
@@ -2078,23 +2063,7 @@ function mergeAttempt(command, cwd) {
       }
       return false;
     }
-    if (first !== 'git') return false;
-    const { globals, rest } = splitGlobals(['git', ...words.slice(1)]);
-    const ci = globals.indexOf('-C');
-    const dir = ci >= 0 ? path.resolve(cwd || process.cwd(), globals[ci + 1] || '.') : (cwd || process.cwd());
-    const sub = rest[0];
-    if (sub !== 'push' && sub !== 'merge') return false;
-    const branches = defaultBranches(dir);
-    const current = gitIn(dir, ['rev-parse', '--abbrev-ref', 'HEAD']);
-    if (sub === 'merge') return !rest.includes('--abort') && !!current && branches.has(current);
-    const args = rest.slice(1).filter((a) => !a.startsWith('-'));
-    const refspecs = args.slice(1);
-    if (!refspecs.length) return !!current && branches.has(current); // pushes the current branch
-    return refspecs.some((r) => {
-      const dst = r.includes(':') ? r.slice(r.lastIndexOf(':') + 1) : r;
-      const name = dst.replace(/^\+/, '').replace(/^refs\/heads\//, '');
-      return branches.has(name) || (dst === 'HEAD' && !!current && branches.has(current));
-    });
+    return false;
   });
 }
 
@@ -2219,7 +2188,7 @@ function decideLane({ toolName, toolInput, roleDir, policy, groups, pluginRoot, 
     if (usageShellWrite(command, { cwd, dirs: andonDirs({ projectRoot, roleDir }), mention: ANDON_MENTION, deep: true })) return { allow: false, reason: `Role ${pol.roleId}: ${ANDON_REASON}.` };
     if (usageShellWrite(command, { cwd, dirs: planDirs({ projectRoot, roleDir }), mention: PLANS_MENTION, deep: true })) return { allow: false, reason: `Role ${pol.roleId}: ${PLANS_REASON}.` };
     if (!REVIEW_WRITERS.includes(pol.roleId) && usageShellWrite(command, { cwd, dirs: reviewDirs({ projectRoot, roleDir }), mention: REVIEWS_MENTION })) return { allow: false, reason: `Role ${pol.roleId}: ${REVIEWS_REASON}.` };
-    if (pol.roleId !== MERGER && mergeAttempt(command, cwd)) return { allow: false, reason: `Role ${pol.roleId}: ${MERGE_REASON}.` };
+    if (pol.roleId !== MERGER && mergeAttempt(command)) return { allow: false, reason: `Role ${pol.roleId}: ${MERGE_REASON}.` };
     if (pol.roleId !== MERGER && closeAttempt(command)) return { allow: false, reason: `Role ${pol.roleId}: ${CLOSE_REASON}.` };
     if (pol.roleId !== MERGER && passRecordAttempt(command)) return { allow: false, reason: `Role ${pol.roleId}: ${PASS_RECORD_REASON}.` };
     const host = hostRefusal(command, pol.roleId);
