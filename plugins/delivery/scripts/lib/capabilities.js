@@ -907,6 +907,30 @@ function impactText(r, all) {
   return t;
 }
 
+// What the two gates print of the answer by capability (a story being made ready, the push check):
+// what the change edits or may edit, and the shared code. The uses-it tiers are left out: they are
+// guesses, and printed at a gate they read as findings. It informs and never stops a gate, so every
+// refusal or fault of the map becomes a line that says there is no answer.
+function gateLines(args, { cwd, env } = {}) {
+  let out = ''; let r = null; let why = '';
+  try {
+    require('../map.js').main(['impact', '--by-capability', '--json', ...args], { write: (s) => { out += s; }, cwd, env });
+    r = JSON.parse(out);
+    why = r.error ? r.why || r.error : '';
+  } catch (err) { why = out.trim() || err.message; }
+  if (why) return [`Map: no answer (${String(why).split('\n')[0].replace(/^map\.js: (refused: )?/, '')}). Nothing is stopped by this`];
+  const caps = (title, l) => [`Map: ${title} (${l.length})${l.length ? '' : ': none'}`, ...l.slice(0, 12).map((x) => `  ${x.id}: ${x.name}`), ...(l.length > 12 ? [`  and ${l.length - 12} more`] : [])];
+  const plan = Boolean(r.mayBeChanged);
+  const shared = [...r.shared, ...r.sharedTests];
+  const planned = (plan && r.notSeen.planned) || [];
+  return [
+    ...(r.changed.length || !plan ? caps('changed', r.changed) : []),
+    ...(plan ? caps('may be changed, not certain', r.mayBeChanged) : []),
+    `Map: shared code ${plan ? 'named' : 'changed'} (${shared.length}): ${shared.length ? few(shared, 8) : 'none'}`,
+    ...(planned.length ? [`Map: not in the commit yet, so not in this answer: ${few(planned, 8)}`] : []),
+  ];
+}
+
 function relationsText(r, h, all) {
   const by = (k) => r.capabilities.filter((c) => c[k].length).sort((a, b) => b[k].length - a[k].length);
   let t = `What rests on what at ${r.sha}: ${r.ties.length} ties between ${r.capabilities.length} capabilities, ${r.mutual.length} pairs that rest on each other\n${listLine(h)}`;
@@ -922,4 +946,4 @@ function relationsText(r, h, all) {
   return t;
 }
 
-module.exports = { main, readRegister, compile, survey, impact, relations, isTest, offMain, offMainText };
+module.exports = { main, readRegister, compile, survey, impact, relations, isTest, offMain, offMainText, gateLines };
