@@ -76,6 +76,13 @@ test('a list of what the product does that is not complete on the merged files i
   assert.match(no.said, /nobody claims stray\.js/);
   assert.deepEqual(w.records().find((x) => x.result === 'fail').failed, ['the list of capabilities']);
 
+  // of a file the map cannot judge the push check says the same as the ready gate: here main has it unclaimed too
+  const both = world({ 't/a.test.js': OK, 'pay.js': '', 'stray.js': '', 'util.js': '', '.delivery/features.json': list });
+  both.commit(both.mine, { 'stray.js': 'module.exports = 1;\n' });
+  const told = both.go(['run']);
+  assert.equal(told.code, 0, told.said);
+  assert.match(told.said, /\ncheck: Map: changed \(0\): cannot tell\ncheck: Map: shared code changed \(0\): cannot tell\ncheck: Map: not judged \(1\): stray\.js \(no feature claims it\)/);
+
   const broken = world({ 't/a.test.js': OK, '.delivery/features.json': '{' });
   broken.commit(broken.mine, { 'a.txt': 'a' });
   const held = broken.go(['run']);

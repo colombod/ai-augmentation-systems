@@ -1055,15 +1055,24 @@ function gateLines(args, { cwd, env } = {}) {
     why = r.error ? r.why || r.error : '';
   } catch (err) { why = out.trim() || err.message; }
   if (why) return [`Map: no answer (${String(why).split('\n')[0].replace(/^map\.js: (refused: )?/, '')}). Nothing is stopped by this`];
-  const caps = (title, l) => [`Map: ${title} (${l.length})${l.length ? '' : ': none'}`, ...l.slice(0, 12).map((x) => `  ${x.id}: ${x.name}`), ...(l.length > 12 ? [`  and ${l.length - 12} more`] : [])];
-  const plan = Boolean(r.mayBeChanged);
+  // "none" says that every file was looked at and touches nothing: a file the map cannot judge is named instead
+  const unjudged = [
+    ...r.notSeen.ambiguous.map((x) => `${x.path} (fits several files: ${few(x.candidates, 3)})`),
+    ...r.notSeen.unclaimed.map((x) => `${x} (no feature claims it)`),
+    ...r.notSeen.outside.map((x) => `${x} (outside what the list accounts for)`),
+  ];
+  const nothing = unjudged.length ? 'cannot tell' : 'none';
+  const caps = (title, l) => [`Map: ${title} (${l.length})${l.length ? '' : `: ${nothing}`}`, ...l.slice(0, 12).map((x) => `  ${x.id}: ${x.name}`), ...(l.length > 12 ? [`  and ${l.length - 12} more`] : [])];
+  // a story is a plan also where none of its files could be judged
+  const plan = Boolean(r.mayBeChanged) || args.includes('--story');
   const shared = [...r.shared, ...r.sharedTests];
   const planned = (plan && r.notSeen.planned) || [];
   return [
     ...(r.changed.length || !plan ? caps('changed', r.changed) : []),
-    ...(plan ? caps('may be changed, not certain', r.mayBeChanged) : []),
-    `Map: shared code ${plan ? 'named' : 'changed'} (${shared.length}): ${shared.length ? few(shared, 8) : 'none'}`,
+    ...(plan ? caps('may be changed, not certain', r.mayBeChanged || []) : []),
+    `Map: shared code ${plan ? 'named' : 'changed'} (${shared.length}): ${shared.length ? few(shared, 8) : nothing}`,
     ...(planned.length ? [`Map: not in the commit yet, so not in this answer: ${few(planned, 8)}`] : []),
+    ...(unjudged.length ? [`Map: not judged (${unjudged.length}): ${few(unjudged, 8)}`] : []),
   ];
 }
 
