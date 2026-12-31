@@ -960,7 +960,7 @@ is one knot, every change then reaches the same features. The map by capability 
   | `capabilities` | one entry for each thing the owner can do or rely on: `id`, `area`, `name` (their words), `anchors` (its own files), `tests` |
   | `shared` | `anchors` and `tests` of ground that no single capability owns |
   | `unowned` | the code no capability names yet (`file.js#fn, other`, or a file): a list that only shrinks |
-  | `runs_nowhere` | code of that kind that runs nowhere: neither claimed nor lost |
+  | `runs_nowhere` | code of that kind that nothing in the product runs (a test may): neither claimed nor lost. Kept by hand: the check does not test that a name on it is really dead |
   | `proving` | `anchors` and `tests` of how the product itself is tested |
   | `none` | documents and version files: they change no capability |
   | `draft` | why the list is not confirmed; every answer repeats it |
