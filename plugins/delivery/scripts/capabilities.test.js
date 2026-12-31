@@ -513,11 +513,13 @@ test('a file of several capabilities: a change names whose function it changed, 
   const day = (l) => till((t) => t.replace('=> x + 1;\n  const late', '=> x + 2;\n  const late'), SEVERAL(long, (r) => { r.capabilities[4].anchors.push(...l); }));
   assert.deepEqual([day([`${T}#day`]).c, day([`${T}#day`]).r], [[['offers', ['day:early']]], []], 'the helper is of who claims the function');
   assert.deepEqual([day([`${T}#day:late`]).c, day([`${T}#day:late`]).r], [[['pay', ['day:early']], ['offers', ['day:early']]], []], 'and of who claims a part that calls it');
-  // a helper that nobody claims is still told to everybody with a part in the file, beside who holds a part that calls it
-  const parts = { 's/t.js': `function f() {\n  const early = () => 1;\n  const late = () => early();\n  const other = () => 2;\n${pad}\n  return late() + other();\n}\n`,
+  // a helper that nobody claims is still told to everybody with a part in the file, beside who holds a part that calls it;
+  // one that did not change (still) is not named, though the same part calls it
+  const parts = { 's/t.js': `function f() {\n  const early = () => 1;\n  const still = () => 4;\n  const late = () => early() + still();\n  const other = () => 2;\n${pad}\n  return late() + other();\n}\n`,
     [REG]: withReg((r) => { r.capabilities = ['late', 'other'].map((x) => ({ id: x, name: x, anchors: [`s/t.js#f:${x}`] })); }) };
   assert.deepEqual(touch(repo({ ...FILES(), ...parts }), { 's/t.js': (t) => t.replace('=> 1', '=> 3') }).changed.map((c) => [c.id, c.functions['s/t.js'] || c.unsure]).sort(), [['late', ['f:early']], ['other', ['s/t.js']]]);
-  assert.deepEqual(till((t) => t.replace('x * 2', 'x * 3'), SEVERAL(long, (r) => { r.capabilities[4].anchors.push(`${T}#day:late`); })).r, [], 'a value is not a function that somebody uses');
+  const value = till((t) => t.replace('x * 2', 'x * 3'), SEVERAL(long, (r) => { r.capabilities[4].anchors.push(`${T}#day:late`); }));
+  assert.deepEqual([value.c, value.r], [[['pay', ['day:twice']]], []], 'a value is not a function that somebody uses, nor a part of who reads it');
   // only a comment: nobody's behaviour, and said. What the file brings in, from the same place: its users change by themselves
   const quiet = till((t) => t.replace('function ring', '// rings\nfunction ring'));
   assert.deepEqual([quiet.c, quiet.r, quiet.n.commentsOnly], [[], [], [T]]);
