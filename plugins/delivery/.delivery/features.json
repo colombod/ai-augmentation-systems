@@ -431,9 +431,9 @@
     {
       "id": "no-push-to-main",
       "area": "work",
-      "name": "No role can push straight to the default branch of the product",
+      "name": "A role's push straight to the product's main branch, past the review, is refused",
       "anchors": [
-        "plugins/delivery/hooks/scripts/gate-push.js#pushProblem, writes",
+        "plugins/delivery/hooks/scripts/gate-push.js#pushProblem, writes, tagHint",
         "plugins/delivery/hooks/scripts/lane.js#DEFAULT_BRANCHES, gitIn, defaultBranches"
       ],
       "tests": [
@@ -588,10 +588,11 @@
     {
       "id": "gate-warnings",
       "area": "work",
-      "name": "What a check let through is written down and stays until someone answers for it",
+      "name": "What went ahead without being checked is written down, and stays listed until the Delivery Manager answers for it",
       "anchors": [
         "plugins/delivery/scripts/warnings.js",
-        "plugins/delivery/scripts/lib/warnings.js"
+        "plugins/delivery/scripts/lib/warnings.js",
+        "plugins/delivery/hooks/scripts/role-gate.js#goAhead"
       ],
       "tests": []
     },
@@ -637,7 +638,7 @@
     {
       "id": "product-page",
       "area": "work",
-      "name": "One page says in plain words what you can do with the product and how far each thing is",
+      "name": "One page says what a product does for you, and is brought up to date at each release",
       "anchors": [
         "plugins/delivery/scripts/product-map.js",
         "plugins/delivery/scripts/lib/owner-map.js",
@@ -707,10 +708,10 @@
     {
       "id": "delegated-decisions",
       "area": "owner",
-      "name": "You can hand a kind of decision to the team, take it back, and confirm what was decided for you",
+      "name": "You can leave a kind of decision to the team, take that back, and confirm what was decided for you",
       "anchors": [
         "plugins/delivery/scripts/operator.js#handlers:delegate, handlers:decide, handlers:revoke, handlers:ratify",
-        "plugins/delivery/scripts/lib/operator-records.js#recordDelegation, decideUnder, revoke, ratify, isRatified"
+        "plugins/delivery/scripts/lib/operator-records.js#recordDelegation, decideUnder, revoke, ratify, isRatified, parseUntil"
       ],
       "tests": [
         "plugins/delivery/scripts/lib/operator-records.test.js"
@@ -760,10 +761,14 @@
     {
       "id": "plain-short-messages",
       "area": "owner",
-      "name": "You are written to in short, plain words",
+      "name": "The roles are told to write to you in short, plain words; nothing checks that they do",
       "anchors": [
         "plugins/delivery/hooks/scripts/role-gate.js#prompt",
-        "plugins/delivery/hooks/scripts/role-context.js#CORE_RULES*"
+        "plugins/delivery/hooks/scripts/role-context.js#CORE_RULES*",
+        "plugins/delivery/roles/chief-of-staff.md",
+        "plugins/delivery/roles/product-manager.md",
+        "plugins/delivery/roles/host-manager.md",
+        "plugins/delivery/agents/chief-of-staff.md"
       ],
       "tests": []
     },
@@ -1019,7 +1024,7 @@
     {
       "id": "who-is-running",
       "area": "team",
-      "name": "You can see who on a team is running, and one role finds the session of another",
+      "name": "You can see which roles of a team are running, and one role can find another's chat",
       "anchors": [
         "plugins/delivery/skills/team/**",
         "plugins/delivery/scripts/team-status.js",
