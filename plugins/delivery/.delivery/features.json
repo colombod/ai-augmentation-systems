@@ -119,7 +119,6 @@
         "plugins/delivery/scripts/lib/red-prs.js",
         "plugins/delivery/hooks/scripts/role-gate.js",
         "plugins/delivery/hooks/scripts/owner-link.js",
-        "plugins/delivery/scripts/testing/blocked-wake-demo.js",
         "plugins/delivery/scripts/testing/first-setup.sh",
         "plugins/delivery/scripts/testing/first-setup-pins.txt",
         "plugins/delivery/scripts/testing/first-setup-proof.js",
@@ -795,7 +794,7 @@
       "anchors": [
         "plugins/delivery/scripts/lib/pii.js",
         "plugins/delivery/scripts/materialise.js#writeDenylist",
-        "plugins/delivery/scripts/lib/judge.js#secretKind, redact, filterState, loadDenylist, stringsOf"
+        "plugins/delivery/scripts/lib/judge.js#secretKind, filterState, loadDenylist, stringsOf"
       ],
       "tests": [
         "plugins/delivery/scripts/privacy.test.js"
@@ -966,8 +965,7 @@
       "name": "You can put every team on the machine back on the last version that worked, and it stays there until you say",
       "anchors": [
         "plugins/delivery/scripts/lib/go-back.js",
-        "plugins/delivery/scripts/lib/version-target.js",
-        "plugins/delivery/scripts/testing/go-back-machine.js"
+        "plugins/delivery/scripts/lib/version-target.js"
       ],
       "tests": [
         "plugins/delivery/scripts/go-back.test.js",
@@ -1096,7 +1094,6 @@
         "plugins/delivery/scripts/lib/session-message.js",
         "plugins/delivery/scripts/lib/inbox.js",
         "plugins/delivery/scripts/lib/role-watch.js",
-        "plugins/delivery/scripts/testing/blocked-wake-demo.js",
         "plugins/delivery/roles/progress-observer.md",
         "plugins/delivery/scripts/lib/red-prs.js",
         "plugins/delivery/scripts/lib/watchdog.js#stalls:nextOffer, stalls:offer, stalls:rankOf, stalls:isFix, stalls:full, stalls:holdsWork, stalls:readySet, prLimitOf, atPrLimit, stalls:redTold, stalls:redStops, stopHolds, withA3s, stalls:inStop, reviewFacts, ownersOf, openOnly, stalls:reviewing, managerPrs, MANAGER_STEP, stalls:owed, stalls:SL, stalls:waitingEvidence, stalls:noCriteria, reviveStarts, stalls:cutOf, stalls:turnedOf, stalls:newestStart, stalls:offered, stalls:waitsFor, stalls:idleStarts",
@@ -1288,6 +1285,8 @@
       "plugins/delivery/scripts/testing/transcript-at.js",
       "plugins/delivery/scripts/testing/versions-fixture.js",
       "plugins/delivery/scripts/testing/gate-fixture.js",
+      "plugins/delivery/scripts/testing/go-back-machine.js",
+      "plugins/delivery/scripts/testing/blocked-wake-demo.js",
       "plugins/delivery/scripts/testing/goal-fixture.js",
       "plugins/delivery/scripts/testing/bd",
       "plugins/delivery/scripts/testing/gh",
