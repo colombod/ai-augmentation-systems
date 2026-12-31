@@ -48,6 +48,11 @@
     "reason": "an installed copy has no workflow"
   },
   {
+    "file": "scripts/testing/ci.test.js",
+    "name": "ci.js: the list step passes on the real list and fails on one that is not complete",
+    "reason": "an installed copy has no list of its own"
+  },
+  {
     "file": "scripts/testing/first-setup.test.js",
     "name": "first-setup: the job asks for no secret and no write access",
     "reason": "not a checkout of the repository"

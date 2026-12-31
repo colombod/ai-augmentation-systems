@@ -52,14 +52,33 @@ const stepsFor = (argv, opts) => stepsOf(argv, { now: NOW, sealed: false, ...opt
 test('ci.js: with no option all that GitHub runs, one after the other; named files once, with the clock ahead', () => {
   const [seal, now, ahead, installed] = ['seal-check.js', 'run-tests.js', 'run-tests.js --clock 2026-03-06T12:00:00Z', 'run-tests.js --installed --clock 2026-03-06T12:00:00Z'];
   assert.equal(AHEAD_DAYS, 45);
-  assert.deepEqual(stepsFor([]), [seal, now, installed]);
-  assert.deepEqual(stepsFor([], { sealed: true }), [now, installed], 'a seal cannot be checked from inside one');
+  const list = `map.js capabilities --check --repo ${path.basename(ROOT)}`;
+  assert.deepEqual(stepsFor([]), [seal, list, now, installed]);
+  assert.deepEqual(stepsFor([], { sealed: true }), [list, now, installed], 'a seal cannot be checked from inside one');
   assert.deepEqual(stepsFor(['--outside'], { sealed: true }), [seal], 'what check.js runs before it seals the rest');
-  assert.deepEqual(stepsFor(['--clock', 'both']), [seal, now, ahead]);
-  assert.deepEqual(stepsFor(['--clock', 'now'], { sealed: true }), [now]);
+  assert.deepEqual(stepsFor(['--clock', 'both']), [seal, list, now, ahead]);
+  assert.deepEqual(stepsFor(['--clock', 'now'], { sealed: true }), [list, now]);
   assert.deepEqual(stepsFor(['./a.test.js']), [`${ahead} a.test.js`]);
   assert.deepEqual(stepsFor(['--installed']), [installed]);
   for (const bad of [['--installed', './a.test.js'], ['--outside', './a.test.js'], ['--clock', 'later'], ['--clock'], ['--test-name-pattern', 'x']]) assert.throws(() => stepsOf(bad, { now: NOW }), /usage/);
+});
+
+test('ci.js: the list step passes on the real list and fails on one that is not complete', { skip: !fs.existsSync(WORKFLOW) && 'an installed copy has no list of its own' }, () => {
+  const { spawnSync } = require('child_process');
+  const [step] = stepsOf(['--clock', 'now'], { now: NOW, sealed: true });
+  const on = (repo) => spawnSync(process.execPath, [...step.args.slice(0, -1), repo], { encoding: 'utf8', timeout: 120000 });
+  const real = on(step.args.at(-1));
+  assert.equal(real.status, 0, real.stdout);
+  const repo = fs.mkdtempSync(path.join(require('os').tmpdir(), 'ci-list-'));
+  const git = (...a) => spawnSync('git', ['-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@t', ...a]);
+  fs.mkdirSync(path.join(repo, '.delivery'));
+  fs.writeFileSync(path.join(repo, '.delivery', 'features.json'), JSON.stringify({ capabilities: [{ id: 'pay', name: 'pays', anchors: ['pay.js'] }] }));
+  fs.writeFileSync(path.join(repo, 'pay.js'), '');
+  fs.writeFileSync(path.join(repo, 'stray.js'), '');
+  git('init', '-q'); git('add', '-A'); git('commit', '-qm', 'x');
+  const r = on(repo);
+  assert.equal(r.status, 1, r.stdout);
+  assert.match(r.stdout, /stray\.js/);
 });
 
 test('ci.js --outside writes its process into the file it is given, which holds its turn while it runs', () => {

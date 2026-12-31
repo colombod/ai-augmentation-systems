@@ -733,7 +733,7 @@ function main(o, repo, write, { storyPaths, readText, cwd = process.cwd(), env =
       else if (o.project && own.every((r) => r.missing && !r.broken)) outside = { missing: `${own[0].missing}, and the project named has no ${P.LIST}` };
     }
     const h = registerAt(head); const b = base ? registerAt(base) : null;
-    if (h.broken || (h.missing && (!b || b.missing))) { write(say({ sha: head.sha, error: 'no-capabilities', why: h.missing, ...field }) || `map.js: refused: ${NONE(h.missing)}${offMainText(off)}`); return 1; }
+    if (h.broken || (h.missing && (!b || b.missing))) { write(say({ sha: head.sha, error: 'no-capabilities', why: h.missing, ...(h.broken ? { broken: true } : {}), ...field }) || `map.js: refused: ${NONE(h.missing)}${offMainText(off)}`); return 1; }
     h.offMain = off;
 
     if (o.cmd !== 'impact') h.where += notRead;

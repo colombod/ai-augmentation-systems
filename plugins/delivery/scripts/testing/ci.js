@@ -2,6 +2,7 @@
 // scripts/testing/ci.js [--clock ahead|now|both] [<test file>...] — what GitHub runs to test this plugin, in one place, so
 // that a builder's run before a push is the same (the delivery-tests workflow calls this and runs no test itself).
 //   the seal check, where this is not already inside a seal (from inside one it cannot be made);
+//   the check that the list of what the product does is complete (map.js capabilities --check);
 //   the whole suite through run-tests.js with the clock as it is (now);
 //   the whole suite again from a copy laid out as an install (installed-copy.js) and 45 days from now (ahead), so always in
 //     another month: a test that writes the current month into a path or a fixture fails the day it is written, not on the
@@ -40,8 +41,11 @@ function stepsOf(argv, { now = new Date(), sealed = Boolean(process.env.DELIVERY
   }
   if (!['ahead', 'now', 'both'].includes(which)) throw new Error(USAGE);
   const run = (clock) => ({ clock, args: [at('run-tests.js'), ...(clock === 'now' ? [] : ['--clock', clock]), ...files] });
+  // the product's list of what it does is complete: asked once on the whole tree, so with the suite as it is now
+  const list = { args: [at('../map.js'), 'capabilities', '--check', '--repo', at('../../../..')] };
   return [
     ...(files.length || sealed ? [] : outside),
+    ...(files.length || which === 'ahead' ? [] : [list]),
     ...(which === 'ahead' ? [] : [run('now')]),
     ...(which === 'now' ? [] : [run(ahead)]),
     ...(argv.length ? [] : installed),
