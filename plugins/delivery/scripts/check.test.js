@@ -60,6 +60,41 @@ test('a head is tested merged into the main of now, and the record says what ran
   assert.match(w.go(['show']).said, new RegExp(`pass.*${head.slice(0, 12)}`));
 });
 
+test('a list of what the product does that is not complete on the merged files is a fail; a product with none keeps none', () => {
+  const list = JSON.stringify({ capabilities: [{ id: 'pay', name: 'pays', anchors: ['pay.js'], tests: ['t/a.test.js'] }], shared: { why: 'the list and the page', anchors: ['README.md', '.delivery/**'] } });
+  const w = world({ 't/a.test.js': OK, 'pay.js': '', '.delivery/features.json': list });
+  w.commit(w.mine, { 'pay.js': '// x\n' });
+  const ok = w.go(['run']);
+  assert.equal(ok.code, 0, ok.said);
+  w.commit(w.mine, { 'stray.js': '' });
+  const no = w.go(['run']);
+  assert.equal(no.code, 1, no.said);
+  assert.match(no.said, /nobody claims stray\.js/);
+  assert.deepEqual(w.records().find((x) => x.result === 'fail').failed, ['the list of capabilities']);
+
+  const broken = world({ 't/a.test.js': OK, '.delivery/features.json': '{' });
+  broken.commit(broken.mine, { 'a.txt': 'a' });
+  const r = broken.go(['run']);
+  assert.equal(r.code, 1, r.said);
+  assert.match(r.said, /cannot be read/);
+
+  // main moves while the run waits for its turn
+  const moved = world({ 't/a.test.js': OK, 'pay.js': '', '.delivery/features.json': list });
+  moved.commit(moved.mine, { 'pay.js': '// x\n' });
+  const m = moved.go(['run'], { queue: { take: () => { moved.main({ 'late.js': '' }); return { release() {} }; } } });
+  assert.equal(m.code, 1, m.said);
+  assert.match(m.said, /nobody claims late\.js/);
+
+  // the project's list, for a product that carries none, can change while the files do not
+  const home = world();
+  home.commit(home.mine, { 'stray.js': '' });
+  assert.equal(home.go(['run']).code, 0);
+  home.put(home.base, { '.delivery/capabilities.json': JSON.stringify({ capabilities: [{ id: 'pay', anchors: ['gone.js'] }] }), '.delivery/product-map.md': '| Feature | State | Since | Proof |\n|---|---|---|---|\n| Pay <!-- cap=pay --> | live | 2026-01-01 | x |\n' });
+  const later = home.go(['run']);
+  assert.equal(later.code, 1, later.said);
+  assert.match(later.said, /gone\.js matches nothing/);
+});
+
 test('uncommitted changes are refused, a new file included; another commit can be named', () => {
   const w = world();
   const head = w.commit(w.mine, { 'a.txt': 'a' });

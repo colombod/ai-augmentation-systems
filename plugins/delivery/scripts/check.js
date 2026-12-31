@@ -222,6 +222,9 @@ function run(o, ctx) {
       rec.node = { ran: node.ran, github: node.github, same: node.same };
       rec.note = node.note;
     }
+    // before a pass of the same files is taken over: the project's list can change while they do not
+    listCheck(w, { root, env, say, rec });
+    const listed = w.tree;
     const known = K.read(folder).filter((r) => r.tree === w.tree && r.command === t.command).pop();
     // a pass on another Node does not stand in for the run that can be made on GitHub's now
     const better = known && rec.node && rec.node.same && (known.node ? !known.node.same : known.note);
@@ -256,6 +259,7 @@ function run(o, ctx) {
     waited = Date.now() - asked;
     // the wait can be long: main as it is when the turn comes; the quick part left files in the clone
     if (!w.merge()) w.at(w.merged);
+    if (w.tree !== listed) listCheck(w, { root, env, say, rec });
     say(`check: ${t.command} (${t.source}) on ${short(head)} merged into ${w.branch} ${short(w.base)}, for up to ${w.minutes} minutes`);
     const outside = T.outsideOf(w.dir, t.command);
     const left = outside && !RR.isolated(env, platform) ? 'the check of the seal is left out: this run is inside a seal already, or on Windows' : null;
@@ -292,6 +296,22 @@ function run(o, ctx) {
   // a pass on another Node than GitHub's: said last, where it is read
   if (rec.note) say(`check: ${rec.note}`);
   return EXIT[rec.result];
+}
+
+// The product's list of what it does is complete on the merged files (map.js capabilities --check), its own list or the
+// project's; a product with neither keeps none. A list that cannot be read is a fail
+function listCheck(w, { root, env, say, rec }) {
+  let out = '';
+  const code = require('./map.js').main(['capabilities', '--check', '--json', '--repo', w.dir, '--project', root], { write: (s) => { out += s; }, cwd: root, env });
+  if (code === 0) return;
+  let r = {};
+  try { r = JSON.parse(out); } catch (err) { r = {}; }
+  if (r.error === 'no-capabilities' && !r.broken) return;
+  const wrong = [...(r.unclaimed || []).map((f) => `nobody claims ${f}`), ...(r.dead || []).map((d) => `${d.who}: ${d.pattern} matches nothing`), ...(r.problems || [])];
+  for (const l of wrong.slice(0, 20)) say(`check: ${l}`);
+  if (wrong.length > 20) say(`check: and ${wrong.length - 20} more`);
+  rec.failed.push('the list of capabilities');
+  throw new Stop('fail', `the list of what the product does is not complete (map.js capabilities --check)${wrong.length ? '' : `: ${r.why || out.trim()}`}`);
 }
 
 function show({ say, folder, env }) {
