@@ -1999,6 +1999,10 @@ test('code no entry names: a new function of shared ground or a hand-written fil
   assert.equal(bad.code, 1);
   assert.match(bad.out, /no entry names shop\/src\/util\.js#fresh/);
   assert.match(bad.out, /no entry names shop\/roles\/new\.md/);
+  // what says to claim them is enough: named for a capability in the same change, they pass
+  fx.commit({ [REG]: list((r) => r.capabilities[0].anchors.push('shop/src/util.js#fresh', 'shop/roles/new.md')) });
+  const claimed = check('--since', fx.base);
+  assert.equal(claimed.code, 0, claimed.out);
   // adding them to the list is refused against the commit before it; without one to compare with it is not
   fx.commit({ [REG]: list((r) => r.unowned.push('shop/src/util.js#fresh', 'shop/roles/new.md')) });
   assert.equal(check().code, 0);
