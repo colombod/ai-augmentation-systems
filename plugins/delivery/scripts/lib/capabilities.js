@@ -194,7 +194,7 @@ function unownedCheck(map, cmp, base) {
     const before = new Set([...base.unowned, ...base.nowhere]);
     const fnOf = (x) => x.slice(x.indexOf('#') + 1);
     const look = U.reader(map);
-    const stands = (x) => { const an = look(x.slice(0, x.indexOf('#'))); return Boolean(an && an.units.some((u) => !u.parent && u.kind === 'decl' && u.names.includes(fnOf(x)))); };
+    const stands = (x) => { const an = look(x.slice(0, x.indexOf('#'))); return Boolean(an && an.units.some((u) => !u.parent && u.kind === 'decl' && u.names.includes(fnOf(x)) && isFunction(u.code))); };
     const left = [...before].filter((x) => !listed.has(x) && x.includes('#') && !stands(x)).map(fnOf);
     for (const x of listed) {
       if (before.has(x)) continue;

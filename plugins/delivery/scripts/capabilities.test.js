@@ -2078,3 +2078,11 @@ test('code no entry names: claiming a function where it stays lets no new one of
   assert.equal(r.code, 1, r.out);
   assert.match(r.out, /shop\/src\/b\.js#main was added to the list/);
 });
+
+test('code no entry names: a function moved out and required back into the old file has moved', () => {
+  const list = (unowned) => withReg((r) => { r.shared.anchors.push('shop/src/a.js', 'shop/src/b.js'); r.unowned = [...unowned, 'shop/roles/clerk.md', 'shop/src/lib/money.js#round, show, total']; });
+  const fx = repo({ ...FILES(), [REG]: list(['shop/src/a.js#moved']), 'shop/src/a.js': 'function moved() {}\n' });
+  fx.commit({ [REG]: list(['shop/src/b.js#moved']), 'shop/src/b.js': 'function moved() {}\nmodule.exports = { moved };\n', 'shop/src/a.js': 'const { moved } = require("./b.js");\nmodule.exports = { moved };\n' });
+  const r = run(fx.dir, 'capabilities', '--check', '--since', fx.base);
+  assert.equal(r.code, 0, r.out);
+});
