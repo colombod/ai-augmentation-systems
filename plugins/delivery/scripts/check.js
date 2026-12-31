@@ -313,11 +313,11 @@ function mapAnswer(w, { root, env, say }) {
 
 function listOf(w, at, { root, env }) {
   let out = '';
-  const code = require('./map.js').main(['capabilities', '--check', '--json', '--at', at || 'HEAD', '--repo', w.dir, '--project', root], { write: (s) => { out += s; }, cwd: root, env });
+  const code = require('./map.js').main(['capabilities', '--check', '--json', '--at', at || 'HEAD', ...(!at && w.base ? ['--since', w.base] : []), '--repo', w.dir, '--project', root], { write: (s) => { out += s; }, cwd: root, env });
   let r = {};
   try { r = JSON.parse(out); } catch (err) { r = {}; }
   const none = code !== 0 && r.error === 'no-capabilities' && !r.broken;
-  const wrong = code === 0 || none ? [] : [...(r.unclaimed || []).map((f) => `nobody claims ${f}`), ...(r.dead || []).map((d) => `${d.who}: ${d.pattern} matches nothing`), ...(r.problems || [])];
+  const wrong = code === 0 || none ? [] : [...(r.unclaimed || []).map((f) => `nobody claims ${f}`), ...(r.dead || []).map((d) => `${d.who}: ${d.pattern} matches nothing`), ...(r.problems || []), ...(r.code ? r.code.wrong : [])];
   return { ok: code === 0 || none, none, wrong, why: r.why || out.trim() };
 }
 

@@ -52,7 +52,7 @@ const stepsFor = (argv, opts) => stepsOf(argv, { now: NOW, sealed: false, ...opt
 test('ci.js: with no option all that GitHub runs, one after the other; named files once, with the clock ahead', () => {
   const [seal, now, ahead, installed] = ['seal-check.js', 'run-tests.js', 'run-tests.js --clock 2026-03-06T12:00:00Z', 'run-tests.js --installed --clock 2026-03-06T12:00:00Z'];
   assert.equal(AHEAD_DAYS, 45);
-  const list = `map.js capabilities --check --at HEAD --repo ${path.basename(ROOT)}`;
+  const list = `map.js capabilities --check --at HEAD --since HEAD^1 --repo ${path.basename(ROOT)}`;
   assert.deepEqual(stepsFor([]), [seal, list, now, installed]);
   assert.deepEqual(stepsFor([], { sealed: true }), [list, now, installed], 'a seal cannot be checked from inside one');
   assert.deepEqual(stepsFor(['--outside'], { sealed: true }), [seal], 'what check.js runs before it seals the rest');

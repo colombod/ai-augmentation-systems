@@ -21,6 +21,7 @@
 //       what a change touches, by capability: first what is certain (edited), then what is possible (it uses what
 //       was edited, one step), and what was not seen (lib/capabilities.js). A story or a list of files names files and not
 //       lines: nothing is certain then, and the answer says "may be changed". file.js#fn names a function
+//   map.js capabilities --check --since <commit>   also: the list of code no entry names did not grow since then
 //   map.js retire --by-capability <capability-id> [--all] [--json]
 //       what goes (only running code of something that stays holds a file), the lines to edit in what only names it, which
 //       capabilities would break, and the plans that name it, told once (lib/capability-retire.js). It deletes nothing
@@ -46,6 +47,7 @@ function parse(argv) {
     else if (a === '--all') o.all = true;
     else if (a === '--by-capability') o.byCapability = true;
     else if (a === '--check') o.check = true;
+    else if (a === '--since') { o.since = argv[++i]; if (!o.since || o.since.startsWith('--')) throw new Error('--since needs a commit'); }
     else if (a === '--register') { o.register = argv[++i]; if (!o.register || o.register.startsWith('--')) throw new Error('--register needs a file'); }
     else if (a === '--project') { o.project = argv[++i]; if (!o.project || o.project.startsWith('--')) throw new Error('--project needs a folder'); }
     else if (a === '--story') o.story = argv[++i];
@@ -57,6 +59,7 @@ function parse(argv) {
   if (o.byCapability && !['impact', 'retire'].includes(o.cmd)) throw new Error('--by-capability goes with impact and retire');
   if (o.byCapability && o.cmd === 'retire' && o.paths.length !== 1) throw new Error('retire --by-capability needs one capability id (map.js capabilities lists them)');
   if (o.check && o.cmd !== 'capabilities') throw new Error('--check goes with capabilities');
+  if (o.since && !o.check) throw new Error('--since goes with capabilities --check');
   if (o.register && !o.capability) throw new Error('--register goes with capabilities, relations, impact --by-capability and retire --by-capability');
   if (o.project && !o.capability) throw new Error('--project goes with capabilities, relations, impact --by-capability and retire --by-capability');
   if (o.project && o.register) throw new Error('--register and --project each name a list: give one');
