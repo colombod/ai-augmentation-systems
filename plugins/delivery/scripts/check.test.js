@@ -74,16 +74,22 @@ test('a list of what the product does that is not complete on the merged files i
 
   const broken = world({ 't/a.test.js': OK, '.delivery/features.json': '{' });
   broken.commit(broken.mine, { 'a.txt': 'a' });
-  const r = broken.go(['run']);
+  const held = broken.go(['run']);
+  assert.equal(held.code, 0, held.said);
+  assert.match(held.said, /main has the same fault/);
+  // the change that breaks it is the one that fails
+  const breaks = world({ 't/a.test.js': OK, '.delivery/features.json': list });
+  breaks.commit(breaks.mine, { '.delivery/features.json': '{' });
+  const r = breaks.go(['run']);
   assert.equal(r.code, 1, r.said);
   assert.match(r.said, /cannot be read/);
 
-  // main moves while the run waits for its turn
-  const moved = world({ 't/a.test.js': OK, 'pay.js': '', '.delivery/features.json': list });
-  moved.commit(moved.mine, { 'pay.js': '// x\n' });
-  const m = moved.go(['run'], { queue: { take: () => { moved.main({ 'late.js': '' }); return { release() {} }; } } });
+  // main moves while the run waits for its turn, and only the two together leave a file unclaimed
+  const moved = world({ 't/a.test.js': OK, 'pay.js': '', 's/a.js': '', '.delivery/features.json': list.replace('"pay.js"', '"pay.js","s/**"') });
+  moved.commit(moved.mine, { '.delivery/features.json': list.replace('"pay.js"', '"pay.js","s/a.js"') });
+  const m = moved.go(['run'], { queue: { take: () => { moved.main({ 's/late.js': '' }); return { release() {} }; } } });
   assert.equal(m.code, 1, m.said);
-  assert.match(m.said, /nobody claims late\.js/);
+  assert.match(m.said, /nobody claims s\/late\.js/);
 
   // the project's list, for a product that carries none, can change while the files do not
   const home = world();
@@ -92,7 +98,9 @@ test('a list of what the product does that is not complete on the merged files i
   home.put(home.base, { '.delivery/capabilities.json': JSON.stringify({ capabilities: [{ id: 'pay', anchors: ['gone.js'] }] }), '.delivery/product-map.md': '| Feature | State | Since | Proof |\n|---|---|---|---|\n| Pay <!-- cap=pay --> | live | 2026-01-01 | x |\n' });
   const later = home.go(['run']);
   assert.equal(later.code, 1, later.said);
-  assert.match(later.said, /gone\.js matches nothing/);
+  // the fault of the list itself is main's too; the file the change left unclaimed is its own
+  assert.match(later.said, /nobody claims stray\.js/);
+  assert.doesNotMatch(later.said, /gone\.js matches nothing/);
 });
 
 test('uncommitted changes are refused, a new file included; another commit can be named', () => {
@@ -173,6 +181,38 @@ test('a run says which settings of the team\'s test runs were last changed, as a
     assert.match(r.said, re);
     assert.equal(r.said.split('\n').filter((l) => / changed /.test(l)).length, 2, r.said);
   }
+});
+
+test('the list: a fault main has already holds nothing, a new one fails, a list taken out fails, and curing it is no flaky test', () => {
+  const list = JSON.stringify({ capabilities: [{ id: 'pay', name: 'pays', anchors: ['pay.js'], tests: ['t/a.test.js'] }], shared: { why: 'the list and the page', anchors: ['README.md', '.delivery/**'] } });
+  const w = world({ 't/a.test.js': OK, 'pay.js': '', 'old.js': '', '.delivery/features.json': list });
+  w.commit(w.mine, { 'pay.js': '// x\n' });
+  const kept = w.go(['run']);
+  assert.equal(kept.code, 0, kept.said);
+  assert.match(kept.said, /main has the same fault[^\n]*\(1\); this change adds none/);
+  w.commit(w.mine, { 'stray.js': '' });
+  const added = w.go(['run']);
+  assert.equal(added.code, 1, added.said);
+  assert.match(added.said, /nobody claims stray\.js/);
+  assert.doesNotMatch(added.said, /nobody claims old\.js/);
+  git(w.mine, 'rm', '-q', 'stray.js', '.delivery/features.json');
+  git(w.mine, 'commit', '-qm', 'no list');
+  const out = w.go(['run']);
+  assert.equal(out.code, 1, out.said);
+  assert.match(out.said, /takes the product's own list[^\n]*out/);
+
+  // the project's list is mended while the files stay: the fail before is not a test that comes and goes
+  const home = world();
+  const page = '| Feature | State | Since | Proof |\n|---|---|---|---|\n| Pay <!-- cap=pay --> | live | 2026-01-01 | x |\n';
+  const put = (anchors) => home.put(home.base, { '.delivery/capabilities.json': JSON.stringify({ capabilities: [{ id: 'pay', anchors }] }), '.delivery/product-map.md': page });
+  home.commit(home.mine, { 'stray.js': '' });
+  put(['gone.js']);
+  assert.equal(home.go(['run']).code, 1);
+  put(['**']);
+  const cured = home.go(['run']);
+  assert.equal(cured.code, 0, cured.said);
+  assert.doesNotMatch(cured.said, /flaky/);
+  assert.deepEqual(home.records().pop().flaky, []);
 });
 
 test('a failure is recorded at once with the command to run again; a later pass of the same files names it as flaky', () => {

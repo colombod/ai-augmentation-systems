@@ -71,8 +71,9 @@ The `pr-reviewer` is the one lens with rules of its own. With one builder on the
 
 - **The list of what the product does must be complete** on the merged files: the run makes `map.js capabilities --check`
   with the product's own list, else the project's, and fails on a file nobody claims, a pattern that matches nothing or a
-  list that cannot be read. It asks again when main moved during the wait, and before a pass of the same files is taken
-  over. A product with no list is not asked.
+  list that cannot be read, where the change adds it: a fault that main has too is said and does not fail this step (the product's test command may still fail on it, as this plugin's does, and a main list that cannot be read is not compared). It fails too
+  on a change that takes the product's own list out. It asks again when main moved during the wait, and before a pass of
+  the same files is taken over. A product with no list is not asked.
 - **The quick part comes first** and waits for nobody: the checks of features marked `"always": true` in `.delivery/features.json` (rules over the whole repository, which any change can break), then the checks of the features the change reaches, when they are three or fewer (with more, the whole suite tells it sooner). A failure ends the run there. Let these checks name test files: a title pattern still loads every file. What the change reaches never leaves a test out of the full run after it.
 - **One whole run at a time per machine.** Each run, `review-run.js test <pr>` included, takes a ticket; a waiting one prints its place and who runs now, and the ticket of a process that is gone is removed once its tests have ended too, or have had their time (`test_timeout_minutes`). Where the queue cannot be kept, `check.js` ends with `cannot` and a review's run goes on without a turn; both say why.
 - **A failure is recorded at once**, with the tests that failed and the command to run again; nothing is run twice by itself. When a later run of the same merged files passes, its record names those tests as flaky, and `check.js show` lists them. A test that fails on main too blocks like any other: the Delivery Manager can let the head through.
