@@ -100,7 +100,7 @@ test('capabilities: what the product does, its files and tests, and everything t
   fx.commit({ 'shop/src/new.js': '', 'shop/test/print.test.js': '// nothing of the printer\n' });
   let bad = run(fx.dir, 'capabilities', '--check');
   assert.equal(bad.code, 1);
-  assert.match(bad.out, /Files nobody claims \(1\):\n {2}shop\/src\/new\.js/);
+  assert.match(bad.out, /Files nobody claims \(1\):\n {2}shop\/src\/new\.js: claim it for a capability\n/);
   assert.match(bad.out, /Listed tests that use none of their capability's files \(1\):\n {2}print: shop\/test\/print\.test\.js/);
   assert.equal(run(fx.dir, 'capabilities').code, 0, 'without --check it is information');
   // a file that moves leaves a pattern that matches nothing
