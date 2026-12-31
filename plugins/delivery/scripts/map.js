@@ -29,6 +29,7 @@
 //       at the commit; where it has none, the project's .delivery/capabilities.json beside the page, whose names are the
 //       page's rows (lib/capability-project.js): the project of --project <root>, else the role session's or the one
 //       this folder is in. --register <file> reads the list from that file instead of either.
+// With no commit named (--at, or both of --diff), a folder behind its main as last fetched is refused.
 // Every answer names the 40-hex commit it was computed at. Exit codes: 0 done; 1 refused; 2 usage.
 const fs = require('fs');
 const path = require('path');
@@ -40,7 +41,7 @@ function parse(argv) {
   for (let i = 1; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--repo') o.repo = argv[++i];
-    else if (a === '--at') o.at = argv[++i];
+    else if (a === '--at') { o.at = argv[++i]; o.named = true; }
     else if (a === '--json') o.json = true;
     else if (a === '--all') o.all = true;
     else if (a === '--by-capability') o.byCapability = true;
@@ -75,6 +76,15 @@ function storyPaths(text) {
     .map((m) => m[1]).filter((p) => !p.includes('...'));
 }
 
+// the checked-out commit against main as last fetched, where main has commits it lacks; else null
+function behindMain(repo) {
+  const { offMain, offMainText } = require('./lib/capabilities.js');
+  let head;
+  try { head = String(C.git(repo, ['rev-parse', '--verify', 'HEAD'])).trim(); } catch (err) { return null; }
+  const off = offMain(repo, head);
+  return off && off.behind ? { off, main: off.main, text: offMainText(off) } : null;
+}
+
 function main(argv, { write = (s) => process.stdout.write(s), cwd = process.cwd(), env = process.env } = {}) {
   let o;
   try { o = parse(argv); } catch (err) { write(`map.js: ${err.message}\n`); return 2; }
@@ -83,6 +93,13 @@ function main(argv, { write = (s) => process.stdout.write(s), cwd = process.cwd(
     return 2;
   }
   const repo = path.resolve(o.repo);
+  // no answer from a folder behind its main unless the commit was named: it reads as the product of now, and is not
+  const old = o.named || (o.diff && o.diff[1]) ? null : behindMain(repo);
+  if (old) {
+    const why = `${old.text.trim().replace(/: what looks wrong.*$/, '')}, so an answer from it can be out of date. Bring the folder up to date (git pull, or merge ${old.main} into the branch), or name the commit to ask about: --at ${old.main}, or --at HEAD for this one`;
+    write(o.json ? `${JSON.stringify({ error: 'behind-main', why, offMain: old.off })}\n` : `map.js: refused: ${why}.\n`);
+    return 1;
+  }
   if (o.capability) {
     const readText = (f) => { try { return fs.readFileSync(path.resolve(f), 'utf8'); } catch (err) { throw new Error(`cannot read ${f}`); } };
     return require('./lib/capabilities.js').main(o, repo, write, { storyPaths, readText, cwd, env });

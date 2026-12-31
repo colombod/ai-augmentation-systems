@@ -71,7 +71,7 @@ The `pr-reviewer` is the one lens with rules of its own. With one builder on the
 
 - **The list of what the product does must be complete** on the merged files: the run makes `map.js capabilities --check`
   with the product's own list, else the project's, and fails on a file nobody claims, a pattern that matches nothing or a
-  list that cannot be read, where the change adds it: a fault that main has too is said and holds nothing. It fails too
+  list that cannot be read, where the change adds it: a fault that main has too is said and does not fail this step (the product's test command may still fail on it, as this plugin's does, and a main list that cannot be read is not compared). It fails too
   on a change that takes the product's own list out. It asks again when main moved during the wait, and before a pass of
   the same files is taken over. A product with no list is not asked.
 - **The quick part comes first** and waits for nobody: the checks of features marked `"always": true` in `.delivery/features.json` (rules over the whole repository, which any change can break), then the checks of the features the change reaches, when they are three or fewer (with more, the whole suite tells it sooner). A failure ends the run there. Let these checks name test files: a title pattern still loads every file. What the change reaches never leaves a test out of the full run after it.
@@ -1207,6 +1207,10 @@ is one knot, every change then reaches the same features. The map by capability 
   many commits it is behind or ahead, or that it is not on main (`offMain` in `--json`): a checkout left on an old branch
   makes a right list look wrong. Main is `origin`'s as last fetched, else the local one; nothing is fetched. It is
   not said at the tip, where no main is known, or for a diff whose head is named, and it changes no exit code.
+- **A folder behind its main gets no answer.** With no commit named (`--at`, or both ends of `--diff`), `map.js` refuses
+  to read a folder that main, as last fetched, has commits beyond (`behind-main` in `--json`, exit 1): bring the folder up
+  to date, or name the commit, `--at origin/main` or `--at HEAD`. A folder only ahead of main, or where that cannot be
+  told, answers. CI and the push check name theirs.
 - `--register <file>` refuses the form a project keeps beside its page, which has no names, and says to use `--project`.
   Else it reads the list from that file and not from the commit or the project, for an old commit or a
   draft. It is read as the product's form, with its own names.

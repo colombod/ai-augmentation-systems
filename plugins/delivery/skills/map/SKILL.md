@@ -13,7 +13,8 @@ argument-hint: "[capabilities | impact --by-capability ... | relations | feature
 
 The owner's ask: "a feature to code map helping understanding blast radius from feature point of
 view before hitting the code". Every answer comes from `scripts/map.js`, read from git at one
-40-hex commit, and names that commit. Quote it; never restate a reach from memory.
+40-hex commit, and names that commit. Quote it; never restate a reach from memory. With no commit named it
+refuses a folder that is behind its main, as last fetched: bring the folder up to date, or ask with `--at <ref>`.
 
 ## What a feature is
 

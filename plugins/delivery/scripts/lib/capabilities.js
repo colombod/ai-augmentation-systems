@@ -922,4 +922,4 @@ function relationsText(r, h, all) {
   return t;
 }
 
-module.exports = { main, readRegister, compile, survey, impact, relations, isTest };
+module.exports = { main, readRegister, compile, survey, impact, relations, isTest, offMain, offMainText };

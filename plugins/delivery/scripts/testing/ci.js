@@ -42,7 +42,7 @@ function stepsOf(argv, { now = new Date(), sealed = Boolean(process.env.DELIVERY
   if (!['ahead', 'now', 'both'].includes(which)) throw new Error(USAGE);
   const run = (clock) => ({ clock, args: [at('run-tests.js'), ...(clock === 'now' ? [] : ['--clock', clock]), ...files] });
   // the product's list of what it does is complete: asked once on the whole tree, so with the suite as it is now
-  const list = { args: [at('../map.js'), 'capabilities', '--check', '--repo', at('../../../..')] };
+  const list = { args: [at('../map.js'), 'capabilities', '--check', '--at', 'HEAD', '--repo', at('../../../..')] };
   return [
     ...(files.length || sealed ? [] : outside),
     ...(files.length || which === 'ahead' ? [] : [list]),

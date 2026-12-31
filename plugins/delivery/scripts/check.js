@@ -305,7 +305,7 @@ const LIST = 'the list of capabilities';
 
 function listOf(w, at, { root, env }) {
   let out = '';
-  const code = require('./map.js').main(['capabilities', '--check', '--json', ...(at ? ['--at', at] : []), '--repo', w.dir, '--project', root], { write: (s) => { out += s; }, cwd: root, env });
+  const code = require('./map.js').main(['capabilities', '--check', '--json', '--at', at || 'HEAD', '--repo', w.dir, '--project', root], { write: (s) => { out += s; }, cwd: root, env });
   let r = {};
   try { r = JSON.parse(out); } catch (err) { r = {}; }
   const none = code !== 0 && r.error === 'no-capabilities' && !r.broken;
