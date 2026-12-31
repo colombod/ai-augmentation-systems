@@ -283,10 +283,10 @@ function run(o, ctx) {
     w.done();
   }
   Object.assign(rec, { tree: w.tree, base: w.base, seconds: Math.round((Date.now() - began - waited) / 1000), at: new Date().toISOString() });
-  // the same files failed before: these come and go
+  // the same files failed before: these come and go. Not the list: it can be the project's, and change while they do not
   const before = w.tree && K.read(folder).filter((r) => r.tree === w.tree).pop();
   // but for what failed on another Node than this run's
-  if (before && !(rec.node && before.node && rec.node.same !== before.node.same)) rec[rec.result === 'pass' ? 'flaky' : 'failed_before'] = [...new Set([...(before.failed_before || []), ...(before.failed.length || before.result !== 'fail' ? before.failed : [before.why])])];
+  if (before && !(rec.node && before.node && rec.node.same !== before.node.same)) rec[rec.result === 'pass' ? 'flaky' : 'failed_before'] = [...new Set([...(before.failed_before || []), ...(before.failed.length || before.result !== 'fail' ? before.failed : [before.why])])].filter((x) => x !== LIST);
   // a run that could not be made says nothing against a fail
   try { if (!(before && before.result === 'fail' && rec.result === 'cannot')) K.write(folder, rec); } catch (err) { say(`check: this result could not be recorded (${firstLine(err.message)}).`); }
   if (rec.flaky.length) say(`check: failed before on these same files (flaky): ${rec.flaky.join('; ')}`);
@@ -300,7 +300,10 @@ function run(o, ctx) {
 }
 
 // The product's list of what it does is complete on the merged files (map.js capabilities --check), its own list or the
-// project's; a product with neither keeps none. A list that cannot be read is a fail
+// project's; a product with neither keeps none. Only what the change adds fails: a fault main has too would hold every
+// push, the one that mends it included. A list of the product's own that the change takes out is a fail
+const LIST = 'the list of capabilities';
+
 // which capabilities the push changes, for the builder to read before it: it decides nothing
 function mapAnswer(w, { root, env, say }) {
   if (!w.base) return;
@@ -308,18 +311,45 @@ function mapAnswer(w, { root, env, say }) {
   for (const l of require('./lib/capabilities.js').gateLines(args, { cwd: root, env })) say(`check: ${l}`);
 }
 
-function listCheck(w, { root, env, say, rec }) {
+function listOf(w, at, { root, env }) {
   let out = '';
-  const code = require('./map.js').main(['capabilities', '--check', '--json', '--at', 'HEAD', ...(w.base ? ['--since', w.base] : []), '--repo', w.dir, '--project', root], { write: (s) => { out += s; }, cwd: root, env });
-  if (code === 0) return;
+  const code = require('./map.js').main(['capabilities', '--check', '--json', '--at', at || 'HEAD', ...(!at && w.base ? ['--since', w.base] : []), '--repo', w.dir, '--project', root], { write: (s) => { out += s; }, cwd: root, env });
   let r = {};
   try { r = JSON.parse(out); } catch (err) { r = {}; }
-  if (r.error === 'no-capabilities' && !r.broken) return;
-  const wrong = [...(r.unclaimed || []).map((f) => `nobody claims ${f}`), ...(r.dead || []).map((d) => `${d.who}: ${d.pattern} matches nothing`), ...(r.problems || []), ...(r.code ? r.code.wrong : [])];
-  for (const l of wrong.slice(0, 20)) say(`check: ${l}`);
-  if (wrong.length > 20) say(`check: and ${wrong.length - 20} more`);
-  rec.failed.push('the list of capabilities');
-  throw new Stop('fail', `the list of what the product does is not complete (map.js capabilities --check)${wrong.length ? '' : `: ${r.why || out.trim()}`}`);
+  const none = code !== 0 && r.error === 'no-capabilities' && !r.broken;
+  const wrong = code === 0 || none ? [] : [...(r.unclaimed || []).map((f) => `nobody claims ${f}`), ...(r.dead || []).map((d) => `${d.who}: ${d.pattern} matches nothing`), ...(r.problems || []), ...(r.code ? r.code.wrong : [])];
+  return { ok: code === 0 || none, none, wrong, why: r.why || out.trim() };
+}
+
+// whether the commit carries a list of its own, a broken one included
+function ownList(w, ref) {
+  const r = require('./lib/capabilities.js').readRegister(require('./lib/codemap.js').buildMap(w.dir, ref));
+  return !r.missing || Boolean(r.broken);
+}
+
+function listCheck(w, { root, env, say, rec }) {
+  const fail = (why, lines = []) => {
+    for (const l of lines.slice(0, 20)) say(`check: ${l}`);
+    if (lines.length > 20) say(`check: and ${lines.length - 20} more`);
+    rec.failed.push(LIST);
+    throw new Stop('fail', why);
+  };
+  if (ownList(w, w.base) && !ownList(w, w.merged)) fail(`the change takes the product's own list of what it does out, which ${w.branch} has`);
+  const head = listOf(w, null, { root, env });
+  if (head.ok && !head.none) return;
+  const main = listOf(w, w.base, { root, env });
+  if (head.none) {
+    if (!main.none) fail(`the change takes the list of what the product does out, which ${w.branch} has`);
+    return;
+  }
+  const had = new Set(main.wrong);
+  const added = head.wrong.filter((l) => !had.has(l));
+  // a list that cannot be read has no lines to compare: it is main's fault only where main's cannot be read either
+  if (!added.length && !main.ok && (head.wrong.length || !main.wrong.length)) {
+    say(`check: ${w.branch} has the same fault in its list of what the product does${head.wrong.length ? ` (${head.wrong.length})` : ''}; this change adds none, so it is not held`);
+    return;
+  }
+  fail(`the list of what the product does is not complete (map.js capabilities --check)${head.wrong.length ? '' : `: ${head.why}`}`, added);
 }
 
 function show({ say, folder, env }) {
