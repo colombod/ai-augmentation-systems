@@ -979,6 +979,12 @@ is one knot, every change then reaches the same features. The map by capability 
   where the commit is not there, as in a shallow copy, that is said and not held. Values, imports and statements are not
   listed. A list without the key is not asked. With the check of such a list it also prints, and fails nothing on, each
   file one capability claims whole whose code another capability's code calls.
+- **Role, skill, agent and hook files** call nothing, so they are tied by what they name. Asked about one (`roles/*.md`,
+  `agents/*.md`, `SKILL.md`, `hooks/*.json`, `.claude/settings.json`), `impact --by-capability` says which capability owns
+  the file, or that none does, and for each script or `/plugin:skill` its text names, the capabilities that own it, with
+  the line and the text there. A capability that owns only some functions of a named script is marked so. A name that fits
+  several files ties nobody and is listed; a named script nobody owns is listed. The part is in no count and picks no
+  test: a name is no proof that the file runs what it names.
 - **The list beside the page**, for a product whose repository may not carry the plan's words: the project repository's
   `.delivery/capabilities.json`, next to `.delivery/product-map.md`. It holds no name. An entry has an `id`, `anchors`,
   `tests` and, to tie it to the page, `items`; the other keys are those of the table, and paths are from the product

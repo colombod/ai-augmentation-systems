@@ -2086,3 +2086,43 @@ test('code no entry names: a function moved out and required back into the old f
   const r = run(fx.dir, 'capabilities', '--check', '--since', fx.base);
   assert.equal(r.code, 0, r.out);
 });
+
+// A role file, a skill, an agent or the hook wiring drives the product and calls nothing: its tie to a capability is the
+// script it names, told with the line and the text there
+const WIRED = () => ({
+  ...FILES(),
+  [REG]: JSON.stringify({ ...CAPS(), capabilities: CAPS().capabilities.map((c) => (c.id === 'print' ? { ...c, anchors: [...c.anchors, 'shop/src/pay/pay.js#pay'] } : c)) }),
+  'shop/roles/clerk.md': '# Clerk\nRun `node ${CLAUDE_PLUGIN_ROOT}/src/refund.js` for a refund.\nThen `src/pay/pay.js`, and `src/pay/pay.js` again, and src/lib/money.js.\nAsk /shop:report for the figures.\nNever `twin.js`.\n',
+  'shop/src/lib/a/twin.js': '', 'shop/src/lib/b/twin.js': '',
+  'shop/agents/counter.md': '# Counter\nYou count coins by hand.\n',
+  'shop/hooks/hooks.json': JSON.stringify({ hooks: { Stop: [{ hooks: [{ type: 'command', command: 'node ${CLAUDE_PLUGIN_ROOT}/src/print.js' }] }] } }, null, 2),
+});
+
+test('a role file and the hook wiring name the capabilities whose scripts they name, each with line and text', () => {
+  const { dir } = repo(WIRED());
+  const r = json(dir, 'impact', '--by-capability', 'shop/roles/clerk.md', 'shop/hooks/hooks.json', 'shop/agents/counter.md', 'shop/src/print.js');
+  assert.deepEqual(r.wiring.map((w) => [w.file, w.kind, w.owners]), [['shop/roles/clerk.md', 'a role file', []], ['shop/hooks/hooks.json', 'hook wiring', []], ['shop/agents/counter.md', 'an agent', []]]);
+  const [role, hooks, agent] = r.wiring;
+  assert.deepEqual(role.ties.map((t) => [t.id, t.by.map((b) => [b.line, b.names, Boolean(b.part)])]), [
+    ['pay', [[3, 'shop/src/pay/pay.js', false]]], ['refund', [[2, 'shop/src/refund.js', false]]], ['report', [[4, 'shop/skills/report/SKILL.md', false]]],
+    ['print', [[3, 'shop/src/pay/pay.js', true]]]]);
+  assert.equal(role.ties[1].by[0].text, 'Run `node ${CLAUDE_PLUGIN_ROOT}/src/refund.js` for a refund.');
+  assert.deepEqual(role.unowned.map((u) => [u.line, u.names]), [[3, 'shop/src/lib/money.js']]);
+  assert.deepEqual(role.several.map((x) => [x.line, x.names, x.files]), [[5, 'twin.js', ['shop/src/lib/a/twin.js', 'shop/src/lib/b/twin.js']]]);
+  assert.deepEqual(hooks.ties.map((t) => [t.id, t.by.map((b) => b.names)]), [['print', ['shop/src/print.js']]]);
+  assert.deepEqual([agent.ties, agent.unowned], [[], []]);
+  const { out } = run(dir, 'impact', '--by-capability', 'shop/roles/clerk.md', 'shop/agents/counter.md');
+  assert.match(out, /shop\/roles\/clerk\.md, a role file: no capability owns it\n/);
+  assert.match(out, /refund: You get your money back\n\s+line 2 names shop\/src\/refund\.js: Run `node/);
+  assert.match(out, /line 3 names shop\/src\/pay\/pay\.js, of which it owns only some functions: Then/);
+  assert.match(out, /fit several files, so ties nobody: twin\.js \(line 5\)\n/);
+  assert.match(out, /names no capability owns: shop\/src\/lib\/money\.js \(line 3\)/);
+  assert.match(out, /shop\/agents\/counter\.md, an agent: no capability owns it\n\s+it names no script of this product/);
+});
+
+test('a skill a capability owns says whose it is; a file that is none of these four kinds has no such part', () => {
+  const { dir } = repo(WIRED());
+  const r = json(dir, 'impact', '--by-capability', 'shop/skills/report/SKILL.md');
+  assert.deepEqual(r.wiring.map((w) => [w.kind, w.owners, w.ties.map((t) => t.id)]), [['a skill', ['report'], ['report']]]);
+  assert.equal(json(dir, 'impact', '--by-capability', 'shop/src/print.js', 'shop/README.md').wiring, undefined);
+});
