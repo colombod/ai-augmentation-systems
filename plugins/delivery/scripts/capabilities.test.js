@@ -1983,3 +1983,41 @@ test('only the role that writes the list reads its own clone; the others read th
   fs.rmSync(path.join(pm.clone, '.delivery/capabilities.json'));
   assert.match(read(pm.dir).register, /in the project's folder \(project shop-planning\); your own project\/ folder has no \.delivery\/capabilities\.json, so the project's copy was read; at project commit/);
 });
+
+test('code no entry names: a new function of shared ground or a hand-written file fails the check, and the list only shrinks', () => {
+  const list = (more) => withReg((r) => { r.shared.anchors.push('shop/src/util.js', 'shop/roles/**'); r.unowned = ['shop/src/util.js#old, older', 'shop/roles/clerk.md', 'shop/src/lib/money.js#round, show, total']; if (more) more(r); });
+  const util = 'const LIMIT = 3;\nfunction old() { return LIMIT; }\nconst older = (x) => x;\nmodule.exports = { old, older };\n';
+  const fx = repo({ ...FILES(), [REG]: list(), 'shop/src/util.js': util, 'shop/roles/clerk.md': '# Clerk\n' });
+  const check = (...a) => run(fx.dir, 'capabilities', '--check', ...a);
+  assert.equal(check().code, 0, check().out);
+  assert.match(check().out, /Code no entry names, listed: 6 \(the list only shrinks\)/);
+
+  fx.commit({ 'shop/src/util.js': `${util}function fresh() {}\n`, 'shop/roles/new.md': '# New\n' });
+  let bad = check();
+  assert.equal(bad.code, 1);
+  assert.match(bad.out, /no entry names shop\/src\/util\.js#fresh/);
+  assert.match(bad.out, /no entry names shop\/roles\/new\.md/);
+  // adding them to the list is refused against the commit before it; without one to compare with it is not
+  fx.commit({ [REG]: list((r) => r.unowned.push('shop/src/util.js#fresh', 'shop/roles/new.md')) });
+  assert.equal(check().code, 0);
+  bad = check('--since', fx.base);
+  assert.equal(bad.code, 1);
+  assert.match(bad.out, /shop\/src\/util\.js#fresh was added to the list[^\n]*only shrinks/);
+  assert.match(bad.out, /shop\/roles\/new\.md was added/);
+  assert.match(check('--since', 'no-such-commit').out, /was not compared with an earlier one: there is no commit/);
+
+  // code that left the list's reach must leave the list; taking the list out is not a way round it
+  fx.commit({ [REG]: list((r) => { r.unowned.push('shop/src/util.js#gone'); }), 'shop/src/util.js': util, 'shop/roles/new.md': null });
+  assert.match(check().out, /shop\/src\/util\.js#gone is listed as named by no entry, and that is not so/);
+  fx.commit({ [REG]: withReg((r) => { r.shared.anchors.push('shop/src/util.js', 'shop/roles/**'); }) });
+  assert.match(check('--since', fx.base).out, /taken out/);
+});
+
+test('code no entry names: a function moved to another file keeps its place, and code that runs nowhere is printed apart', () => {
+  const list = (unowned, nowhere) => withReg((r) => { r.shared.anchors.push('shop/src/a.js', 'shop/src/b.js'); r.unowned = [...unowned, 'shop/roles/clerk.md', 'shop/src/lib/money.js#round, show, total']; r.runs_nowhere = nowhere; });
+  const fx = repo({ ...FILES(), [REG]: list(['shop/src/a.js#moved, dead'], []), 'shop/src/a.js': 'function moved() {}\nfunction dead() {}\n' });
+  fx.commit({ [REG]: list(['shop/src/b.js#moved'], ['shop/src/a.js#dead']), 'shop/src/a.js': 'function dead() {}\n', 'shop/src/b.js': 'function moved() {}\n' });
+  const r = run(fx.dir, 'capabilities', '--check', '--since', fx.base);
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, /Runs nowhere: neither claimed nor lost \(1\):\n {2}shop\/src\/a\.js#dead/);
+});

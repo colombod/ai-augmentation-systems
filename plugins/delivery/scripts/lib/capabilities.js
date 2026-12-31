@@ -127,7 +127,9 @@ function compile({ reg, root }) {
     return { kind, owners, testOf, whole, ground, fns, of, inText };
   };
   const placed = new Map(); const place = (p) => { if (!placed.has(p)) placed.set(p, placeOf(p)); return placed.get(p); };
-  return { caps, shared, proving, none, place, problems, root, draft: reg.draft ? String(reg.draft) : null };
+  // the code no entry names, kept as a list that only shrinks: "file.js#fn, fn" or a file; null where the list has none
+  const listed = (k) => (reg[k] === undefined ? null : strings(reg[k], k).flatMap(claimsOf).map(([f, fn]) => (fn === null ? f : `${f}#${fn}`)));
+  return { caps, shared, proving, none, place, problems, root, unowned: listed('unowned'), nowhere: listed('runs_nowhere') || [], draft: reg.draft ? String(reg.draft) : null };
 }
 
 // the patterns of a compiled register, each with who names it
@@ -143,6 +145,45 @@ const isCode = (p) => ['js', 'py', 'go', 'rs', 'c', 'rb', 'php', 'sh', 'jvm'].in
 const isProse = (p) => C.langOf(p) === 'doc';
 
 // ---- what the list comes to at one commit ----
+// What no entry names: the functions of shared ground (a new one there would change the product under no capability's
+// name), and the skill, role, agent and hook files no capability claims. Whole files and functions claimed by a
+// capability are named; so is what the proving tools hold.
+const FUNCTION = /^(?:export\s+)?(?:default\s+)?(?:(?:async\s+)?function\b|class\b|(?:const|let|var)\s+[\w$]+\s*(?::[^=\n]+)?=\s*(?:async\s*)?(?:function\b|[\w$]+\s*=>|\(.*=>|\($))/m;
+const BY_HAND = /(^|\/)(skills|roles|agents|hooks)\//;
+function unnamedCode(map, cmp) {
+  const look = U.reader(map); const out = new Set();
+  for (const f of map.files) {
+    const pl = cmp.place(f);
+    if (pl.kind.endsWith('test')) continue;
+    if (BY_HAND.test(f.slice(cmp.root.length)) && ['shared', 'none'].includes(pl.kind)) out.add(f);
+    if (!pl.ground || !look(f)) continue;
+    for (const u of look(f).units) if (!u.parent && u.kind === 'decl' && FUNCTION.test(u.code.split('\n')[0]) && !pl.of(u).length) out.add(`${f}#${u.names[0]}`);
+  }
+  return [...out];
+}
+
+// The list against the code, and against the list of an earlier commit (base), which it may not outgrow. A function
+// that moved keeps its place: an entry that left and one of the same name that came count as one.
+function unownedCheck(map, cmp, base) {
+  if (!cmp.unowned) return base && base.unowned ? { listed: 0, nowhere: [], wrong: ['the list of code no entry names (unowned) was taken out'] } : null;
+  const code = unnamedCode(map, cmp); const found = new Set(code); const listed = new Set([...cmp.unowned, ...cmp.nowhere]);
+  const wrong = [
+    ...code.filter((x) => !listed.has(x)).map((x) => `no entry names ${x}: claim it for a capability`),
+    ...[...listed].filter((x) => !found.has(x)).map((x) => `${x} is listed as named by no entry, and that is not so: take it off the list`),
+  ];
+  if (base && base.unowned) {
+    const before = new Set([...base.unowned, ...base.nowhere]);
+    const fnOf = (x) => x.slice(x.indexOf('#') + 1);
+    const left = [...before].filter((x) => !listed.has(x)).map(fnOf);
+    for (const x of listed) {
+      if (before.has(x)) continue;
+      const i = x.includes('#') ? left.indexOf(fnOf(x)) : -1;
+      if (i >= 0) left.splice(i, 1); else wrong.push(`${x} was added to the list of code no entry names, which only shrinks: claim it for a capability`);
+    }
+  }
+  return { listed: cmp.unowned.length, nowhere: cmp.nowhere, wrong };
+}
+
 function survey(map, cmp) {
   const own = new Map(cmp.caps.map((c) => [c.id, { files: [], tests: [] }]));
   const unclaimed = []; const several = []; const counts = {};
@@ -739,7 +780,12 @@ function main(o, repo, write, { storyPaths, readText, cwd = process.cwd(), env =
     if (o.cmd !== 'impact') h.where += notRead;
     if (o.cmd === 'capabilities') {
       const s = { ...survey(head, h), ...(outside && outside.rowsWithoutEntry ? { rowsWithoutEntry: outside.rowsWithoutEntry } : {}), unnamed: require('./capability-retire.js').unnamed(head, h), tooLarge: [...U.reader(head).large].sort() };
-      const bad = s.unclaimed.length + s.dead.length + s.problems.length > 0;
+      let since = null;
+      // --since: the list of that commit, which this one may not outgrow. A shallow copy may not hold it: said, not assumed
+      if (o.since) { try { const r = readRegister(load(o.since)); if (!r.missing) since = compile(r); } catch (err) { s.notCompared = err.message; } }
+      const code = outside ? null : unownedCheck(head, h, since);
+      if (code) s.code = code;
+      const bad = s.unclaimed.length + s.dead.length + s.problems.length + (code ? code.wrong.length : 0) > 0;
       write(say({ register: h.where, ...field, ...s, ok: !bad }) || surveyText(s, h, o.all));
       return o.check && bad ? 1 : 0;
     }
@@ -823,6 +869,12 @@ function surveyText(s, h, all) {
   part('Listed tests that use none of their capability\'s files', s.capabilities.flatMap((c) => c.idleTests.map((x) => `${c.id}: ${x}`)));
   part('Files of several capabilities', s.several, (x) => `${x.file}: ${x.capabilities.join(', ')}`);
   if (s.problems.length) part('Wrong in the list itself', s.problems);
+  if (s.code) {
+    part('Wrong in the list of code no entry names', s.code.wrong);
+    t += `Code no entry names, listed: ${s.code.listed} (the list only shrinks)\n`;
+    if (s.code.nowhere.length) part('Runs nowhere: neither claimed nor lost', all ? s.code.nowhere : [few(s.code.nowhere, 8, all)]);
+  }
+  if (s.notCompared) t += `The list was not compared with an earlier one: ${s.notCompared}\n`;
   // told, not failed: a row may be planned, or its code may be in another repository
   if (s.rowsWithoutEntry) part('Rows of the page with no entry in the list', s.rowsWithoutEntry, (x) => `line ${x.line}: ${x.feature} (${x.items.length ? `items: ${x.items.join(', ')}` : 'no item: tie it with cap=<id> in the row\'s comment'})`);
   const cut = (l) => (all || l.length <= 12 ? l : [...l.slice(0, 12), `and ${l.length - 12} more (--all)`]);

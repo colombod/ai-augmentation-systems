@@ -310,12 +310,12 @@ function mapAnswer(w, { root, env, say }) {
 
 function listCheck(w, { root, env, say, rec }) {
   let out = '';
-  const code = require('./map.js').main(['capabilities', '--check', '--json', '--at', 'HEAD', '--repo', w.dir, '--project', root], { write: (s) => { out += s; }, cwd: root, env });
+  const code = require('./map.js').main(['capabilities', '--check', '--json', '--at', 'HEAD', ...(w.base ? ['--since', w.base] : []), '--repo', w.dir, '--project', root], { write: (s) => { out += s; }, cwd: root, env });
   if (code === 0) return;
   let r = {};
   try { r = JSON.parse(out); } catch (err) { r = {}; }
   if (r.error === 'no-capabilities' && !r.broken) return;
-  const wrong = [...(r.unclaimed || []).map((f) => `nobody claims ${f}`), ...(r.dead || []).map((d) => `${d.who}: ${d.pattern} matches nothing`), ...(r.problems || [])];
+  const wrong = [...(r.unclaimed || []).map((f) => `nobody claims ${f}`), ...(r.dead || []).map((d) => `${d.who}: ${d.pattern} matches nothing`), ...(r.problems || []), ...(r.code ? r.code.wrong : [])];
   for (const l of wrong.slice(0, 20)) say(`check: ${l}`);
   if (wrong.length > 20) say(`check: and ${wrong.length - 20} more`);
   rec.failed.push('the list of capabilities');
