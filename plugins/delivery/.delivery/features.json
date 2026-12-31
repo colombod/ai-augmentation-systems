@@ -255,10 +255,22 @@
     {
       "id": "glossary",
       "area": "plan",
-      "name": "One word for one thing, the same in every document of a product",
+      "name": "Each product has one list of its words, and the roles are told to use them; nothing checks that they do",
       "anchors": [
         "plugins/delivery/templates/glossary.md",
-        "plugins/delivery/templates/writing-standard.md"
+        "plugins/delivery/references/conventions.md",
+        "plugins/delivery/roles/product-manager.md",
+        "plugins/delivery/agents/business-analyst.md",
+        "plugins/delivery/agents/chief-of-staff.md",
+        "plugins/delivery/agents/delivery-lead.md",
+        "plugins/delivery/agents/design-lead.md",
+        "plugins/delivery/agents/feature-critic.md",
+        "plugins/delivery/agents/persona-simulator.md",
+        "plugins/delivery/agents/product-owner.md",
+        "plugins/delivery/agents/program-manager.md",
+        "plugins/delivery/agents/qa-strategist.md",
+        "plugins/delivery/agents/solution-architect.md",
+        "plugins/delivery/agents/user-researcher.md"
       ],
       "tests": []
     },
@@ -638,11 +650,14 @@
     {
       "id": "product-page",
       "area": "work",
-      "name": "One page says what a product does for you, and is brought up to date at each release",
+      "name": "One page says what a product does for you, and is brought up to date after a change is merged, installed or checked",
       "anchors": [
         "plugins/delivery/scripts/product-map.js",
         "plugins/delivery/scripts/lib/owner-map.js",
-        "plugins/delivery/scripts/lib/how-checked.js"
+        "plugins/delivery/scripts/lib/how-checked.js",
+        "plugins/delivery/scripts/evidence.js#main:mapped",
+        "plugins/delivery/scripts/lib/plan-sync.js#apply",
+        "plugins/delivery/scripts/merge-gate.js#defaultPlanSync"
       ],
       "tests": [
         "plugins/delivery/scripts/product-map.test.js"
@@ -1225,7 +1240,8 @@
       "plugins/delivery/hooks/scripts/operator-capture.js",
       "plugins/delivery/scripts/lib/short-reason.js",
       "plugins/delivery/skills/glossary/**",
-      "plugins/delivery/skills/handoff/**"
+      "plugins/delivery/skills/handoff/**",
+      "plugins/delivery/templates/writing-standard.md"
     ],
     "tests": [
       "plugins/delivery/scripts/lib/bd.test.js",
