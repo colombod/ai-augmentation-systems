@@ -158,7 +158,7 @@ test('impact by capability: the certain, the possible and what was not seen, in 
   assert.equal(code, 0);
   assert.match(out, new RegExp(`^Impact by capability at ${head} against ${fx.base}: at least 1 of 4 capabilities changed, 1 more may rest on it, 0 more share data with it, by 9 files\n`));
   assert.match(out, /\nCERTAIN: [^\n]*"Changed" says that its own code was edited, whether that was meant for it or not, and not that it behaves differently\n1\. Changed/);
-  const heads = ['CERTAIN:', '1. Changed (1)', '2. Only its tests changed (1)', '3. Named by the changed words of a shared brief', '4. Shared ground changed (1)', '5. The proving tools changed (1)', 'POSSIBLE:', '6. Uses it, one step (1)', '7. Uses it through shared ground, not followed further (0): none', '8. Shares data with it, no call between them (0): none', 'NO ANSWER:', '9. In the same file, no tie found (0): none', '10. Not seen'];
+  const heads = ['CERTAIN:', '1. Changed (1)', '2. Only its tests changed (1)', '3. Named by the changed words of a shared brief', '4. Shared code changed, these call it (1)', '5. The proving tools changed (1)', 'POSSIBLE:', '6. Uses it, one step (1)', '7. Uses it through shared ground, not followed further (0): none', '8. Shares data with it, no call between them (0): none', 'NO ANSWER:', '9. In the same file, no tie found (0): none', '10. Not seen'];
   const at = heads.map((h) => out.indexOf(h));
   assert.ok(at.every((x, i) => x >= 0 && (!i || x > at[i - 1])), out);
   // it closes with what it never reads, how often it was right, and that an empty answer is no all-clear
@@ -2125,4 +2125,39 @@ test('a skill a capability owns says whose it is; a file that is none of these f
   const r = json(dir, 'impact', '--by-capability', 'shop/skills/report/SKILL.md');
   assert.deepEqual(r.wiring.map((w) => [w.kind, w.owners, w.ties.map((t) => t.id)]), [['a skill', ['report'], ['report']]]);
   assert.equal(json(dir, 'impact', '--by-capability', 'shop/src/print.js', 'shop/README.md').wiring, undefined);
+});
+
+test('impact by capability: shared code changed is printed apart, with its callers at file and line; above eight a count', () => {
+  // shared ground: each call, at the line it stands on, and whose the caller is
+  const fx = repo();
+  const head = fx.commit({ 'shop/src/lib/money.js': (t) => t.replace('Math.round', 'Math.floor') });
+  const r = json(fx.dir, 'impact', '--by-capability', '--diff', fx.base, head);
+  assert.deepEqual(r.sharedCode, [{ file: 'shop/src/lib/money.js', name: 'round', heldBy: [], callers: [
+    { file: 'shop/src/lib/money.js', line: 14, fn: 'total', capabilities: [] },
+    { file: 'shop/src/refund.js', line: 2, fn: null, capabilities: ['refund'] },
+  ] }]);
+  const out = run(fx.dir, 'impact', '--by-capability', '--diff', fx.base, head).out;
+  assert.match(out, /\n4\. Shared code changed, these call it \(1\)\n   shop\/src\/lib\/money\.js \(round\), shared ground\n      shop\/src\/lib\/money\.js:14 \(total\)\n      shop\/src\/refund\.js:2 \[refund\]\n5\./);
+
+  // a helper inside a long function that two capabilities hold is shared code too, though both count as changed
+  const serve = (n) => ['function build(server, api) {', '  const wrap = (f) => {', '    return api[f]();', '  };',
+    ...Array.from({ length: n }, (_, i) => `  server.tool('t${i}', () => wrap('a'));`), '}', 'module.exports = { build };', ''].join('\n');
+  const files = (n) => { const c = CAPS(); c.capabilities[0].anchors.push('shop/src/serve.js#wrap, t0'); c.capabilities[1].anchors.push('shop/src/serve.js#wrap, t1'); return { ...FILES(), [REG]: JSON.stringify(c), 'shop/src/serve.js': serve(n) }; };
+  const asked = (n) => { const s = repo(files(n)); const h = s.commit({ 'shop/src/serve.js': (t) => t.replace('api[f]()', 'api[f](1)') }); return [s, h]; };
+  const [eight, h8] = asked(8);
+  const few = run(eight.dir, 'impact', '--by-capability', '--diff', eight.base, h8).out;
+  assert.match(few, /\n   shop\/src\/serve\.js \(wrap\), held by 2 capabilities: pay, refund\n      shop\/src\/serve\.js:5 \(t0\) \[pay\]\n      shop\/src\/serve\.js:6 \(t1\) \[refund\]\n/);
+  assert.match(few, /shop\/src\/serve\.js:12 \(t7\)\n5\./);
+  const [nine, h9] = asked(9);
+  const many = run(nine.dir, 'impact', '--by-capability', '--diff', nine.base, h9).out;
+  assert.match(many, /\n   shop\/src\/serve\.js \(wrap\), held by 2 capabilities: pay, refund\n      9 callers; --all prints every one\n5\./);
+  assert.match(run(nine.dir, 'impact', '--by-capability', '--diff', nine.base, h9, '--all').out, /shop\/src\/serve\.js:13 \(t8\)\n5\./);
+  // a body on the line after its arrow is still that function's, so the caller is named as it, with whose it is
+  const wrapped = serve(1).replace("  server.tool('t0', () => wrap('a'));", "  server.tool('t0', () => wrap('a'));\n  const later = () =>\n    wrap('b');\n  server.tool('t1', () => later());");
+  const lines = repo({ ...files(1), 'shop/src/serve.js': wrapped });
+  const next = lines.commit({ 'shop/src/serve.js': (t) => t.replace('api[f]()', 'api[f](1)') });
+  assert.deepEqual(json(lines.dir, 'impact', '--by-capability', '--diff', lines.base, next).sharedCode[0].callers.map((c) => [c.line, c.fn]), [[5, 't0'], [7, 'later']]);
+  // one function of one capability is nobody's shared code
+  const own = fx.commit({ 'shop/src/report.js': (t) => t.replace('[1]', '[2]') });
+  assert.deepEqual(json(fx.dir, 'impact', '--by-capability', '--diff', head, own).sharedCode, []);
 });

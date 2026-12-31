@@ -114,7 +114,10 @@ accounts for, when that is not the folder that holds `.delivery/`.
   not, which does not say that they behave differently; a helper edited inside a long function also changes who holds a part
   of that function that calls it), what a role may run (leave for a
   command this change makes; any other change of that list is a change of the lane rule), only their tests changed, named by
-  the changed words of a shared brief, shared ground, the proving tools. Then what is **possible**, because it uses what
+  the changed words of a shared brief, shared code, the proving tools. Shared code is printed apart: each
+  changed function that no one capability owns (shared ground, or held by several), with who calls it at file and line and
+  whose that place is; above eight callers only their number, and `--all` prints every one. A caller there is a place to
+  read, not a feature that is affected. Then what is **possible**, because it uses what
   was edited: straight, or through shared ground; or because it reads data that the change writes, with the shared name.
   Then, as **no answer** and in no count, what only stands in the same file as a changed dispatcher. Then widely shared data, which too many capabilities use for
   it to tie anybody: a line for each name the change writes, and one closing line for the others that the changed

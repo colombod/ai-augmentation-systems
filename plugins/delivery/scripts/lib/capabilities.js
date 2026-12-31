@@ -387,7 +387,7 @@ function impact({ repo, head, base = null, changes, at, ambiguous = [], every = 
   const caps = new Map([...(at.base ? at.base.caps : []), ...(at.head ? at.head.caps : [])].map((c) => [c.id, c]));
   const put = (m, id, x) => { if (!m.has(id)) m.set(id, []); m.get(id).push(x); };
   const changed = new Map(); const tested = new Map(); const named = new Map(); const rests = new Map(); const shares = new Map(); const sames = new Map();
-  const r = { shared: [], sharedTests: [], proving: [], unclaimed: [], briefs: [], whole: [], none: [], outside: [], planned: [], comments: [], names: [], services: [], sharedUsers: new Set(), wide: new Set() };
+  const r = { shared: [], sharedCode: [], sharedTests: [], proving: [], unclaimed: [], briefs: [], whole: [], none: [], outside: [], planned: [], comments: [], names: [], services: [], sharedUsers: new Set(), wide: new Set() };
   const lookHead = U.reader(head); const lookBase = base ? U.reader(base) : null;
   // a page, a prompt or a data file is also used by the code that opens it by a path put together in it
   const texts = changes.filter((x) => !isCode(x.path) && ['own', 'shared'].includes(where(x.path).kind) && x.st !== 'planned').map((x) => x.path);
@@ -484,6 +484,48 @@ function impact({ repo, head, base = null, changes, at, ambiguous = [], every = 
     }
   };
 
+  // Who calls what no one capability owns (a function on shared ground, or one that several hold), each place at the line
+  // of the call, with whose that place is: the reader, not the map, says which feature is really affected. u: null for all
+  // of the file
+  const callersAt = (map, look, p, u, was) => {
+    const found = new Map(); const ids = [...caps.keys()];
+    const add = (file, line, unit, owners) => found.set(`${file}:${line}`, { file, line, fn: unit && unit.names[0] && unit.kind !== 'exports' ? unit.name : null, capabilities: ids.filter((id) => owners.includes(id)) });
+    const held = (f, unit) => (unit ? where(f).of(unit) : where(f).inText(look(f)));
+    const linesOfName = (an, name, member, from, to) => {
+      const n = name.replace(/\$/g, '\\$'); const re = new RegExp(member ? `\\.\\s*${n}(?![\\w$])` : `(?<![\\w$#.]|\\.\\s)${n}(?![\\w$])`, 'g');
+      const at = an.at[from - 1]; const l = [];
+      for (const m of an.code.slice(at, an.at[to]).matchAll(re)) l.push(N.lineAt(an, at + m.index));
+      return uniq(l);
+    };
+    const users1 = ((map === base ? usersBefore : users).get(p) || []).filter((e) => !isTest(e.from));
+    if (!u) {
+      for (const e of users1) { const an = look(e.from); const x = an && N.unitAt(an, e.line); add(e.from, e.line, x && !x.imports ? x : null, held(e.from, x && !x.imports ? x : null)); }
+    } else {
+      const member = u.kind === 'member'; const word = member ? u.name.slice(u.name.indexOf('.') + 1) : u.name;
+      // in its own file. A function the change takes away is looked for by its name in what is left
+      const an = look(p); const t = an && an.units.find((x) => x.name === u.name && !x.imports);
+      if (an) for (const line of linesOfName(an, word, member, 1, an.at.length - 1)) {
+        const x = N.unitAt(an, line);
+        if (!x || x.imports || x.kind === 'exports' || (t && ((line >= t.start && line <= t.end) || !N.callsInFile(an, x).has(t)))) continue;
+        add(p, line, x, held(p, x));
+      }
+      // in the files that use this one, under the name it is given out by
+      const out = [...was.exports].filter(([n, e]) => n !== null && ((n === u.name && e.decl) || e.raw === u.name || e.raw === `${n}: ${u.name}`)).map(([n]) => n);
+      for (const e of users1) {
+        const by = look(e.from);
+        if (member) { if (by && an) for (const x of U.callersOf(map, by, u.name, an)) for (const line of linesOfName(by, word, true, x.start, x.end)) add(e.from, line, x, held(e.from, x)); continue; }
+        for (const { unit, names, run } of U.usesOf(map, look, e.from, e, p)) {
+          if (run) { if (u.name === 'main') add(e.from, e.line, unit, held(e.from, unit)); continue; }
+          const l = names === null ? out : out.filter((n) => names.has(n));
+          if (!l.length) continue;
+          const lines = by ? uniq(l.flatMap((n) => linesOfName(by, n, false, unit ? unit.start : 1, unit ? unit.end : by.at.length - 1).concat(linesOfName(by, n, true, unit ? unit.start : 1, unit ? unit.end : by.at.length - 1)))).filter((k) => { const x = N.unitAt(by, k); return x && !x.imports; }) : [];
+          for (const line of lines.length ? lines : [e.line]) { const x = unit || (by && N.unitAt(by, line)); add(e.from, line, x, held(e.from, x)); }
+        }
+      }
+    }
+    return [...found.values()].sort((a, b) => (a.file < b.file ? -1 : a.file > b.file ? 1 : a.line - b.line));
+  };
+
   // A tool the product is proved with may be used at run time too: by code that loads or starts it, or that names it in a
   // string, as a gate that sends every test run through it does. Tests and other proving tools are left out
   const provingUsed = (p, map) => {
@@ -523,12 +565,13 @@ function impact({ repo, head, base = null, changes, at, ambiguous = [], every = 
     // whose the changed functions are. One the change adds, and the list at the base does not name, is the head's to claim
     const fresh = cu && at.head && at.base && !plan.has(p) ? new Set(cu.units.filter((u) => u.names.length && !lookBase(p).units.some((x) => x.name === u.name)).map((u) => u.name)) : new Set();
     const ownersOf = (u) => { const l = pl.of(u); if (!fresh.has(u.name)) return l; const h = at.head.place(p); return h.fns.length ? h.of(u) : l; };
-    const mine = new Map(); let ground = pl.kind === 'shared';
+    const mine = new Map(); let ground = pl.kind === 'shared'; const common = [];
     if (!cu || !cu.units.length) for (const o of pl.inText(look(p))) mine.set(o, new Set());
     else for (const u of cu.units) {
       if (u.kind === 'none' || u.imports) continue;
       const l = u.names.length ? ownersOf(u) : pl.whole;
       if (!l.length) { if (pl.ground) ground = true; else r.unclaimed.push(`${p} (${u.name})`); }
+      if (u.names.length && (l.length > 1 || (!l.length && (pl.ground || pl.kind === 'shared')))) common.push([u, uniq(l)]);
       for (const o of l) { if (!mine.has(o)) mine.set(o, new Set()); if (u.names.length) mine.get(o).add(u.name); }
     }
     // only what the file brings in, or a loose line, changed: nobody's in particular
@@ -539,6 +582,8 @@ function impact({ repo, head, base = null, changes, at, ambiguous = [], every = 
       for (const o of ownersOf(u)) { if (!mine.has(o)) mine.set(o, new Set()); mine.get(o).add(x.name); }
     }
     if (ground) r.shared.push(p);
+    for (const [u, l] of common) r.sharedCode.push({ file: p, name: u.name, heldBy: [...caps.keys()].filter((id) => l.includes(id)), callers: callersAt(map, look, p, u, cu.side.get(u) || look(p)) });
+    if (ground && !common.length) r.sharedCode.push({ file: p, name: null, heldBy: [], callers: callersAt(map, look, p, null) });
     // a function the story names in the row of the file, and whose part it is
     const says = new Map(); if (plan.has(p) && look(p)) for (const u of look(p).units) for (const n of (plan.get(p).says || []).filter((x) => u.names.includes(x))) for (const o of pl.of(u)) says.set(o, uniq([...(says.get(o) || []), n]));
     for (const [o, fns] of mine) put(changed, o, { file: p, fns: [...fns], unsure: !fns.size && mine.size > 1, says: says.get(o) || (plan.has(p) ? [...fns] : []), ...(grants ? { grants: grants.says } : {}) });
@@ -655,7 +700,7 @@ function impact({ repo, head, base = null, changes, at, ambiguous = [], every = 
     testsChanged: sorted(new Map([...tested].filter(([id]) => !direct.has(id) && !holders.has(id))), (files) => ({ files })),
     named: sorted(named, (by) => ({ by })),
     ...(wiring.length ? { wiring } : {}),
-    shared: r.shared, sharedTests: r.sharedTests,
+    shared: r.shared, sharedCode: r.sharedCode, sharedTests: r.sharedTests,
     proving: r.proving,
     restsOn: sorted(new Map([...rests].filter(([id]) => !direct.has(id))), (by) => ({ straight: by.some((x) => !x.through), by: [...by.filter((x) => !x.through), ...by.filter((x) => x.through)] })),
     sharesData: sorted(new Map([...shares].filter(([id]) => !direct.has(id) && !rests.has(id))), (by) => ({ by })),
@@ -1003,7 +1048,10 @@ function impactText(r, all) {
   }
   tier(`2. Only its tests ${only ? 'are ' : ''}${word}`, r.testsChanged, (x) => cap(x, [few(x.files, 6, all)]));
   tier('3. Named by the changed words of a shared brief, or by a changed row of what a role may run', r.named, (x) => cap(x, x.by.map((b) => `${b.file}${b.of ? ` (what a role may run, of ${b.of.join(', ')})` : ''}: ${b.words.join(', ')}`)));
-  tier(`4. Shared ground ${word}`, [...r.shared, ...r.sharedTests], (x) => `   ${x}\n`);
+  // above eight callers only their number: a list that long is not read, and --all gives it
+  const called = (x) => `   ${x.file}${x.name ? ` (${x.name})` : ''}, ${x.heldBy.length ? `held by ${x.heldBy.length} capabilities: ${few(x.heldBy, 8, all)}` : 'shared ground'}\n${!x.callers.length ? '      no caller found\n'
+    : !all && x.callers.length > 8 ? `      ${x.callers.length} callers; --all prints every one\n` : x.callers.map((c) => `      ${at(c.file, c.line, c.fn)}${c.capabilities.length ? ` [${c.capabilities.join(', ')}]` : ''}\n`).join('')}`;
+  tier(`4. Shared code ${word}, these call it`, [...r.sharedCode, ...r.sharedTests], (x) => (typeof x === 'string' ? `   ${x}\n` : called(x)));
   tier(`5. The proving tools ${word}`, r.proving, (x) => `   ${x}\n`);
   if (r.wiring) t += wiringText(r.wiring, all);
   t += plan ? 'AT MOST: it uses some part of a file above and may behave differently if that part is the one that changes. Counted by whole files, so more is named here than a change will touch\n'
