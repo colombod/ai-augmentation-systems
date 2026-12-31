@@ -103,8 +103,16 @@ function place(text, apart) {
     return rows.map((r) => p.lines[r.at]);
   });
   const eol = p.lines[p.head].endsWith('\r') ? '\r' : '';
-  const head = p.lines.slice(p.head, p.head + 2);
-  const out = p.lines.flatMap((l, i) => (p.rows.some((r) => r.at === i) ? [] : i === p.head + 1 ? [l, ...tables[0], ...(p.apart < 0 ? [eol, `## ${APART}${eol}`, eol, ...head, ...tables[1]] : [])] : i === p.apart + 1 && p.apart >= 0 ? [l, ...tables[1]] : [l]));
+  const out = p.lines.filter((l, i) => !p.rows.some((r) => r.at === i));
+  out.splice(p.head + 2, 0, ...tables[0]);
+  const title = out.findIndex((l) => l.trim() === `## ${APART}`);
+  if (p.apart >= 0) out.splice(out.findIndex((l, i) => i > title && isRule(l)) + 1, 0, ...tables[1]);
+  else {
+    // before the next heading, so that the words under the first table stay with it
+    const next = out.findIndex((l, i) => i > p.head + 1 && l.startsWith('#'));
+    const to = next < 0 ? out.length - (out[out.length - 1].trim() ? 0 : 1) : next;
+    out.splice(to, 0, ...(out[to - 1].trim() ? [eol] : []), `## ${APART}${eol}`, eol, ...p.lines.slice(p.head, p.head + 2), ...tables[1], ...(next < 0 ? [] : [eol]));
+  }
   return out.join('\n');
 }
 
@@ -228,7 +236,7 @@ function proofParts(text, known) {
 }
 
 // the text around the tables, which may say what runs
-const aroundOf = (lines) => hash(lines.filter((l, i) => l.trim() && !/^\s*\|/.test(l) && !AS_OF.test(l) && !(i === 0 && l.startsWith('# '))).join('\n').replace(/\r/g, ''));
+const aroundOf = (lines) => hash(lines.filter((l, i) => l.trim() && l.trim() !== `## ${APART}` && !/^\s*\|/.test(l) && !AS_OF.test(l) && !(i === 0 && l.startsWith('# '))).join('\n').replace(/\r/g, ''));
 // a cell's words without its emphasis
 const plain = (s) => String(s).replace(/[*_`]/g, '').trim().toLowerCase();
 // an entry is added to the Note unless the Note holds that very entry already
@@ -282,7 +290,7 @@ function movePlanned(p, byId) {
     // its Note is new beside its State, so it is asked to be read, as any Note beside a changed state
     if (get(made, p.col.note)) made.flags.read = hash(get(made, p.col.note));
     const area = plain(get(made, p.col.area || 0));
-    const like = area ? p.rows.filter((r) => plain(get(r, p.col.area)) === area).pop() : null;
+    const like = area ? p.rows.filter((r) => !r.apart && plain(get(r, p.col.area)) === area).pop() : null;
     const to = like ? like.at + 1 : p.end;
     const lines = p.lines.filter((l, i) => i !== row.at);
     lines.splice(to - (row.at < to ? 1 : 0), 0, lineOf(made));
@@ -1101,7 +1109,7 @@ function compute(root, text, beads, { team, verifyRecord, now = new Date().toISO
       }
       if (changes) writeState(row, p.col, r.state);
       put(row, p.col.proof, [r.proof, partsOf(row), r.waits].filter(Boolean).join('; '));
-      if (r.bare !== null) row.to = r.bare && ['live', 'merged'].includes(r.state);
+      if (r.bare !== null) row.to = Boolean(r.bare) && ['live', 'merged'].includes(r.state);
       const note = get(row, p.col.note);
       if (changes && state && note && !settling && !first) row.flags.read = hash(note);
     }
@@ -1149,7 +1157,7 @@ function compute(root, text, beads, { team, verifyRecord, now = new Date().toISO
   }
   if (settle && !settled && !why) why = settle !== 'text' && !inRows.has(settle) ? `no row of what the owner has names ${settle}` : `nothing waits to be settled for ${settle}`;
   const done = p.lines.join('\n');
-  return { text: first ? done : place(done, p.rows.map((r) => r.to)), named, settled, why };
+  return { text: place(done, p.rows.map((r) => r.to)), named, settled, why };
 }
 
 // ---------- the project's repository ----------
