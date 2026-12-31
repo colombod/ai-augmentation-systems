@@ -305,20 +305,55 @@ function scriptNames(text) {
   for (const [run] of text.matchAll(/[\w@./-]+/g)) { let end = 0; for (const m of run.matchAll(SCRIPT_END)) end = m.index + m[0].length; if (end) out.push(run.slice(0, end)); }
   return out;
 }
-// the capabilities whose command or skill a text names: Map(id -> [words])
-function namedIn(text, map, where) {
-  const out = new Map();
-  const add = (f, word) => { const pl = where(f); for (const o of pl.whole.length ? pl.whole : pl.owners) { if (!out.has(o)) out.set(o, []); if (!out.get(o).includes(word)) out.get(o).push(word); } };
+// the scripts and skills a text names that stand in the product: [{ word, files }]; a bare name may fit several
+function hitsIn(text, map) {
+  const out = [];
   if (!map.byBase) { map.byBase = new Map(); for (const f of map.files) { const b = path.posix.basename(f); if (!map.byBase.has(b)) map.byBase.set(b, []); map.byBase.get(b).push(f); } }
   for (const word of scriptNames(text)) {
     const tail = word.replace(/^(?:\.{0,2}\/)+/, '');
-    for (const f of map.byBase.get(path.posix.basename(tail)) || []) if ((f === tail || f.endsWith(`/${tail}`)) && !isTest(f)) add(f, tail);
+    const files = (map.byBase.get(path.posix.basename(tail)) || []).filter((f) => (f === tail || f.endsWith(`/${tail}`)) && !isTest(f));
+    if (files.length) out.push({ word: tail, files });
   }
   for (const root of map.pluginRoots) {
     let plugin; try { plugin = JSON.parse(map.texts[path.posix.join(root, '.claude-plugin/plugin.json')]).name; } catch (err) { continue; }
-    for (const m of text.matchAll(/\/([\w-]+):([\w-]+)/g)) if (m[1] === plugin) { const f = path.posix.join(root, 'skills', m[2], 'SKILL.md'); if (map.byBase.has('SKILL.md') && map.byBase.get('SKILL.md').includes(f)) add(f, m[0]); }
+    for (const m of text.matchAll(/\/([\w-]+):([\w-]+)/g)) if (m[1] === plugin) { const f = path.posix.join(root, 'skills', m[2], 'SKILL.md'); if ((map.byBase.get('SKILL.md') || []).includes(f)) out.push({ word: m[0], files: [f] }); }
   }
   return out;
+}
+const ownersIn = (pl) => (pl.whole.length ? pl.whole : pl.owners);
+// the capabilities whose command or skill a text names: Map(id -> [words])
+function namedIn(text, map, where) {
+  const out = new Map();
+  for (const { word, files } of hitsIn(text, map)) for (const f of files) for (const o of ownersIn(where(f))) { if (!out.has(o)) out.set(o, []); if (!out.get(o).includes(word)) out.get(o).push(word); }
+  return out;
+}
+
+// What drives a product and is no code: it calls nothing, so its tie to a capability is a script or skill it names
+const DRIVERS = [[/(^|\/)roles\/[^/]+\.md$/, 'a role file'], [/(^|\/)agents\/[^/]+\.md$/, 'an agent'], [/(^|\/)skills\/(?:[^/]+\/)*SKILL\.md$/, 'a skill'], [/(^|\/)(?:hooks\/[^/]+|\.claude\/settings(?:\.local)?)\.json$/, 'hook wiring']];
+const driverKind = (p) => (DRIVERS.find(([re]) => re.test(p)) || [])[1];
+// ties: Map(id -> [{ line, names, text }]); unowned: named files no capability claims; several: a name that fits more
+// than one file, which ties nobody rather than guessing
+function wiredBy(file, map, where) {
+  const ties = new Map(); const unowned = []; const several = []; const seen = new Set();
+  const under = map.pluginRoots.filter((r) => r === '.' || file.startsWith(`${r}/`)).sort((a, b) => b.length - a.length)[0];
+  map.texts[file].split('\n').forEach((raw, i) => {
+    const text = raw.trim(); const line = i + 1;
+    for (const { word, files } of hitsIn(raw, map)) {
+      // the file's own plugin first
+      const near = under && under !== '.' ? files.filter((f) => f.startsWith(`${under}/`)) : [];
+      const fit = near.length ? near : files;
+      if (fit.length > 1) { several.push({ line, names: word, files: fit, text }); continue; }
+      const [to] = fit; const key = `${line}\0${to}`;
+      if (to === file || seen.has(key)) continue;
+      seen.add(key);
+      // whoever holds only functions of it is told too, and said so: the text names the file, not the function
+      const { owners, whole } = where(to);
+      for (const o of owners) { if (!ties.has(o)) ties.set(o, []); ties.get(o).push({ line, names: to, word, text, ...(whole.includes(o) ? {} : { part: true }) }); }
+      if (!owners.length) unowned.push({ line, names: to, word, text });
+    }
+  });
+  for (const l of ties.values()) l.sort((a, b) => Boolean(a.part) - Boolean(b.part) || a.line - b.line);
+  return { ties, unowned, several };
 }
 
 // the two kinds of tie that are known to be missed, said with every answer about a change
@@ -595,6 +630,12 @@ function impact({ repo, head, base = null, changes, at, ambiguous = [], every = 
   const one = (id, x) => ({ id, name: caps.get(id).name, ...x });
   const order = [...caps.keys()];
   const sorted = (m, f) => [...m].sort((a, b) => order.indexOf(a[0]) - order.indexOf(b[0])).map(([id, v]) => one(id, f(v)));
+  const wiring = changes.flatMap(({ st: s, path: p }) => {
+    const kind = driverKind(p); const map = s === 'D' ? base : head;
+    if (!kind || map.texts[p] === undefined || where(p).kind === 'outside') return [];
+    const w = wiredBy(p, map, where);
+    return [{ file: p, kind, owners: where(p).owners, ties: sorted(w.ties, (by) => ({ by })), unowned: w.unowned, several: w.several }];
+  });
   const direct = new Set(changed.keys());
   // data too widely used to tie anybody: what the change writes, and apart from it what else a capability it touches uses
   const wide = ties.widely((x) => r.wide.has(x.name) || x.capabilities.some((id) => direct.has(id)))
@@ -613,6 +654,7 @@ function impact({ repo, head, base = null, changes, at, ambiguous = [], every = 
     ...(plan.size ? { mayBeChanged: those(false).map((x) => ({ ...x, saidBy: { ...x.saidBy, id: ids.includes(x.id) } })) } : {}),
     testsChanged: sorted(new Map([...tested].filter(([id]) => !direct.has(id) && !holders.has(id))), (files) => ({ files })),
     named: sorted(named, (by) => ({ by })),
+    ...(wiring.length ? { wiring } : {}),
     shared: r.shared, sharedTests: r.sharedTests,
     proving: r.proving,
     restsOn: sorted(new Map([...rests].filter(([id]) => !direct.has(id))), (by) => ({ straight: by.some((x) => !x.through), by: [...by.filter((x) => !x.through), ...by.filter((x) => x.through)] })),
@@ -962,6 +1004,7 @@ function impactText(r, all) {
   tier('3. Named by the changed words of a shared brief, or by a changed row of what a role may run', r.named, (x) => cap(x, x.by.map((b) => `${b.file}${b.of ? ` (what a role may run, of ${b.of.join(', ')})` : ''}: ${b.words.join(', ')}`)));
   tier(`4. Shared ground ${word}`, [...r.shared, ...r.sharedTests], (x) => `   ${x}\n`);
   tier(`5. The proving tools ${word}`, r.proving, (x) => `   ${x}\n`);
+  if (r.wiring) t += wiringText(r.wiring, all);
   t += plan ? 'AT MOST: it uses some part of a file above and may behave differently if that part is the one that changes. Counted by whole files, so more is named here than a change will touch\n'
     : 'POSSIBLE: not edited, but it uses what changed and may behave differently; read each\n';
   tier('6. Uses it, one step', r.restsOn.filter((x) => x.straight), (x) => cap(x, cut(x.by.map(tie), 3)));
@@ -1021,6 +1064,28 @@ function gateLines(args, { cwd, env } = {}) {
     `Map: shared code ${plan ? 'named' : 'changed'} (${shared.length}): ${shared.length ? few(shared, 8) : 'none'}`,
     ...(planned.length ? [`Map: not in the commit yet, so not in this answer: ${few(planned, 8)}`] : []),
   ];
+}
+
+// the line's words about the name, where the line is a paragraph
+function around(text, word) {
+  if (text.length <= 160) return text;
+  const from = Math.max(0, text.indexOf(word) - 70);
+  return `${from ? '...' : ''}${text.slice(from, from + 150)}${from + 150 < text.length ? '...' : ''}`;
+}
+function wiringText(l, all) {
+  let t = `Role, skill, agent and hook files asked about (${l.length}): the capabilities whose scripts each names, by the words of its text; a name is no proof that it runs it\n`;
+  for (const w of l) {
+    t += `   ${w.file}, ${w.kind}: ${w.owners.length ? `owned by ${w.owners.join(', ')}` : 'no capability owns it'}\n`;
+    if (!w.ties.length && !w.unowned.length && !w.several.length) t += '      it names no script of this product\n';
+    for (const x of w.ties) {
+      t += `      ${x.id}: ${x.name}\n`;
+      for (const b of all ? x.by : x.by.slice(0, 1)) t += `         line ${b.line} names ${b.names}${b.part ? ', of which it owns only some functions' : ''}: ${around(b.text, b.word)}\n`;
+      if (!all && x.by.length > 1) t += `         and ${x.by.length - 1} more (--all)\n`;
+    }
+    if (w.unowned.length) t += `      names no capability owns: ${few(uniq(w.unowned.map((u) => `${u.names} (line ${u.line})`)), 8, all)}\n`;
+    if (w.several.length) t += `      names that fit several files, so ties nobody: ${few(uniq(w.several.map((u) => `${u.names} (line ${u.line})`)), 8, all)}\n`;
+  }
+  return t;
 }
 
 function relationsText(r, h, all) {
