@@ -136,7 +136,7 @@ test('ready.js prints what the story may change and the shared code, not who may
   const g = (...x) => execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', ...x], { cwd: root, stdio: 'ignore' });
   const put = (p, body) => { fs.mkdirSync(path.dirname(path.join(root, p)), { recursive: true }); fs.writeFileSync(path.join(root, p), body); };
   put('src/pay.js', 'module.exports = () => 1;\n');
-  put('src/shop.js', "require('./pay.js')();\n");
+  put('src/shop.js', 'require("./pay.js")();\n');
   put('src/util.js', '');
   g('init', '-q', '-b', 'main'); g('add', '-A'); g('commit', '-qm', 'x');
   for (const r of await ask()) {
