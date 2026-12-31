@@ -880,6 +880,8 @@ function surveyText(s, h, all) {
     if (all) for (const [k, l] of [['files', c.files], ['tests', c.tests], ['not listed', c.otherTests]]) if (l.length) t += `      ${k}: ${l.join(', ')}\n`;
   }
   const part = (title, l, f = (x) => x) => { t += `${title} (${l.length})${l.length ? ':' : ''}\n${l.map((x) => `  ${f(x)}\n`).join('')}`; };
+  // the count is of the names, also where only the first of them are printed
+  const brief = (title, l) => { t += `${title} (${l.length}):\n  ${all ? l.join('\n  ') : few(l, 8, all)}\n`; };
   part('Files nobody claims', s.unclaimed);
   part('Patterns that match nothing', s.dead, (d) => `${d.who}: ${d.pattern}`);
   part('Listed tests that use none of their capability\'s files', s.capabilities.flatMap((c) => c.idleTests.map((x) => `${c.id}: ${x}`)));
@@ -888,9 +890,9 @@ function surveyText(s, h, all) {
   if (s.code) {
     part('Wrong in the list of code no entry names', s.code.wrong);
     t += `Code no entry names, listed: ${s.code.listed} (the list only shrinks)\n`;
-    if (s.code.nowhere.length) part('Runs nowhere: neither claimed nor lost', all ? s.code.nowhere : [few(s.code.nowhere, 8, all)]);
+    if (s.code.nowhere.length) brief('Runs nowhere: neither claimed nor lost', s.code.nowhere);
   }
-  if (s.calledWhole && s.calledWhole.length) part('Claimed whole by one entry and called by another (fails nothing)', all ? s.calledWhole : [few(s.calledWhole, 8, all)]);
+  if (s.calledWhole && s.calledWhole.length) brief('Claimed whole by one entry and called by another (fails nothing)', s.calledWhole);
   if (s.notCompared) t += `The list was not compared with an earlier one: ${s.notCompared}\n`;
   // told, not failed: a row may be planned, or its code may be in another repository
   if (s.rowsWithoutEntry) part('Rows of the page with no entry in the list', s.rowsWithoutEntry, (x) => `line ${x.line}: ${x.feature} (${x.items.length ? `items: ${x.items.join(', ')}` : 'no item: tie it with cap=<id> in the row\'s comment'})`);
