@@ -1215,8 +1215,12 @@ State, Since, Proof, Note and PRD; a row is one thing the customer can do, and a
 items: `<!-- items: a, b -->`. Entries after the items (`<!-- items: a, b; key=value -->`) are kept as written; `cap`
 names the row's capability in the list beside the page (The map by capability). (`.delivery/feature-map.md` is the **Code map**, made from the code at each merge.)
 
-- **State** comes from the marks on the row's own items; cut items do not count. **checked**: at least one is deployed
-  and every deployed one is verified; **live**: one of the deployed is not verified; **merged**: none is deployed. Where
+- **State** comes from the marks on the row's own items; cut items do not count. **checked**: at least one is deployed,
+  every deployed one is verified, and every criterion counted passed by a look at the installed product; **tests only**:
+  the same, but one or more criteria passed only in a test run, and Proof says how many; **live**: one of the deployed
+  is not verified, or nothing tells that a pass looked at the product; **merged**: none is deployed. A live or merged
+  row with no pass at all stands in a table of its own, `## Built, and nobody has checked it`, which the tool makes
+  after the first table. A row that is one part of an ask ends its Proof with "N of the M parts you asked for work". Where
   an item was merged after its own deploy, or not deployed beside a deployed one, Proof ends with "a change waits to be
   installed". A row with an item that has no mark can come down, never go up; a row whose items are all cut says "cut".
   A row "before the team" and a row that names no item are not changed. Where the rows that would give a count are on

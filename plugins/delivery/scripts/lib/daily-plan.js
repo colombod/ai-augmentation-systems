@@ -627,7 +627,7 @@ function asksText(f, { asks: before, odd, none }, ASKS) {
 }
 
 // ---- what is new on the page of what the product does (lib/owner-map.js), in the page's words ----
-const RUNS = ['live', 'checked'];
+const RUNS = ['live', 'tests only', 'checked'];
 const BUILT = ['merged', ...RUNS];
 const NAMED = 2;
 // a row of `page` in one of these states holding one of these items

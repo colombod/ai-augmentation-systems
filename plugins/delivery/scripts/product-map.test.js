@@ -101,6 +101,8 @@ test('product map: a row follows its item from merged to live to checked', () =>
   assert.equal(deployed.code, 0, deployed.out);
   assert.deepEqual(shows(w), { state: 'live', since: '2026-10-13', proof: `ex-a, 0 of ${total} criteria`, note: '' });
   for (let n = 1; n <= total; n++) assert.equal(addPass(w, `2026-10-1${4 + (n === total ? 1 : 0)}T09:00:00Z`, criteriaOf(w)[n - 1].n).code, 0);
+  seen(w, 'ex-a', '2026-10-15');
+  run(w, { now: '2026-10-15T09:00:00Z' });
   assert.deepEqual(shows(w), { state: 'checked', since: '2026-10-15', proof: `ex-a, ${total} of ${total} criteria`, note: '' });
   assert.match(onMain(w), /^# What the shop does\n\nTrue as of 2026-10-15\. <!-- product-map -->\n/);
   // the folder follows what was written, and nothing is left behind in it
@@ -113,7 +115,8 @@ test('product map: a row goes back, and a later release takes no check away', ()
   const rows = [row('One', 'planned', '', '', 'ex-a'), row('Two', 'planned', '', '', 'ex-a, ex-b'), row('Three', 'planned', '', '', 'ex-a')];
   const w = world({ rows, beads: [item('ex-a', 'merged', 'deployed', 'verified'), item('ex-b', 'merged', 'deployed'), item('ex-z', 'merged')] });
   // a verified label whose rows are on another host stands on the recorded head
-  set(w, 'ex-a', { ...mergedAt('2026-10-10T08:00:00Z'), ...deployedAt('2026-10-11T08:00:00Z'), evidence_head: { seq: 1, hash: 'x' } });
+  set(w, 'ex-a', { ...mergedAt('2026-10-10T08:00:00Z'), ...deployedAt('2026-10-11T08:00:00Z') });
+  seen(w);
   set(w, 'ex-b', deployedAt('2026-10-12T08:00:00Z'));
   assert.equal(run(w).ok, true);
   assert.equal(shows(w, 'One').state, 'checked');
@@ -139,11 +142,13 @@ test('product map: a row goes back, and a later release takes no check away', ()
   run(w);
   assert.deepEqual([shows(w, 'One').state, /waits/.test(shows(w, 'One').proof)], ['live', false]);
   set(w, 'ex-a', {}, 'verified');
+  seen(w, 'ex-a', '2026-10-19');
   run(w);
   assert.equal(shows(w, 'One').state, 'checked');
   // a second item merged only, beside a verified one
   set(w, 'ex-b', {}, 'verified');
-  set(w, 'ex-b', { merged_sha: RELEASE.lacks, evidence_head: { seq: 1, hash: 'y' } });
+  seen(w, 'ex-b');
+  set(w, 'ex-b', { merged_sha: RELEASE.lacks });
   w.mem.beads.get('ex-b').metadata.deployed_sha = undefined;
   w.mem.beads.get('ex-b').labels = w.mem.beads.get('ex-b').labels.filter((l) => !['state-deployed', 'state-verified'].includes(l));
   run(w);
@@ -206,6 +211,8 @@ test('product map: every word outside its own cells stands: an entry after the i
   assert.equal(evidence(w, '2026-10-13T09:00:00Z', 'state', 'ex-a', 'deployed', '--sha', 'abcdef1').code, 0);
   kept('live');
   for (let n = 1; n <= total; n++) assert.equal(addPass(w, '2026-10-14T09:00:00Z', criteriaOf(w)[n - 1].n).code, 0);
+  seen(w, 'ex-a', '2026-10-15');
+  run(w);
   kept('checked');
 });
 
@@ -216,10 +223,10 @@ test('product map: every word outside its own cells stands', () => {
   const first = onMain(w);
   // moved once, with a line in its place
   assert.match(onMain(w, OLD), /^This page moved to `\.delivery\/product-map\.md`\.\n$/);
-  assert.deepEqual(states(first), states(HAND), 'the first run changes no state');
+  assert.deepEqual(states(first).sort(), states(HAND).sort(), 'the first run changes no state');
   // no word of the Product Manager is lost; the counts are the tool's own
   assert.deepEqual(lost(HAND, first).filter((x) => !['3', 'of'].includes(x)), []);
-  assert.equal(around(first), around(HAND));
+  assert.equal(around(first.replace('## Built, and nobody has checked it\n', '')), around(HAND));
   assert.equal(cells(first, 'No tool is booked out twice')[6], 'tried at the counter on a busy morning');
   assert.equal(cells(first, 'A label may read `saw \\| large`')[6], 'using a box of dummy tags; one tag had faded');
   assert.equal(cells(first, 'A borrower signs with one tap')[6], 'PR 12; the counter tablet lacks it so far');
@@ -293,7 +300,8 @@ test('product map: what needs the Product Manager is named, never changed', () =
   c = look();
   assert.deepEqual([c.code, c.out], [0, 'product map: nothing needs the Product Manager.']);
   // ex-d's note now stands beside a state that changes again: named, and settled by the item
-  set(w, 'ex-d', { evidence_head: { seq: 1, hash: 'z' } }, 'verified');
+  set(w, 'ex-d', {}, 'verified');
+  seen(w, 'ex-d', '2026-10-13');
   run(w);
   assert.match(look().out, /An overdue drill shows in red.*Note/);
   pm('settle', 'ex-d');
@@ -420,7 +428,7 @@ test('product map: a row comes down at once, whatever mark another item lacks', 
   const beads = () => [item('ex-a', 'merged', 'deployed', 'verified'), item('ex-q')];
   const w = one(['Both', 'checked', '', '', 'ex-a, ex-q'], beads());
   marked(w, 'ex-a', 'deployed');
-  set(w, 'ex-a', { evidence_head: { seq: 1, hash: 'x' } });
+  seen(w);
   // labelled merged, with no record: no mark
   set(w, 'ex-q', {}, 'merged');
   run(w);
@@ -484,7 +492,8 @@ test('product map: settle before the first apply settles, or says why not', () =
   const r = command(nothing, 'settle', 'ex-c');
   assert.deepEqual([r.code, /nothing waits to be settled for ex-c/.test(r.out), onMain(nothing)], [1, true, null]);
   const gap = one(['Both', 'checked', '', '', 'ex-a, ex-q'], [item('ex-a', 'merged', 'deployed', 'verified'), item('ex-q')]);
-  set(gap, 'ex-a', { evidence_head: { seq: 1, hash: 'x' } });
+  set(gap, 'ex-a', deployedAt('2026-10-11T08:00:00Z'));
+  seen(gap);
   assert.match(command(gap, 'settle', 'ex-a').out, /no mark on ex-q/);
 });
 
@@ -506,7 +515,8 @@ test('product map: a listed row is left alone, and let go once page and records 
   set(w, 'ex-d', deployedAt('2026-10-12T08:00:00Z'));
   run(w);
   assert.equal(line(), before);
-  set(w, 'ex-d', { evidence_head: { seq: 1, hash: 'd' } }, 'verified');
+  set(w, 'ex-d', {}, 'verified');
+  seen(w, 'ex-d', '2026-10-13');
   run(w);
   assert.doesNotMatch(line(), /differs/);
   assert.doesNotMatch(command(w, 'check').out, /overdue drill.*page says/);
@@ -555,6 +565,7 @@ test('product map: a cut and a waiver that change the verified mark change the p
   const w = world();
   marked(w, 'ex-a', 'merged', 'deployed');
   for (const c of criteriaOf(w)) addPass(w, '2026-10-14T09:00:00Z', c.n);
+  seen(w);
   run(w);
   assert.equal(shows(w).state, 'checked');
   const cut = E.main(['cut', 'ex-a', '--record', 'dec-delivery-lead-000001', '--reason', 'dropped'], { cwd: w.root, env: process.env, bd: w.bd, who: who(w), now: NOW, verifyRecord: owners });
@@ -571,7 +582,7 @@ test('product map: a cut and a waiver that change the verified mark change the p
   say('2026-10-11T08:00:00Z', 'state', 'ex-a', 'deployed', '--sha', 'abcdef1');
   assert.equal(shows(v).state, 'live');
   for (const c of criteriaOf(v)) say('2026-10-12T08:00:00Z', 'waive', 'ex-a', '--criterion', String(c.n), '--record', 'dec-delivery-lead-000002', '--risk', 'small');
-  assert.equal(shows(v).state, 'checked');
+  assert.deepEqual([shows(v).state, /waived/.test(shows(v).proof)], ['live', true]);
 });
 
 test('product map: a page not pushed is not written over, and where nothing is published nothing is written', () => {
@@ -654,7 +665,8 @@ test('product map: words added by hand in a State cell are kept', () => {
   marked(w, 'ex-a', 'merged', 'deployed');
   run(w);
   assert.equal(shows(w, 'Lend').state, 'live, rye only', 'the cell stands while its state does');
-  set(w, 'ex-a', { evidence_head: { seq: 1, hash: 'x' } }, 'verified');
+  set(w, 'ex-a', {}, 'verified');
+  seen(w);
   run(w);
   assert.deepEqual([shows(w, 'Lend').state, shows(w, 'Lend').note], ['checked', 'rye only']);
   // settled by the Product Manager, a listed row keeps them too
@@ -721,7 +733,7 @@ const tableRows = (text, title) => {
   for (let i = at + 1; i < lines.length && lines[i].trim(); i++) out.push(lines[i]);
   return out;
 };
-const have = (w) => tableRows(onMain(w));
+const have = (w) => [...tableRows(onMain(w)), ...(onMain(w).includes('## Built, and') ? tableRows(onMain(w), '## Built, and nobody has checked it') : [])];
 const next = (w) => tableRows(onMain(w), '## What is planned');
 
 test('product map: a planned row moves once, with every word', () => {
@@ -799,7 +811,7 @@ test('product map: a row\'s cap mark, with items or without, is left as written'
   assert.equal(run(w).ok, true);
   assert.match(onMain(w), /<!-- items: ex-a; cap=import; m=\w+ -->/);
   for (const line of marked.slice(1)) assert.ok(onMain(w).split('\n').includes(line), line);
-  assert.deepEqual(M.rowsOf(onMain(w)).map((r) => [r.feature, r.items, r.caps]), [['Import a collection', ['ex-a'], ['import']], ['Lend a title', [], ['lend', 'share']], ['List the shelves', [], ['list']]]);
+  assert.deepEqual(M.rowsOf(onMain(w)).map((r) => [r.feature, r.items, r.caps]), [['Lend a title', [], ['lend', 'share']], ['List the shelves', [], ['list']], ['Import a collection', ['ex-a'], ['import']]]);
 });
 
 // ---------- what was asked and does not work yet ----------
@@ -820,9 +832,15 @@ function pass(w, id, n, { day = '2026-10-15', command = `shop show ${id}`, by = 
   const file = path.join(w.root, '.delivery', 'evidence', rel);
   fs.mkdirSync(path.dirname(file), { recursive: true });
   if (capture) fs.writeFileSync(file, `${command ? `$ ${command}\n` : ''}seen\n`);
-  const c = G.storyFromBead(b).criteria[n - 1];
+  const c = (G.storyFromBead(b) || { criteria: criteriaOf(w) }).criteria[n - 1];
   const full = G.appendEvidence(w.root, id, { type, criterion: n, criterion_hash: G.criterionHash(c), result: 'pass', sha, by, actor: `dev@pc/${by}`, at: `${day}T08:00:00Z`, arm: 'main', via: 'reality-check', tuple: { app: 'the shop command: shop show' }, ...(capture ? { capture: { path: rel } } : {}), ...more });
   b.metadata.evidence_head = full.head;
+}
+const CHAT = { host: 'chatgpt.com', app: 'ChatGPT web', mode: 'plain chat', install_artifact: 'connector from the shipped plugin' };
+function seen(w, id = 'ex-a', day = '2026-10-11') {
+  const b = w.mem.beads.get(id);
+  if (!b.metadata.story_file && !G.storyFromBead(b)) b.metadata.criteria = [`a customer sees ${id}`];
+  (G.storyFromBead(b) || { criteria: criteriaOf(w) }).criteria.forEach((c, i) => pass(w, id, i + 1, { day, sha: b.metadata.deployed_sha, command: 'curl -s https://chatgpt.com/c/1', more: { surface: b.metadata.surface, tuple: CHAT } }));
 }
 // live, with one criterion that passed on what is installed, looked at in the product
 const live = (w, id, day = '2026-10-15', criteria = [`a customer sees ${id}`]) => set(w, id, { ...mergedAt(`${day}T06:00:00Z`), ...deployedAt(`${day}T07:00:00Z`), criteria }, 'merged', 'deployed');
@@ -2204,4 +2222,25 @@ test('product map: an ask that stands under what is planned too is named until i
   assert.doesNotMatch(c, /it stands under what is planned too/);
   // which is no way out for an ask
   assert.match(c, /ex-b Item ex-b: its row was taken out/);
+});
+
+test('product map: checked only for what was looked at, and a test run is counted', () => {
+  const beads = ['ex-l', 'ex-t'].map((id) => bare(id));
+  const w = asksWorld([], beads, row('Looked', 'planned', '', '', 'ex-l'), row('Tested', 'planned', '', '', 'ex-t'));
+  verify(w, 'ex-l'); live(w, 'ex-t'); pass(w, 'ex-t', 1, { command: 'npm test' }); set(w, 'ex-t', {}, 'verified');
+  run(w);
+  assert.deepEqual([shows(w, 'Looked').state, shows(w, 'Looked').proof], ['checked', 'ex-l, 1 of 1 criteria']);
+  assert.deepEqual([shows(w, 'Tested').state, shows(w, 'Tested').proof], ['tests only', 'ex-t, 1 of 1 criteria, 1 by tests only']);
+});
+
+test('product map: what is built with no pass stands apart until it has one', () => {
+  const w = one(['Lend', 'planned', '', '', 'ex-a']);
+  marked(w, 'ex-a', 'merged', 'deployed');
+  run(w);
+  const under = () => onMain(w).split('## Built, and nobody has checked it')[1].split('## Later')[0];
+  assert.match(under(), /\| Lend \| live \|/);
+  assert.equal(run(w).changed, undefined);
+  set(w, 'ex-a', {}, 'verified'); seen(w); run(w);
+  assert.doesNotMatch(under(), /Lend/);
+  assert.equal(shows(w, 'Lend').state, 'checked');
 });
