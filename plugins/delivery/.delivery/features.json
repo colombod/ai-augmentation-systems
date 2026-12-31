@@ -320,7 +320,8 @@
         "plugins/delivery/scripts/lib/index-turn.js",
         "plugins/delivery/scripts/merge-gate.js#defaultPlanSync, defaultPlanDrift",
         "plugins/delivery/scripts/materialise.js#registerRows, surfaceIds, planChecks, writeDenylist",
-        "plugins/delivery/scripts/lib/plan-sync.js#featureMap, featureMapMd, productSource"
+        "plugins/delivery/scripts/lib/plan-sync.js#featureMap, featureMapMd, productSource",
+        "plugins/delivery/scripts/lib/plan-sync.js#apply"
       ],
       "tests": [
         "plugins/delivery/scripts/materialise.test.js",
@@ -510,7 +511,8 @@
         "plugins/delivery/scripts/lib/impact-decisions.js#widened",
         "plugins/delivery/scripts/lib/before-check.js#mergeHold, markHeld, isRevert",
         "plugins/delivery/scripts/lib/feature-checks.js#required, affectedAt",
-        "plugins/delivery/hooks/scripts/lane.js#GH_API_*, apiPath, decodeEscapes"
+        "plugins/delivery/hooks/scripts/lane.js#GH_API_*, apiPath, decodeEscapes",
+        "plugins/delivery/scripts/merge-gate.js#defaultPlanSync"
       ],
       "tests": [
         "plugins/delivery/scripts/merge-gate.test.js",
@@ -533,7 +535,8 @@
         "plugins/delivery/scripts/lib/gates.js#readEvidenceChecked, headProblem, appendEvidence, authorsOf, shaMatch, rowProblem, waiversOf, doneCheck, recordedOn, provenAt, closedWith, roleOfActor, unrecorded, RECORDED",
         "plugins/delivery/scripts/lib/handoff.js#doneWhy, done",
         "plugins/delivery/hooks/scripts/bd-guard.js#parseBd, TWO_WORD, BOOLEAN_FLAGS",
-        "plugins/delivery/hooks/scripts/bd-guard.js#CLOSING, CLOSES, statusOf"
+        "plugins/delivery/hooks/scripts/bd-guard.js#CLOSING, CLOSES, statusOf",
+        "plugins/delivery/scripts/evidence.js#main"
       ],
       "tests": [
         "plugins/delivery/scripts/evidence.test.js",
@@ -655,7 +658,7 @@
         "plugins/delivery/scripts/product-map.js",
         "plugins/delivery/scripts/lib/owner-map.js",
         "plugins/delivery/scripts/lib/how-checked.js",
-        "plugins/delivery/scripts/evidence.js#main:mapped",
+        "plugins/delivery/scripts/evidence.js#main",
         "plugins/delivery/scripts/lib/plan-sync.js#apply",
         "plugins/delivery/scripts/merge-gate.js#defaultPlanSync"
       ],
