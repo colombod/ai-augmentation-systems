@@ -184,6 +184,20 @@ function unownedCheck(map, cmp, base) {
   return { listed: cmp.unowned.length, nowhere: cmp.nowhere, wrong };
 }
 
+// Files one capability claims whole whose code another capability's code calls: the claim hides that they share them
+function calledWhole(map, cmp) {
+  const by = new Map();
+  for (const t of relations(map, cmp).ties) {
+    for (const b of t.by) {
+      const whole = cmp.place(b.to).whole;
+      if (b.kind === 'mention' || !whole.includes(t.on) || whole.includes(t.id)) continue;
+      if (!by.has(b.to)) by.set(b.to, new Set());
+      by.get(b.to).add(t.id);
+    }
+  }
+  return [...by].map(([file, ids]) => `${file} (${cmp.place(file).whole.join(', ')}; called by ${[...ids].sort().join(', ')})`).sort();
+}
+
 function survey(map, cmp) {
   const own = new Map(cmp.caps.map((c) => [c.id, { files: [], tests: [] }]));
   const unclaimed = []; const several = []; const counts = {};
@@ -785,6 +799,8 @@ function main(o, repo, write, { storyPaths, readText, cwd = process.cwd(), env =
       if (o.since) { try { const r = readRegister(load(o.since)); if (!r.missing) since = compile(r); } catch (err) { s.notCompared = err.message; } }
       const code = outside ? null : unownedCheck(head, h, since);
       if (code) s.code = code;
+      // said with the check of such a list, and fails nothing
+      if (code && o.check) s.calledWhole = calledWhole(head, h);
       const bad = s.unclaimed.length + s.dead.length + s.problems.length + (code ? code.wrong.length : 0) > 0;
       write(say({ register: h.where, ...field, ...s, ok: !bad }) || surveyText(s, h, o.all));
       return o.check && bad ? 1 : 0;
@@ -874,6 +890,7 @@ function surveyText(s, h, all) {
     t += `Code no entry names, listed: ${s.code.listed} (the list only shrinks)\n`;
     if (s.code.nowhere.length) part('Runs nowhere: neither claimed nor lost', all ? s.code.nowhere : [few(s.code.nowhere, 8, all)]);
   }
+  if (s.calledWhole && s.calledWhole.length) part('Claimed whole by one entry and called by another (fails nothing)', all ? s.calledWhole : [few(s.calledWhole, 8, all)]);
   if (s.notCompared) t += `The list was not compared with an earlier one: ${s.notCompared}\n`;
   // told, not failed: a row may be planned, or its code may be in another repository
   if (s.rowsWithoutEntry) part('Rows of the page with no entry in the list', s.rowsWithoutEntry, (x) => `line ${x.line}: ${x.feature} (${x.items.length ? `items: ${x.items.join(', ')}` : 'no item: tie it with cap=<id> in the row\'s comment'})`);

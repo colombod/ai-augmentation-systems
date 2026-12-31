@@ -1990,6 +1990,8 @@ test('code no entry names: a new function of shared ground or a hand-written fil
   const fx = repo({ ...FILES(), [REG]: list(), 'shop/src/util.js': util, 'shop/roles/clerk.md': '# Clerk\n' });
   const check = (...a) => run(fx.dir, 'capabilities', '--check', ...a);
   assert.equal(check().code, 0, check().out);
+  // told with it, and fails nothing: a file that is one entry's own while another's code calls it
+  assert.match(check().out, /called by another \(fails nothing\) \(\d+\):[^]*shop\/src\/pay\/pay\.js \(pay; called by report/);
   assert.match(check().out, /Code no entry names, listed: 6 \(the list only shrinks\)/);
 
   fx.commit({ 'shop/src/util.js': `${util}function fresh() {}\n`, 'shop/roles/new.md': '# New\n' });

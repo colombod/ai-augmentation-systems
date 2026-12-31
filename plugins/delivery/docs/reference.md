@@ -976,7 +976,8 @@ is one knot, every change then reaches the same features. The map by capability 
   `unowned` nor `runs_nowhere` lists, and on an entry of them that is claimed or gone by now. With `--since <commit>` it
   also fails when the list grew since that commit (a function moved to another file keeps its place) or was taken out;
   where the commit is not there, as in a shallow copy, that is said and not held. Values, imports and statements are not
-  listed. A list without the key is not asked.
+  listed. A list without the key is not asked. With the check of such a list it also prints, and fails nothing on, each
+  file one capability claims whole whose code another capability's code calls.
 - **The list beside the page**, for a product whose repository may not carry the plan's words: the project repository's
   `.delivery/capabilities.json`, next to `.delivery/product-map.md`. It holds no name. An entry has an `id`, `anchors`,
   `tests` and, to tie it to the page, `items`; the other keys are those of the table, and paths are from the product
