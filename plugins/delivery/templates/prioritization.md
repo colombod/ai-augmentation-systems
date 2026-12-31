@@ -8,6 +8,8 @@ IDs a later phase reads. Over the cap? Say so in the document, and why.
 
 # Prioritisation and MVP staging
 
+> **Rests on:** `.delivery/initiatives/<initiative>/prd.md`.
+
 > Written by /delivery:prd (MVP staging, step 6). Owned by Product Owner, with Program Manager and User Researcher.
 > Value pass — effort figures here are pre-architecture estimates and get reconciled
 > against real cost in `roadmap.md`.

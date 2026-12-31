@@ -17,6 +17,8 @@ against, rather than paraphrasing. IDs are never reused, even if a row is remove
 
 # Design system
 
+> **Rests on:** `.delivery/initiatives/<initiative>/brief.md` and `.delivery/personas/README.md` (name only those that exist).
+
 > Written by /delivery:design. Owned by Design Lead.
 > **Seed from originator:** <verbatim>
 > Everything below is marked **seeded** (given) or **inferred** (extrapolated).

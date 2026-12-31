@@ -58,7 +58,8 @@ Be scrupulous about the boundary between **seeded** and **inferred**. If the ori
 
 ## Write
 
-Write to `.delivery/initiatives/<initiative>/design-system.md` using `${CLAUDE_PLUGIN_ROOT}/templates/design-system.md`.
+Write to `.delivery/initiatives/<initiative>/design-system.md` using `${CLAUDE_PLUGIN_ROOT}/templates/design-system.md`,
+with a line `> **Rests on:**` naming, by path, the `brief.md` and the personas index it was designed from.
 
 ## Exit criteria
 

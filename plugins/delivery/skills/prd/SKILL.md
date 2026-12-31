@@ -141,13 +141,15 @@ on it is removed on the next run, without anyone having to remember to clear it 
 
 **6.6 Have the critic attack the MVP boundary.** Delegate to `delivery:feature-critic` (read-only) with one question: *is the MVP actually viable, or is it the minimum product with the viability removed?* Fold blocking findings in.
 
-Write to `.delivery/initiatives/<initiative>/prioritization.md` using `${CLAUDE_PLUGIN_ROOT}/templates/prioritization.md`.
+Write to `.delivery/initiatives/<initiative>/prioritization.md` using `${CLAUDE_PLUGIN_ROOT}/templates/prioritization.md`,
+with a line `> **Rests on:**` naming `prd.md` by its path.
 
 **6.7 The product storyboard, approved before the roadmap.** (Sizzle's storyboard gate, michaeljabbour, MIT.)
 Write `.delivery/initiatives/<initiative>/storyboard.md` from `${CLAUDE_PLUGIN_ROOT}/templates/storyboard.md`:
 the MVP's primary journey as one card per step (what the persona sees, does, and believes after,
 with its `FR-n`), the proposition, and two or three real choices with a recommended answer each.
-Show it to the owner (in a team, through the Chief of Staff's briefing). Until they approve it, the
+It carries a line `> **Rests on:**` naming `prd.md` and `prioritization.md`
+by path. Show it to the owner (in a team, through the Chief of Staff's briefing). Until they approve it, the
 roadmap and the work that follows it (stories, sprints) wait, as `/delivery:roadmap`'s storyboard
 gate and its exceptions say (the owner's waiver, planned before the gate, already planned); design
 and architecture do not wait for it. Put every open shape proposal in the same message, each with a
