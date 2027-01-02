@@ -222,7 +222,13 @@ function unitsOf(an) {
   // the statements one bracket deep in [a, b]: each from its first line to the line before the next
   const inner = (a, b, d) => {
     const s = [];
-    for (let n = a + 1; n <= b; n++) if (an.depth[n - 1] === d && /\S/.test(an.lines[n - 1]) && !/^\s*[)\]}.?:+|&,]/.test(an.lines[n - 1])) s.push(n);
+    // a line after an "=" or "=>" left open is the rest of that statement, not one of its own
+    let open = false;
+    for (let n = a + 1; n <= b; n++) {
+      const l = an.lines[n - 1]; if (!/\S/.test(l)) continue;
+      if (an.depth[n - 1] === d && !open && !/^\s*[)\]}.?:+|&,]/.test(l)) s.push(n);
+      open = /(?:=>|(?<![=!<>])=)\s*$/.test(l);
+    }
     return s.map((n, k) => [n, (k + 1 < s.length ? s[k + 1] : b) - (k + 1 < s.length ? 1 : /^[)\]}]/.test(an.lines[b - 1]) ? 1 : 0)]).filter(([x, y]) => y >= x);
   };
   const quoted = (a, b) => { const x = /['"`]([\w:./-]+)['"`]/.exec(an.text.slice(an.at[a - 1], an.at[b])); return x && x[1]; };
