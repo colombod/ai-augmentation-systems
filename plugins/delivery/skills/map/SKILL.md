@@ -116,7 +116,9 @@ accounts for, when that is not the folder that holds `.delivery/`.
   command this change makes; any other change of that list is a change of the lane rule), only their tests changed, named by
   the changed words of a shared brief, shared code, the proving tools. Shared code is printed apart: each
   changed function that no one capability owns (shared ground, or held by several), with who calls it at file and line and
-  whose that place is; above eight callers only their number, and `--all` prints every one. A caller there is a place to
+  whose that place is, and before that every capability whose code calls it, each once: where no capability holds a caller,
+  its callers are followed until one does, and the capability is named with the function it calls to get there. Above eight
+  callers only the places give way to their number, and `--all` prints every one. A caller there is a place to
   read, not a feature that is affected. Then what is **possible**, because it uses what
   was edited: straight, or through shared ground; or because it reads data that the change writes, with the shared name.
   Then, as **no answer** and in no count, what only stands in the same file as a changed dispatcher. Then widely shared data, which too many capabilities use for

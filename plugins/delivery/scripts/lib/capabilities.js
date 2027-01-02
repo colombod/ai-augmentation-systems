@@ -484,6 +484,30 @@ function impact({ repo, head, base = null, changes, at, ambiguous = [], every = 
     }
   };
 
+  // What a file that loads another may write to use the function that one gives out as n, as patterns: a name of its own
+  // for the function, or one for the whole file with the function read off it
+  // a name standing on its own; the dots of a spread (...name) are not a property's dot
+  const ON_ITS_OWN = String.raw`(?<![\w$#]|(?<!\.\.)\.|(?<!\.\.)\.\s)`;
+  const ownNames = (an, its, n) => {
+    const esc = (x) => x.replace(/\$/g, '\\$');
+    const real = (m) => an.code[m.index] === an.text[m.index];
+    const all = (re) => [...an.text.matchAll(re)].filter(real);
+    const LOAD = String.raw`require\s*\(\s*['"]([^'"]+)['"]\s*\)`;
+    const modules = new Set(); const names = new Set();
+    // M = require(…), also as a default value, or () => require(…), which is read as M()
+    for (const m of all(new RegExp(String.raw`(?<![\w$.])([\w$]+)\s*=\s*(?:\(\s*\)\s*=>\s*(?:\([^;\n]*?,\s*)?)?${LOAD}(?!\s*\??\.)`, 'g'))) if (its(m[2])) modules.add(m[1]);
+    for (const m of all(/\bimport\s+(?:\*\s*as\s+)?([\w$]+)\s+from\s*['"]([^'"]+)['"]/g)) if (its(m[2])) modules.add(m[1]);
+    const picked = (list) => { for (const x of list.split(',')) { const k = new RegExp(`^\\s*${esc(n)}\\s*(?::|\\bas\\b)\\s*([\\w$]+)`).exec(x); if (k) names.add(k[1]); } };
+    for (const m of all(new RegExp(String.raw`\{([^{}]*)\}\s*=\s*${LOAD}`, 'g'))) if (its(m[2])) picked(m[1]);
+    for (const m of all(/\bimport\s*(?:[\w$]+\s*,\s*)?\{([^{}]*)\}\s*from\s*['"]([^'"]+)['"]/g)) if (its(m[2])) picked(m[1]);
+    for (const m of all(/\{([^{}]*)\}\s*=\s*([\w$]+)\s*[;\n]/g)) if (modules.has(m[2])) picked(m[1]);
+    // f = M.n
+    for (const m of all(new RegExp(String.raw`(?<![\w$.])([\w$]+)\s*=\s*(?:([\w$]+)|${LOAD})\s*\.\s*${esc(n)}(?![\w$])(?!\s*\()`, 'g'))) if (modules.has(m[2]) || (m[3] && its(m[3]))) names.add(m[1]);
+    const out = [...names].map((x) => new RegExp(`${ON_ITS_OWN}${esc(x)}(?![\\w$])`, 'g'));
+    for (const m of modules) out.push(new RegExp(`${ON_ITS_OWN}${esc(m)}\\s*(?:\\(\\s*\\))?\\s*\\??\\.\\s*${esc(n)}(?![\\w$])`, 'g'));
+    return out;
+  };
+
   // Who calls what no one capability owns (a function on shared ground, or one that several hold), each place at the line
   // of the call, with whose that place is: the reader, not the map, says which feature is really affected. u: null for all
   // of the file
@@ -491,12 +515,16 @@ function impact({ repo, head, base = null, changes, at, ambiguous = [], every = 
     const found = new Map(); const ids = [...caps.keys()];
     const add = (file, line, unit, owners) => found.set(`${file}:${line}`, { file, line, fn: unit && unit.names[0] && unit.kind !== 'exports' ? unit.name : null, capabilities: ids.filter((id) => owners.includes(id)) });
     const held = (f, unit) => (unit ? where(f).of(unit) : where(f).inText(look(f)));
-    const linesOfName = (an, name, member, from, to) => {
-      const n = name.replace(/\$/g, '\\$'); const re = new RegExp(member ? `\\.\\s*${n}(?![\\w$])` : `(?<![\\w$#.]|\\.\\s)${n}(?![\\w$])`, 'g');
+    const linesOfName = (an, re, from, to) => {
       const at = an.at[from - 1]; const l = [];
-      for (const m of an.code.slice(at, an.at[to]).matchAll(re)) l.push(N.lineAt(an, at + m.index));
+      // what a file takes from another is no call, also where the require stands inside a function
+      const code = an.code.slice(at, an.at[to]).replace(/\{[^{}]*\}\s*=\s*(?:await\s+)?require\s*\([^()]*\)|\bimport\b[^;()]*?\bfrom\b/g, (x) => x.replace(/[^\n]/g, ' '));
+      for (const m of code.matchAll(re)) l.push(N.lineAt(an, at + m.index));
       return uniq(l);
     };
+    const esc = (n) => n.replace(/\$/g, '\\$');
+    const bare = (n) => new RegExp(`${ON_ITS_OWN}${esc(n)}(?![\\w$])`, 'g');
+    const dotted = (n) => new RegExp(`\\.\\s*${esc(n)}(?![\\w$])`, 'g');
     const users1 = ((map === base ? usersBefore : users).get(p) || []).filter((e) => !isTest(e.from));
     if (!u) {
       for (const e of users1) { const an = look(e.from); const x = an && N.unitAt(an, e.line); add(e.from, e.line, x && !x.imports ? x : null, held(e.from, x && !x.imports ? x : null)); }
@@ -504,26 +532,80 @@ function impact({ repo, head, base = null, changes, at, ambiguous = [], every = 
       const member = u.kind === 'member'; const word = member ? u.name.slice(u.name.indexOf('.') + 1) : u.name;
       // in its own file. A function the change takes away is looked for by its name in what is left
       const an = look(p); const t = an && an.units.find((x) => x.name === u.name && !x.imports);
-      if (an) for (const line of linesOfName(an, word, member, 1, an.at.length - 1)) {
+      // the names it is given out by: a caller may use any of them
+      const out = [...was.exports].filter(([n, e]) => n !== null && ((n === u.name && e.decl) || e.raw === u.name || e.raw === `${n}: ${u.name}`)).map(([n]) => n);
+      if (an) for (const line of linesOfName(an, member ? dotted(word) : bare(word), 1, an.at.length - 1)) {
         const x = N.unitAt(an, line);
         if (!x || x.imports || x.kind === 'exports' || (t && ((line >= t.start && line <= t.end) || !N.callsInFile(an, x).has(t)))) continue;
         add(p, line, x, held(p, x));
       }
-      // in the files that use this one, under the name it is given out by
-      const out = [...was.exports].filter(([n, e]) => n !== null && ((n === u.name && e.decl) || e.raw === u.name || e.raw === `${n}: ${u.name}`)).map(([n]) => n);
+      // through what the file gives out, in the file itself: exports.name(…)
+      if (an && !member) for (const n of out) for (const line of linesOfName(an, new RegExp(`(?<![\\w$.])(?:module\\s*\\.\\s*)?exports\\s*\\??\\.\\s*${esc(n)}(?![\\w$])(?!\\s*=(?!=))`, 'g'), 1, an.at.length - 1)) {
+        const x = N.unitAt(an, line);
+        if (x && !x.imports && x.kind !== 'exports' && !(t && line >= t.start && line <= t.end)) add(p, line, x, held(p, x));
+      }
+      // in the files that use this one, under the names it is given out by
       for (const e of users1) {
         const by = look(e.from);
-        if (member) { if (by && an) for (const x of U.callersOf(map, by, u.name, an)) for (const line of linesOfName(by, word, true, x.start, x.end)) add(e.from, line, x, held(e.from, x)); continue; }
-        for (const { unit, names, run } of U.usesOf(map, look, e.from, e, p)) {
+        if (member && word === 'constructor') continue;
+        if (member) { if (by && an) for (const x of U.callersOf(map, by, u.name, an)) for (const line of linesOfName(by, dotted(word), x.start, x.end)) add(e.from, line, x, held(e.from, x)); continue; }
+        const its = (spec) => map.resolve(e.from, { spec, kind: 'require' }).includes(p);
+        const uses = U.usesOf(map, look, e.from, e, p);
+        for (const { unit, names, run } of uses) {
           if (run) { if (u.name === 'main') add(e.from, e.line, unit, held(e.from, unit)); continue; }
-          const l = names === null ? out : out.filter((n) => names.has(n));
-          if (!l.length) continue;
-          const lines = by ? uniq(l.flatMap((n) => linesOfName(by, n, false, unit ? unit.start : 1, unit ? unit.end : by.at.length - 1).concat(linesOfName(by, n, true, unit ? unit.start : 1, unit ? unit.end : by.at.length - 1)))).filter((k) => { const x = N.unitAt(by, k); return x && !x.imports; }) : [];
-          for (const line of lines.length ? lines : [e.line]) { const x = unit || (by && N.unitAt(by, line)); add(e.from, line, x, held(e.from, x)); }
+          if (!by) continue;
+          for (const n of names === null ? out : out.filter((x) => names.has(x))) {
+            const from = unit ? unit.start : 1; const to = unit ? unit.end : by.at.length - 1;
+            // only a line that names it is listed: where none does, the line that loads the file is no call
+            for (const line of uniq(linesOfName(by, bare(n), from, to).concat(linesOfName(by, dotted(n), from, to)))) {
+              const x = N.unitAt(by, line);
+              if (x && !x.imports) add(e.from, line, unit || x, held(e.from, unit || x));
+            }
+          }
+        }
+        // under a name of the caller's own, anywhere in it: { round: r }, M = require(…), f = M.round
+        if (by && !uses.every((x) => x.run)) for (const n of out) for (const re of ownNames(by, its, n)) for (const line of linesOfName(by, re, 1, by.at.length - 1)) {
+          const x = N.unitAt(by, line);
+          if (x && !x.imports && x.kind !== 'exports') add(e.from, line, x, held(e.from, x));
         }
       }
     }
+    // a constructor is never called by its own name: new Name(...) calls it, here and in the files that use this one
+    if (u && u.name.endsWith('.constructor')) {
+      const made = new RegExp(`(?<![\\w$.])new\\s+(?:[\\w$]+\\s*\\.\\s*)?${esc(u.name.slice(0, u.name.indexOf('.')))}(?![\\w$])`, 'g');
+      for (const f of uniq([p, ...users1.map((e) => e.from)])) {
+        const an = look(f); if (!an) continue;
+        for (const line of linesOfName(an, made, 1, an.at.length - 1)) { const x = N.unitAt(an, line); if (x && !x.imports && x.kind !== 'exports') add(f, line, x, held(f, x)); }
+      }
+    }
     return [...found.values()].sort((a, b) => (a.file < b.file ? -1 : a.file > b.file ? 1 : a.line - b.line));
+  };
+
+  // Every feature whose code calls a changed shared function, each once. A caller that no feature holds names nobody, so
+  // its own callers are followed until a feature holds them; through: the function that feature calls to get there
+  const callingFeatures = (map, look, p, name, callers) => {
+    const found = new Map(); const seen = new Set([`${p}#${name}`]);
+    let next = callers.map((c) => ({ ...c, of: name, through: null }));
+    // nearest first, so a feature that calls it itself is never told as reached through another function
+    while (next.length) {
+      const deeper = [];
+      for (const c of next) {
+        for (const id of c.capabilities) if (!found.has(id)) found.set(id, c.through);
+        const an = !c.capabilities.length && look(c.file); const x = an && N.unitAt(an, c.line);
+        if (!x || x.imports) continue;
+        // a function written in what the file gives out is called by the name it is given out under
+        const word = new RegExp(`(?<![\\w$])${c.of.slice(c.of.indexOf('.') + 1).replace(/\$/g, '\\$')}(?![\\w$])`);
+        const units = x.kind !== 'exports' ? (x.names.length ? [x] : [])
+          : [...an.exports].filter(([n, e]) => n !== null && word.test(e.raw)).map(([n]) => ({ name: n, kind: 'fn' }));
+        for (const u of units) {
+          if (seen.has(`${c.file}#${u.name}`)) continue;
+          seen.add(`${c.file}#${u.name}`);
+          for (const y of callersAt(map, look, c.file, u, an)) deeper.push({ ...y, of: u.name, through: u.name });
+        }
+      }
+      next = deeper;
+    }
+    return [...caps.keys()].filter((id) => found.has(id)).map((id) => ({ id, through: found.get(id) }));
   };
 
   // A tool the product is proved with may be used at run time too: by code that loads or starts it, or that names it in a
@@ -582,8 +664,14 @@ function impact({ repo, head, base = null, changes, at, ambiguous = [], every = 
       for (const o of ownersOf(u)) { if (!mine.has(o)) mine.set(o, new Set()); mine.get(o).add(x.name); }
     }
     if (ground) r.shared.push(p);
-    for (const [u, l] of common) r.sharedCode.push({ file: p, name: u.name, heldBy: [...caps.keys()].filter((id) => l.includes(id)), callers: callersAt(map, look, p, u, cu.side.get(u) || look(p)) });
-    if (ground && !common.length) r.sharedCode.push({ file: p, name: null, heldBy: [], callers: callersAt(map, look, p, null) });
+    for (const [u, l] of common) {
+      const callers = callersAt(map, look, p, u, cu.side.get(u) || look(p));
+      r.sharedCode.push({ file: p, name: u.name, heldBy: [...caps.keys()].filter((id) => l.includes(id)), features: callingFeatures(map, look, p, u.name, callers), callers });
+    }
+    if (ground && !common.length) {
+      const callers = callersAt(map, look, p, null);
+      r.sharedCode.push({ file: p, name: null, heldBy: [], features: [...caps.keys()].filter((id) => callers.some((c) => c.capabilities.includes(id))).map((id) => ({ id, through: null })), callers });
+    }
     // a function the story names in the row of the file, and whose part it is
     const says = new Map(); if (plan.has(p) && look(p)) for (const u of look(p).units) for (const n of (plan.get(p).says || []).filter((x) => u.names.includes(x))) for (const o of pl.of(u)) says.set(o, uniq([...(says.get(o) || []), n]));
     for (const [o, fns] of mine) put(changed, o, { file: p, fns: [...fns], unsure: !fns.size && mine.size > 1, says: says.get(o) || (plan.has(p) ? [...fns] : []), ...(grants ? { grants: grants.says } : {}) });
@@ -1049,7 +1137,8 @@ function impactText(r, all) {
   tier(`2. Only its tests ${only ? 'are ' : ''}${word}`, r.testsChanged, (x) => cap(x, [few(x.files, 6, all)]));
   tier('3. Named by the changed words of a shared brief, or by a changed row of what a role may run', r.named, (x) => cap(x, x.by.map((b) => `${b.file}${b.of ? ` (what a role may run, of ${b.of.join(', ')})` : ''}: ${b.words.join(', ')}`)));
   // above eight callers only their number: a list that long is not read, and --all gives it
-  const called = (x) => `   ${x.file}${x.name ? ` (${x.name})` : ''}, ${x.heldBy.length ? `held by ${x.heldBy.length} capabilities: ${few(x.heldBy, 8, all)}` : 'shared ground'}\n${!x.callers.length ? '      no caller found\n'
+  const calling = (x) => (x.features.length ? `      features whose code calls it: ${x.features.map((f) => `${f.id}${f.through ? ` (through ${f.through})` : ''}`).join(', ')}\n` : '');
+  const called = (x) => `   ${x.file}${x.name ? ` (${x.name})` : ''}, ${x.heldBy.length ? `held by ${x.heldBy.length} capabilities: ${few(x.heldBy, 8, all)}` : 'shared ground'}\n${calling(x)}${!x.callers.length ? '      no caller found\n'
     : !all && x.callers.length > 8 ? `      ${x.callers.length} callers; --all prints every one\n` : x.callers.map((c) => `      ${at(c.file, c.line, c.fn)}${c.capabilities.length ? ` [${c.capabilities.join(', ')}]` : ''}\n`).join('')}`;
   tier(`4. Shared code ${word}, these call it`, [...r.sharedCode, ...r.sharedTests], (x) => (typeof x === 'string' ? `   ${x}\n` : called(x)));
   tier(`5. The proving tools ${word}`, r.proving, (x) => `   ${x}\n`);
