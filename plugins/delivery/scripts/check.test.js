@@ -83,6 +83,16 @@ test('a list of what the product does that is not complete on the merged files i
   assert.equal(told.code, 0, told.said);
   assert.match(told.said, /\ncheck: Map: changed \(0\): cannot tell\ncheck: Map: shared code changed \(0\): cannot tell\ncheck: Map: not judged \(1\): stray\.js \(no feature claims it\)/);
 
+  // a shared brief: words that name a capability's script are told, and words that name none are not judged
+  const briefs = list.replace('"util.js"', '"util.js","brief.md"');
+  const words = world({ 't/a.test.js': OK, 'pay.js': '', 'util.js': '', 'brief.md': 'Lead.\n', '.delivery/features.json': briefs });
+  words.commit(words.mine, { 'brief.md': 'Lead. Be short.\n' });
+  assert.match(words.go(['run']).said, /\ncheck: Map: changed \(0\): cannot tell\ncheck: Map: shared code changed \(0\): cannot tell\ncheck: Map: not judged \(1\): brief\.md \(a shared brief/);
+  words.commit(words.mine, { 'brief.md': 'Lead. Run pay.js.\n' });
+  const named = words.go(['run']).said;
+  assert.match(named, /\ncheck: Map: changed \(0\): cannot tell\ncheck: Map: shared code changed \(0\): cannot tell\ncheck: Map: named by the changed words of a brief or a role row, not edited \(1\)\ncheck:   pay: pays/);
+  assert.doesNotMatch(named, /not judged/);
+
   const broken = world({ 't/a.test.js': OK, '.delivery/features.json': '{' });
   broken.commit(broken.mine, { 'a.txt': 'a' });
   const held = broken.go(['run']);

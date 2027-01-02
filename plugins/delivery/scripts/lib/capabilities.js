@@ -1060,17 +1060,22 @@ function gateLines(args, { cwd, env } = {}) {
     ...r.notSeen.ambiguous.map((x) => `${x.path} (fits several files: ${few(x.candidates, 3)})`),
     ...r.notSeen.unclaimed.map((x) => `${x} (no feature claims it)`),
     ...r.notSeen.outside.map((x) => `${x} (outside what the list accounts for)`),
+    ...r.notSeen.briefsNamingNothing.map((x) => `${x} (a shared brief: its changed words name no command, so what it changes is not known)`),
   ];
-  const nothing = unjudged.length ? 'cannot tell' : 'none';
   const caps = (title, l) => [`Map: ${title} (${l.length})${l.length ? '' : `: ${nothing}`}`, ...l.slice(0, 12).map((x) => `  ${x.id}: ${x.name}`), ...(l.length > 12 ? [`  and ${l.length - 12} more`] : [])];
   // a story is a plan also where none of its files could be judged
   const plan = Boolean(r.mayBeChanged) || args.includes('--story');
   const shared = [...r.shared, ...r.sharedTests];
+  // what a brief's or a role row's changed words name is not edited, and "none" beside it would say nothing is touched
+  const edited = new Set([...r.changed, ...(r.mayBeChanged || [])].map((x) => x.id));
+  const worded = r.named.filter((x) => !edited.has(x.id));
+  const nothing = unjudged.length || worded.length ? 'cannot tell' : 'none';
   const planned = (plan && r.notSeen.planned) || [];
   return [
     ...(r.changed.length || !plan ? caps('changed', r.changed) : []),
     ...(plan ? caps('may be changed, not certain', r.mayBeChanged || []) : []),
     `Map: shared code ${plan ? 'named' : 'changed'} (${shared.length}): ${shared.length ? few(shared, 8) : nothing}`,
+    ...(worded.length ? caps('named by the changed words of a brief or a role row, not edited', worded) : []),
     ...(planned.length ? [`Map: not in the commit yet, so not in this answer: ${few(planned, 8)}`] : []),
     ...(unjudged.length ? [`Map: not judged (${unjudged.length}): ${few(unjudged, 8)}`] : []),
   ];

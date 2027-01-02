@@ -159,7 +159,8 @@ test('ready.js does not say "none" for a story whose files the map cannot judge'
   const put = (p, body) => { fs.mkdirSync(path.dirname(path.join(root, p)), { recursive: true }); fs.writeFileSync(path.join(root, p), body); };
   for (const p of ['src/pay.js', 'a/twin.js', 'b/twin.js', 'src/stray.js']) put(p, 'module.exports = () => 1;\n');
   put('NOTES.md', 'x\n');
-  put('.delivery/features.json', JSON.stringify({ capabilities: [{ id: 'pay', name: 'takes money', anchors: ['src/pay.js', 'a/twin.js', 'b/twin.js'] }], shared: { why: 'helpers', anchors: ['.delivery/**'] }, none: ['NOTES.md'] }));
+  put('briefs/lead.md', 'Lead the team.\n');
+  put('.delivery/features.json', JSON.stringify({ capabilities: [{ id: 'pay', name: 'takes money', anchors: ['src/pay.js', 'a/twin.js', 'b/twin.js'] }], shared: { why: 'helpers', anchors: ['.delivery/**', 'briefs/**'] }, none: ['NOTES.md'] }));
   g('init', '-q', '-b', 'main'); g('add', '-A'); g('commit', '-qm', 'x');
   const ask = async (...paths) => {
     fs.writeFileSync(file, `${STORY}\n## Files and modules\n\n| Path | What to do |\n| :-- | :-- |\n${paths.map((p) => `| \`${p}\` | modify |\n`).join('')}`);
@@ -175,6 +176,23 @@ test('ready.js does not say "none" for a story whose files the map cannot judge'
   const judged = await ask('NOTES.md');
   assert.match(judged, /certain \(0\): none\nMap: shared code named \(0\): none/);
   assert.doesNotMatch(judged, /not judged/);
+  // a shared brief's words are not in a story, so what it changes is not known
+  const brief = await ask('briefs/lead.md');
+  assert.match(brief, /certain \(0\): cannot tell\nMap: shared code named \(0\): cannot tell\n/);
+  assert.match(brief, /Map: not judged \(1\): briefs\/lead\.md \(a shared brief: its changed words name no command, so what it changes is not known\)/);
+});
+
+test('ready.js names a file outside what the list accounts for', async () => {
+  const root = makeProject({ story: `${STORY}\n## Files and modules\n\n| Path | What to do |\n| :-- | :-- |\n| \`other/x.js\` | modify |\n` });
+  const file = path.join(root, '.delivery', 'stories', 'vault-0n9-3.md');
+  const g = (...x) => execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', ...x], { cwd: root, stdio: 'ignore' });
+  const put = (p, body) => { fs.mkdirSync(path.dirname(path.join(root, p)), { recursive: true }); fs.writeFileSync(path.join(root, p), body); };
+  put('p/src/pay.js', '');
+  put('other/x.js', '');
+  put('p/.delivery/features.json', JSON.stringify({ capabilities: [{ id: 'pay', name: 'takes money', anchors: ['src/pay.js'] }], shared: { why: 'helpers', anchors: ['.delivery/**'] } }));
+  g('init', '-q', '-b', 'main'); g('add', '-A'); g('commit', '-qm', 'x');
+  const r = await ready.main(['--story', file, '--initiative', 'vault', '--project', root], { cwd: root, env });
+  assert.match(r.out, /Map: not judged \(1\): other\/x\.js \(outside what the list accounts for\)/);
 });
 
 test('ready.js --story: impact decisions block when absent, block when a reached feature has none, pass when decided', async () => {
